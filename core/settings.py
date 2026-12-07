@@ -50,6 +50,7 @@ INSTALLED_APPS = [
     "analytics",
     "plans",
     "billing",
+    "sync",
 ]
 
 MIDDLEWARE = [
