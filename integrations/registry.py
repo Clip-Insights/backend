@@ -22,6 +22,7 @@ _PROVIDERS = {
     },
     "storage": {
         "s3": "integrations.storage.s3.S3Storage",
+        "memory": "integrations.storage.memory.MemoryStorage",
     },
     "email": {
         "smtp": "integrations.email.smtp.SMTPEmailSender",

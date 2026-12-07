@@ -17,3 +17,6 @@ os.environ.setdefault("FIREWORKS_API_KEYS", "test-key")
 # from .env (dotenv does not override, but it runs before this file on some
 # paths), and tests must never talk to the real Paddle API.
 os.environ["PAYMENT_PROVIDER"] = "noop"
+# Same reasoning: tests must never reach a real bucket. The in-memory provider
+# records objects so storage-dependent code (e.g. sync uploads) is inspectable.
+os.environ["STORAGE_PROVIDER"] = "memory"

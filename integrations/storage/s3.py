@@ -42,3 +42,32 @@ class S3Storage:
             return True
         except ClientError:
             return False
+
+    # Presigning is local SigV4 computation: no network call is made here.
+    def presigned_put_url(self, key: str, content_type: str, expires_in: int) -> str:
+        # ContentType is part of the signature, so the client must send the
+        # same Content-Type header. Size cannot be bounded by a presigned PUT;
+        # callers verify it afterwards with object_size().
+        return self._client.generate_presigned_url(
+            "put_object",
+            Params={"Bucket": self.bucket, "Key": key, "ContentType": content_type},
+            ExpiresIn=expires_in,
+            HttpMethod="PUT",
+        )
+
+    def presigned_get_url(self, key: str, expires_in: int) -> str:
+        return self._client.generate_presigned_url(
+            "get_object",
+            Params={"Bucket": self.bucket, "Key": key},
+            ExpiresIn=expires_in,
+        )
+
+    def object_size(self, key: str) -> int | None:
+        try:
+            response = self._client.head_object(Bucket=self.bucket, Key=key)
+        except ClientError as exc:
+            status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+            if status == 404 or exc.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound"):
+                return None
+            raise
+        return int(response["ContentLength"])
