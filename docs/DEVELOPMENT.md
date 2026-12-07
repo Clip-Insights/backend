@@ -43,6 +43,8 @@ Settings live in `core/settings.py` and are read from `.env` (via `python-dotenv
 | `VECTORSTORE_PROVIDER` | `cockroach` (prod) or `memory` (tests) |
 | `STORAGE_PROVIDER`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_STORAGE_BUCKET_NAME`, `AWS_REGION` | S3 file storage |
 | `PRIVATE_STORAGE_BUCKET_NAME`, `PRIVATE_STORAGE_PROVIDER` | Private bucket for synced screenshots (see [NOTES_SYNC.md](./NOTES_SYNC.md)); provider defaults to `STORAGE_PROVIDER` |
+| `PRIVATE_STORAGE_ACCESS_KEY_ID`, `PRIVATE_STORAGE_SECRET_ACCESS_KEY` | Optional key scoped to the private bucket (both or neither); falls back to the document storage key |
+| `THROTTLE_SYNC_READ`, `THROTTLE_SYNC_PUSH`, `THROTTLE_SYNC_UPLOAD`, `THROTTLE_SYNC_COMMIT`, `THROTTLE_ACCOUNT_DELETE` | Optional per-user rate overrides (e.g. `120/min`); defaults in `API_THROTTLE_RATES` in `core/settings.py` |
 | `EMAIL_PROVIDER`, `EMAIL_USERNAME`, `EMAIL_PASSWORD`, `EMAIL_URL_DOMAIN`, `RESEND_API_KEY` | Transactional email (`smtp` / `console` / `resend`) |
 | `OAUTH_PROVIDER`, `GOOGLE_CLIENT_ID`, `GOOGLE_EXTENSION_CLIENT_ID` | Google sign-in (web app + extension client IDs) |
 | `ANALYTICS_PROVIDER` | `ga4` or `noop` |

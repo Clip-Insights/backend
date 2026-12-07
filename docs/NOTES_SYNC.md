@@ -1,13 +1,13 @@
 # Notes sync for paid plans
 
-**Status:** Phase A (backend) implemented on `feature/notes-sync`; Phase B (extension) proposed below, waiting for review.
+**Status:** Phase A (backend) implemented on `feature/notes-sync`, including the owner's decisions on the review questions ([Review decisions](#review-decisions)). Phase B (extension) is proposed below.
 **Date:** 2026-12-07
 
 Today the extension keeps notes, screenshots, summaries and key points only in IndexedDB, and deletes them after five days. Paid users lose their work, and the local database grows heavy. This design adds server persistence for paid users. The extension stays local-first: it saves locally, shows the item at once, uploads in the background, and then treats local data as a cache.
 
 ## Decisions (fixed by the product owner)
 
-1. Sync is for **paid plans only** (`pro`, `premium`). `guest` and `free` stay local-only.
+1. Sync is for **paid plans only**: plans whose admin-editable `Plan.cloud_sync` flag is on, seeded for `pro` and `premium`. `guest` and `free` stay local-only.
 2. Synced screenshots count toward the plan's **existing storage limit** (`storage_limit_mb`), shared with uploaded PDFs.
 3. Conflicts are resolved by **last write wins** on a client-supplied `updated_at`. There is no merging.
 4. Screenshot images live in **private object storage** and are reached only through short-lived presigned URLs. Clients upload bytes directly to the bucket; Django never proxies them.
@@ -23,10 +23,12 @@ Today the extension keeps notes, screenshots, summaries and key points only in I
 - [API contract](#api-contract)
 - [Screenshot upload flow](#screenshot-upload-flow)
 - [Incremental pull](#incremental-pull)
-- [Downgrade and account deletion](#downgrade-and-account-deletion)
+- [Downgrade: 90 days read-only](#downgrade-90-days-read-only)
+- [Account deletion](#account-deletion)
+- [Rate limits](#rate-limits)
 - [Operations](#operations)
 - [Phase B: extension](#phase-b-extension)
-- [Open questions](#open-questions)
+- [Review decisions](#review-decisions)
 
 ## Data model
 
@@ -56,23 +58,30 @@ Why the identities differ:
 
 Indexes: `(user, server_updated_at, id)` on each table for the pull, and `(user, platform, content_id)` for per-video caps and re-hydration.
 
+Two supporting tables:
+
+| Model | Purpose |
+| --- | --- |
+| `SyncState` (one per user) | `read_only_since`: the start of the 90-day read-only clock after a user loses `cloud_sync`. See [Downgrade](#downgrade-90-days-read-only). |
+| `ObjectDeletion` | Durable queue of storage objects to delete (`storage` = `private` for screenshots or `documents` for PDFs, `key`, `reason`, `attempts`, `last_error`). There is no FK, because the user may already be gone. |
+
 ## Access by plan
 
 The server derives a **sync mode** from the effective plan (`plans.services.get_plan_for`) and the data already stored:
 
 | Mode | When | Allowed |
 | --- | --- | --- |
-| `enabled` | Plan is `pro` or `premium` | Everything |
-| `read_only` | No paid plan, but the user has live synced items (for example after a downgrade) | Pull, content, image URLs, **deletes** |
-| `unavailable` | No paid plan and nothing stored (all `free` users who never paid) | Only `GET /api/sync/status/` |
+| `enabled` | The effective plan has `cloud_sync` (seeded: `pro`, `premium`) | Everything |
+| `read_only` | No `cloud_sync`, but the user still has live synced items, for at most 90 days after losing `cloud_sync` | Pull, content, image URLs, **deletes** |
+| `unavailable` | No `cloud_sync` and nothing stored (all `free` users who never paid, and read-only users after the 90 days) | Only `GET /api/sync/status/` |
 
+- Gating reads `Plan.cloud_sync`, an admin-editable column like the other limits. It appears in the Plan admin and in `/api/plans/` and `/api/plans/me/`. Migration `plans/0005` adds it and turns it on for `pro` and `premium`.
 - Guests are unauthenticated and get `401`, like every other gated view.
-- Refusals reuse the structured error from `plans.services.LimitExceeded`. It is the same `429` shape as the PDF upload limits in `files/views.py`, so clients render it with existing code: `{"code": "limit_exceeded", "reason": "sync_not_available" | "sync_read_only", "message": "...", "cta": "upgrade"}`.
-- `SYNC_PLAN_SLUGS` in `sync/services.py` lists the paid slugs.
+- Refusals reuse the structured error from `plans.services.LimitExceeded`. It is the same `429` shape as the PDF upload limits in `files/views.py`, so clients render it with existing code: `{"code": "limit_exceeded", "reason": "sync_not_available" | "sync_read_only", "message": "...", "cta": "upgrade"}`. Keeping 429 rather than 403 is a recorded decision.
 
 ## Storage quota
 
-- `files.utils.storage_info` now reports `used_space = uploaded files + committed, non-deleted screenshot bytes`. It also returns `file_space` and `screenshot_space` internally; the `/api/files/storage-info/` response shape is unchanged.
+- `files.utils.storage_info` now reports `used_space = uploaded files + committed, non-deleted screenshot bytes`. Screenshot bytes count **only while the effective plan has `cloud_sync`**, so data retained read-only after a downgrade never blocks PDF uploads on Free. When the user re-upgrades, those bytes count again. `storage_info` also returns `file_space` and `screenshot_space` internally; the `/api/files/storage-info/` response shape is unchanged.
 - Before an upload URL is issued, the declared `size_bytes` must fit in the remaining space minus the bytes **reserved by other pending uploads** (pending rows whose URL has not expired). Parallel requests therefore cannot oversubscribe the quota.
 - At commit, the server reads the real object size (`HEAD`) and checks it again against committed usage. This check is authoritative. Rejected bytes are deleted and the reservation is released.
 - Per-screenshot size cap: `min(5 MB, plan.max_file_size_mb)`. Screenshots are downscaled JPEGs, typically well under 500 KB.
@@ -94,7 +103,7 @@ Every write carries `updated_at` in client epoch milliseconds, the time of the u
 
 | Item | Rule |
 | --- | --- |
-| Note | Applied only if `updated_at` is **strictly newer** than the stored one. A newer write after a delete revives the note (strict LWW). Content may not move to another `content_id` (`content_mismatch`). |
+| Note | Applied only if `updated_at` is **strictly newer** than the stored one. A newer write after a delete revives the note: an offline edit can bring back a note deleted on another device. This strict last-write-wins behaviour is an accepted decision. Content may not move to another `content_id` (`content_mismatch`). |
 | Summary / key points | Same as notes, keyed by `(platform, content_id, kind)`. Regenerating after clearing must sync, so revival is expected. |
 | Screenshot | Immutable after commit. The only change is a delete, which **always wins** whatever its clock, because there is no newer edit to lose. The tombstone is final: the same `client_id` cannot be uploaded again (`409 screenshot_deleted`). |
 
@@ -109,7 +118,7 @@ Clock safety: `updated_at` more than 10 minutes ahead of the server clock is rej
 
 ## Tombstones and retention
 
-- A delete sets `deleted_at` and clears content: note and insight text are emptied, and the screenshot object is deleted after the transaction commits. Tombstones appear in pulls with `"deleted": true`.
+- A delete sets `deleted_at` and clears content: note and insight text are emptied, and the screenshot object is queued in `ObjectDeletion` within the same transaction. The object is deleted right after commit; if that fails, `cleanup_sync` retries it. Tombstones appear in pulls with `"deleted": true`.
 - A delete for an item the server never saw still stores a tombstone, so a delayed, older create for it loses.
 - Tombstones are purged **90 days** after deletion (`TOMBSTONE_RETENTION`) by `cleanup_sync`. A client whose cursor is older than that gets `410 cursor_expired` and must resync from scratch. See [Incremental pull](#incremental-pull).
 
@@ -133,10 +142,14 @@ Base path `/api/sync/`. Every endpoint requires a JWT (`Authorization: Bearer <a
 {
   "mode": "enabled",
   "plan": "pro",
+  "read_only_since": null,
+  "delete_after": null,
   "storage": {"used_space": 5243880, "screenshot_space": 1000, "allowed_space": 1073741824, "remaining_space": 1068497944},
   "limits": {"max_note_chars": 5000, "max_notes_per_video": 300, "max_screenshots_per_video": 100, "max_screenshot_bytes": 5242880}
 }
 ```
+
+In `read_only` mode, `read_only_since` and `delete_after` are ISO-8601 UTC times (`delete_after` = since + 90 days), so the clients can warn before the data goes. `screenshot_space` is then `0`, because retained bytes do not count.
 
 ### `POST push/`
 
@@ -245,6 +258,7 @@ See [Incremental pull](#incremental-pull).
 | --- | --- | --- | --- |
 | 401 | DRF `detail` | all | Refresh the token or sign in |
 | 429 | `sync_not_available` (`code: limit_exceeded`, `cta: upgrade`) | all but `status/` | Stay local-only; show the upgrade prompt |
+| 429 | `rate_limited` (`cta: wait`, `resets_at`, `Retry-After` header) | all | Back off until `resets_at`; see [Rate limits](#rate-limits) |
 | 429 | `sync_read_only` | `upload-url`, `commit` | Stop uploading; keep data local; show the read-only notice |
 | 429 | `storage_limit` | `upload-url`, `commit` | Mark the item "not synced: storage full" |
 | 429 | `max_file_size` | `upload-url` | Re-encode smaller or keep local |
@@ -275,7 +289,7 @@ extension SW                     Django /api/sync/                 private bucke
 
 - Object key: `sync/<user_id>/screenshots/<client_id>`. It is stable per screenshot, so retries overwrite instead of orphaning.
 - The presigned PUT signs `Content-Type`. It cannot bound size, which is why commit checks it with `HEAD`.
-- **Orphans.** An upload URL that is never committed leaves a pending row and possibly an object. Once `upload_expires_at` plus 1 hour has passed, `cleanup_sync` deletes both. Rejected commits release their reservation at once. Deleted screenshots whose object delete failed keep their `storage_key`, and `cleanup_sync` retries them.
+- **Orphans.** An upload URL that is never committed leaves a pending row and possibly an object. Once `upload_expires_at` plus 1 hour has passed, `cleanup_sync` removes the row and queues the key in `ObjectDeletion`. Rejected commits delete the bytes and release their reservation at once. Every object delete goes through the queue, so a failed delete is retried on the next `cleanup_sync` run.
 
 ## Incremental pull
 
@@ -286,33 +300,105 @@ extension SW                     Django /api/sync/                 private bucke
 - A cursor older than 90 days (tombstone retention) returns `410 cursor_expired`. Do a full pull without `since`, then delete local **synced** items that were not returned.
 - Screenshot items include a fresh `image_url` (15 minutes). Clients should download bytes lazily, when a screenshot is shown, and use `image-url/` when a URL has expired.
 
-## Downgrade and account deletion
+## Downgrade: 90 days read-only
 
-**Downgrade (paid to free, or expiry).** Implemented as *retained, read-only*:
+A user who loses `cloud_sync` keeps their synced data **read-only for 90 days** (`READ_ONLY_RETENTION`); then it is deleted. This happens on a paid-to-free downgrade, when an entitlement expires, or when an admin turns the flag off for their plan.
 
-- The user keeps pulling, viewing, exporting and deleting synced items. New writes and uploads are refused with `sync_read_only`.
-- The extension should then treat new items as local-only, under the free plan's 5-day retention.
-- Synced screenshot bytes still count toward storage, now against the free plan's 100 MB, so a downgraded user over that limit cannot upload PDFs until they delete something. See the open questions.
-- Re-upgrading restores `enabled` with all data intact.
+- **While read-only**, the user can pull, view, export and delete. New writes and uploads get `sync_read_only`. Retained screenshot bytes **do not count** toward `storage_info`, so they never block PDF uploads on Free.
+- **The clock** is `SyncState.read_only_since`. It is reconciled by `sync.services.read_only_clock` at three points, so every way of losing `cloud_sync` is caught:
+  1. **On every `UserPlan` save** (`sync/signals.py`). Paddle webhooks (`billing.services.apply_subscription_event`), admin edits and signups all save `UserPlan`, so plan changes start or clear the clock immediately.
+  2. **On every sync request.** This catches anything not saved, for example an entitlement whose `expires_at` simply passed.
+  3. **On the hourly `cleanup_sync` sweep.** This covers users who never come back after a lapse.
+- **Clock start time.** If the cause is an expired entitlement, the clock starts at its `expires_at`. Otherwise it starts at the moment the change is noticed, which is at most the sweep interval late.
+- **Re-upgrading** within the 90 days clears the clock (on the `UserPlan` save, the next request, or the sweep) and restores `enabled` with nothing lost. Before purging anything, the sweep re-resolves the user's plan. A user who is back on `cloud_sync` is therefore never purged, even if a stale clock is still stored.
+- **If a read-only user deletes all their synced items**, the clock is cleared and the mode becomes `unavailable`.
+- **After 90 days**, `cleanup_sync` deletes every synced row of the user, tombstones included, and queues their screenshot objects in `ObjectDeletion`. The user is then `unavailable`; their devices keep local copies as local-only items (see B2).
 
-**Account deletion.** There is no user-facing deletion endpoint today; accounts are deleted in the Django admin. Deleting a user cascades the sync rows. A `pre_delete` signal collects the user's screenshot object keys and deletes the objects after the transaction commits. Failures are logged; the remaining objects sit under `sync/<user_id>/` for a manual sweep.
+## Account deletion
 
-> The `files` app stores `user_id` as a plain UUID, not a foreign key, so PDF rows and objects already survive account deletion. That gap predates this work and is out of scope here.
+`POST /api/account/delete/` deletes the caller's account and its data. Required checks:
+
+| Check | Failure |
+| --- | --- |
+| JWT | `401` |
+| No subscription that would keep billing. Refused when a `billing.Subscription` exists whose status is not `canceled` and that is not already scheduled to cancel at period end (`active`, `trialing`, `past_due`, `paused`). Checked first, so a client can show the message before asking for credentials. | `409 active_subscription`: "You have an active subscription. Cancel it first (Account > Billing), then delete your account." |
+| Re-authentication: accounts with a usable password send `password` | `400 credentials_required` (missing), `403 reauthentication_failed` (wrong) |
+| Re-authentication: **Google-only accounts** (unusable password) send `google_id_token` from a **new** Google sign-in | `400 credentials_required`, `403 reauthentication_failed` (invalid token, or another Google account), `403 reauthentication_stale` (issued more than 10 minutes ago), `503 google_unavailable` |
+| Rate limit `account_delete` (5/hour per user; this also bounds password guessing with a stolen access token) | `429 rate_limited` |
+
+Request and response:
+
+```http
+POST /api/account/delete/
+Authorization: Bearer <access>
+
+{"password": "…"}            // or, for Google-only accounts: {"google_id_token": "<fresh Google ID token>"}
+```
+
+```json
+200 {"status": "deleted", "msg": "Your account and its data were deleted."}
+409 {"code": "account_deletion_refused", "reason": "active_subscription", "message": "…"}
+```
+
+**Google-only re-authentication.**
+- The client runs Google sign-in again (the web app's Google button, or the extension's Google flow) and sends the resulting ID token. The backend verifies it with the existing `GoogleOAuthVerifier`: signature, audience = our client ids, and expiry.
+- The token's email must equal the account email, case-insensitively.
+- Its `iat` must be at most 10 minutes old (`GOOGLE_REAUTH_MAX_AGE`), so a token captured earlier cannot be replayed.
+- The long-lived JWT alone is never enough.
+- Accounts that have a usable password must use the password. A Google token is not accepted in its place.
+
+**What is deleted**, in one transaction:
+1. All outstanding refresh tokens are blacklisted first. Their link to the user is `SET_NULL`, so without this they would survive.
+2. The user row is deleted, which cascades: `UserPlan`, `UsageEvent`, `billing.Subscription`, and the sync `Note` / `Screenshot` / `Insight` / `SyncState` rows.
+3. `pre_delete` signals remove what does not cascade:
+   - `files.File` and `files.Folder`, matched on `user_id`, because they have no FK.
+   - Queue entries for every PDF object (`documents` storage) and every screenshot object (`private` storage).
+
+The objects are deleted right after commit; failures stay queued and `cleanup_sync` retries them, so a storage outage never blocks the deletion. The same signals run when an admin deletes a user. Paddle keeps its own customer record; a later webhook for the deleted user is logged and skipped, as before.
+
+## Rate limits
+
+Per-user DRF throttling (`plans/throttling.py`, `ScopedUserThrottle`) with rates in `settings.API_THROTTLE_RATES`. Each rate can be overridden from the environment:
+
+| Scope | Endpoints | Default | Env override |
+| --- | --- | --- | --- |
+| `sync_read` | `status/`, `changes/`, `content/`, `screenshots/<id>/image-url/` | 120/min | `THROTTLE_SYNC_READ` |
+| `sync_push` | `push/` (up to 100 items each) | 60/min | `THROTTLE_SYNC_PUSH` |
+| `sync_upload` | `screenshots/upload-url/` | 30/min | `THROTTLE_SYNC_UPLOAD` |
+| `sync_commit` | `screenshots/commit/` | 30/min | `THROTTLE_SYNC_COMMIT` |
+| `account_delete` | `/api/account/delete/` | 5/hour | `THROTTLE_ACCOUNT_DELETE` |
+
+- When a limit is hit, the response is the standard structured 429: `{"code": "limit_exceeded", "reason": "rate_limited", "message": "Too many requests. Try again in N seconds.", "cta": "wait", "resets_at": "…"}`, plus a `Retry-After` header.
+- Counters use Django's cache. No `CACHES` is configured, so that is the per-process local-memory cache, and on several Cloud Run instances the effective limit is per instance. Configure a shared cache (for example Django's database cache table or Redis) if exact limits matter.
 
 ## Operations
 
 | Item | Detail |
 | --- | --- |
-| New env | `PRIVATE_STORAGE_BUCKET_NAME` (required for sync uploads). Optional: `PRIVATE_STORAGE_PROVIDER` (defaults to `STORAGE_PROVIDER`). Credentials and endpoint are shared with the document storage (`STORAGE_*`). |
-| Why a separate bucket | PDF uploads return public URLs, so the document bucket cannot be assumed private. `PrivateS3Storage` refuses to start without its own bucket rather than fall back. The B2 application key must have access to that bucket. |
-| Bucket setup | Private (B2 `allPrivate`). If uploads are made from a page context (not the service worker), add CORS rules allowing `PUT` and `GET` with `Content-Type` from the extension origin. Fetches from the MV3 service worker with `host_permissions` for the bucket host do not need CORS. |
-| Migration | `sync/0001_initial`: three new tables, no data migration, no changes to existing tables. |
-| Scheduled job | `uv run python manage.py cleanup_sync` hourly (Cloud Scheduler / Cloud Run job). `--dry-run` prints counts. |
-| Tests | `sync/tests.py` and `integrations/test_storage.py`. Storage is the in-memory provider (forced in `conftest.py`); S3 presigning is tested offline with `botocore.stub.Stubber`. |
+| New env | `PRIVATE_STORAGE_BUCKET_NAME` (required for sync uploads). Optional: `PRIVATE_STORAGE_ACCESS_KEY_ID` + `PRIVATE_STORAGE_SECRET_ACCESS_KEY` (a key scoped to the private bucket; both or neither, falling back to the document storage key), `PRIVATE_STORAGE_PROVIDER` (defaults to `STORAGE_PROVIDER`), and `THROTTLE_*` (see [Rate limits](#rate-limits)). Endpoint and region are shared with the document storage (`STORAGE_*`). |
+| Why a separate bucket | PDF uploads return public URLs, so the document bucket cannot be assumed private. `PrivateS3Storage` refuses to start without its own bucket rather than fall back. |
+| Migrations | `sync/0001_initial` and `sync/0002` (new tables only); `plans/0005` adds `Plan.cloud_sync` and sets it for `pro` and `premium`. |
+| Scheduled job | `uv run python manage.py cleanup_sync` hourly (Cloud Scheduler / Cloud Run job). It removes abandoned uploads, runs the read-only sweep and purge, purges old tombstones, and drains the object-deletion queue. `--dry-run` prints counts. Rows in `ObjectDeletion` with growing `attempts` (visible in the admin) mean a storage problem. |
+| Tests | `sync/tests.py`, `account/test_deletion.py` and `integrations/test_storage.py`. Storage is the in-memory provider (forced in `conftest.py`); S3 presigning is tested offline with `botocore.stub.Stubber`. |
+
+**Recommended private bucket setup (Backblaze B2).** Verify the exact B2 field names against the B2 docs when applying these.
+1. **Private bucket.** Create the bucket as `allPrivate`.
+2. **Scoped application key.** Create a key restricted to that bucket with only `listFiles, readFiles, writeFiles, deleteFiles`. Set it as `PRIVATE_STORAGE_ACCESS_KEY_ID` / `PRIVATE_STORAGE_SECRET_ACCESS_KEY`. A leak of the document key then does not expose screenshots, and the reverse holds too.
+3. **CORS.** Uploads and downloads made from the MV3 **service worker**, with the bucket host in `host_permissions`, are not subject to CORS. Anything done from a page or frame context needs a bucket CORS rule:
+   - origin `chrome-extension://<extension id>`;
+   - S3 operations PUT, GET and HEAD (B2: `s3_put`, `s3_get`, `s3_head`);
+   - allowed header `content-type`;
+   - exposed header `etag`;
+   - a max age such as 3600 seconds.
+
+   Add the web app origin only if it will display screenshots.
+4. **Lifecycle.** B2 keeps file versions: an S3 delete hides a file, and an overwrite (a retried upload) keeps the old version. Set the lifecycle rule "keep only the last version" (`daysFromHidingToDeleting: 1`), so deleted and overwritten screenshot bytes are actually erased after about a day. Without it, deleted screenshots would keep using storage and stay recoverable. No rule is needed for abandoned uploads; `cleanup_sync` handles them.
 
 ## Phase B: extension
 
 This outline is for review; nothing in the extension changes in Phase A.
+
+**Prerequisite (first task of Phase B):** a spike that confirms whether Chrome partitions the storage of an extension-origin iframe embedded under `youtube.com`. Its result decides between option A in B1 and its fallback. The owner deferred it to the start of Phase B.
 
 ### B1. A new database in the extension origin
 
@@ -344,6 +430,9 @@ If the partitioning spike fails, fall back to the SW owning the database and mov
   - `rejected`: mark it `error` and show the reason (storage full, caps).
 - Errors:
   - `sync_read_only` / `sync_not_available`: switch the mode, stop syncing, and keep items local.
+  - In `read_only` mode, show `delete_after` from `status/` and offer export.
+  - When the mode becomes `unavailable` after `read_only` (the 90 days passed), turn the remaining local copies into `local` items under the free retention. Their server copies are gone.
+  - `rate_limited`: wait until `resets_at` (or `Retry-After`).
   - `401`: refresh the token and retry.
   - Network or 5xx: exponential backoff.
 - MV3 workers can stop at any time, so every step is resumable from database state: a retried upload-url or commit is idempotent.
@@ -372,15 +461,17 @@ If the partitioning spike fails, fall back to the SW owning the database and mov
 - Unit-test LWW apply, outbox state transitions and the eviction policy with Vitest.
 - Extend the Playwright e2e suite with offline-then-online upload, two-profile conflict, delete propagation, downgrade to read-only, and migration from a seeded old database.
 
-## Open questions
+## Review decisions
 
-1. **Downgrade retention.** Implemented as retained read-only with no end date. Should server data be deleted N days (e.g. 90) after a downgrade, with an email warning? And should a downgraded user's screenshot bytes keep counting against the free plan's 100 MB, which can block PDF uploads?
-2. **Status code for "not in your plan".** Refusals use the existing 429 `limit_exceeded` shape so clients reuse their handler. 403 would be more accurate. Keep 429 for consistency?
-3. **Gating by slug.** `SYNC_PLAN_SLUGS = {pro, premium}` is a code constant. Should it become an admin-editable `Plan.cloud_sync` column like the other limits? That is an additive API field.
-4. **Revival of deleted notes.** Strict LWW lets a newer edit from an offline device revive a note deleted elsewhere. Screenshots are delete-final. Is revival wanted for notes, or should deletes be final for every `client_id` item?
-5. **Tombstone retention of 90 days**, after which stale devices must fully resync. Acceptable?
-6. **Private bucket.** It needs to be created (B2 `allPrivate`), with `PRIVATE_STORAGE_BUCKET_NAME` set and an application key with access. Same B2 key as documents, or a separate one scoped to the private bucket?
-7. **Account deletion.** No user-facing endpoint exists. Should one be added (with PDF cleanup, see the `files` FK gap) before launching sync?
-8. **Rate limiting** of sync endpoints is not implemented. Is per-user throttling (DRF throttles) needed at launch?
-9. **Size caps not in the plan.** Insight text is capped at 50,000 characters and screenshots at `min(5 MB, max_file_size_mb)`. Are these right?
-10. **Phase B spike.** The storage-partitioning behaviour of an extension iframe under `youtube.com` decides between option A and its fallback.
+The owner answered the Phase A review questions on 2026-12-07. The sections above reflect these answers.
+
+1. **Downgrade.** Synced data stays **read-only for 90 days**, then `cleanup_sync` deletes it (rows and objects). While the user is not on a `cloud_sync` plan, their screenshot bytes do **not** count toward `storage_info`. Re-upgrading within 90 days restores writes with nothing lost. See [Downgrade](#downgrade-90-days-read-only) for how the clock is kept.
+2. **"Not in your plan" stays HTTP 429** with the `limit_exceeded` shape, for consistency with the existing plan-limit handling in the clients.
+3. **Gating uses an admin-editable `Plan.cloud_sync` flag** (default off; migration `plans/0005` turns it on for `pro` and `premium`). It is shown in the Plan admin and in the plan APIs. Gating and the quota rule both read it.
+4. **Strict last-write-wins for notes is accepted:** an offline edit can revive a note deleted elsewhere. Screenshots remain delete-final.
+5. **Tombstone retention of 90 days is accepted.**
+6. **The owner creates the private B2 bucket.** An optional bucket-scoped key is supported (`PRIVATE_STORAGE_ACCESS_KEY_ID` / `PRIVATE_STORAGE_SECRET_ACCESS_KEY`, falling back to the document key). See the recommended setup under [Operations](#operations).
+7. **Account deletion endpoint added** before launch: `POST /api/account/delete/`, with re-authentication and a refusal while a subscription is active. See [Account deletion](#account-deletion).
+8. **Per-user rate limiting added** on the sync endpoints (and account deletion), with rates in settings. See [Rate limits](#rate-limits).
+9. **Caps accepted:** 50,000 characters for summary and key-points text, and 5 MB per screenshot (or the plan's per-file limit, if lower).
+10. **The iframe storage-partitioning spike is deferred** to the start of Phase B, as its prerequisite.
