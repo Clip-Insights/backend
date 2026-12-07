@@ -13,6 +13,7 @@ urlpatterns = [
     path("api/account/", include("account.urls")),
     path("api/plans/", include("plans.urls")),
     path("api/billing/", include("billing.urls")),
+    path("api/sync/", include("sync.urls")),
     # backward-compat aliases
     path("api/textutils/", include("videos.urls")),
     path("api/userspace/", include("files.urls")),
