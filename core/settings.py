@@ -36,10 +36,10 @@ DEBUG = ENVIRONMENT != "production"
 # provide it; development, tests and the Docker build's collectstatic step
 # (which runs without DJANGO_ENV=production) fall back to a dev-only key.
 _DEV_ONLY_SECRET_KEY = "django-insecure-dev-only-never-use-in-production"
-SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "").strip()
+SECRET_KEY = os.getenv("SECRET_KEY", "").strip()
 if not SECRET_KEY:
     if ENVIRONMENT == "production":
-        raise ImproperlyConfigured("DJANGO_SECRET_KEY must be set when DJANGO_ENV=production.")
+        raise ImproperlyConfigured("SECRET_KEY must be set when DJANGO_ENV=production.")
     SECRET_KEY = _DEV_ONLY_SECRET_KEY
 ALLOWED_HOSTS = ["*"]
 
