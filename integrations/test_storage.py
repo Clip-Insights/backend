@@ -17,6 +17,9 @@ def _s3_storage(monkeypatch):
     monkeypatch.setenv("STORAGE_REGION", "us-west-004")
     monkeypatch.setenv("STORAGE_BUCKET_NAME", "private-bucket")
     monkeypatch.setenv("STORAGE_ENDPOINT_URL", "https://s3.us-west-004.example.com")
+    # Independent of whatever the developer's .env sets for the private bucket.
+    monkeypatch.delenv("PRIVATE_STORAGE_ACCESS_KEY_ID", raising=False)
+    monkeypatch.delenv("PRIVATE_STORAGE_SECRET_ACCESS_KEY", raising=False)
     from integrations.storage.s3 import S3Storage
 
     return S3Storage()
@@ -118,3 +121,36 @@ def test_registry_private_storage_is_separate_capability(monkeypatch):
     assert isinstance(private, MemoryStorage)  # defaults to STORAGE_PROVIDER's choice
     assert private is not registry.get_storage()
     registry._singletons.clear()
+
+
+def test_private_s3_storage_prefers_scoped_key(monkeypatch):
+    _s3_storage(monkeypatch)
+    monkeypatch.setenv("PRIVATE_STORAGE_BUCKET_NAME", "screenshots-private")
+    monkeypatch.setenv("PRIVATE_STORAGE_ACCESS_KEY_ID", "scoped-access")
+    monkeypatch.setenv("PRIVATE_STORAGE_SECRET_ACCESS_KEY", "scoped-secret")
+    from integrations.storage.s3 import PrivateS3Storage
+
+    storage = PrivateS3Storage()
+    assert (storage.access_key, storage.secret_key) == ("scoped-access", "scoped-secret")
+    assert "scoped-access" in storage.presigned_get_url("k.jpg", 60)  # signed with the scoped key
+
+
+def test_private_s3_storage_falls_back_to_shared_key(monkeypatch):
+    _s3_storage(monkeypatch)
+    monkeypatch.setenv("PRIVATE_STORAGE_BUCKET_NAME", "screenshots-private")
+    monkeypatch.delenv("PRIVATE_STORAGE_ACCESS_KEY_ID", raising=False)
+    monkeypatch.delenv("PRIVATE_STORAGE_SECRET_ACCESS_KEY", raising=False)
+    from integrations.storage.s3 import PrivateS3Storage
+
+    assert PrivateS3Storage().access_key == "test-access"
+
+
+def test_private_s3_storage_rejects_half_configured_key(monkeypatch):
+    _s3_storage(monkeypatch)
+    monkeypatch.setenv("PRIVATE_STORAGE_BUCKET_NAME", "screenshots-private")
+    monkeypatch.setenv("PRIVATE_STORAGE_ACCESS_KEY_ID", "scoped-access")
+    monkeypatch.delenv("PRIVATE_STORAGE_SECRET_ACCESS_KEY", raising=False)
+    from integrations.storage.s3 import PrivateS3Storage
+
+    with pytest.raises(ValueError):
+        PrivateS3Storage()

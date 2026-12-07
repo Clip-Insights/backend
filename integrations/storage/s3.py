@@ -6,9 +6,9 @@ from botocore.exceptions import ClientError
 
 
 class S3Storage:
-    def __init__(self, bucket: str | None = None):
-        self.access_key = os.getenv("STORAGE_ACCESS_KEY_ID") or os.getenv("AWS_ACCESS_KEY_ID")
-        self.secret_key = os.getenv("STORAGE_SECRET_ACCESS_KEY") or os.getenv("AWS_SECRET_ACCESS_KEY")
+    def __init__(self, bucket: str | None = None, access_key: str | None = None, secret_key: str | None = None):
+        self.access_key = access_key or os.getenv("STORAGE_ACCESS_KEY_ID") or os.getenv("AWS_ACCESS_KEY_ID")
+        self.secret_key = secret_key or os.getenv("STORAGE_SECRET_ACCESS_KEY") or os.getenv("AWS_SECRET_ACCESS_KEY")
         self.region = os.getenv("STORAGE_REGION") or os.getenv("AWS_REGION")
         self.bucket = bucket or os.getenv("STORAGE_BUCKET_NAME") or os.getenv("AWS_STORAGE_BUCKET_NAME")
         endpoint = os.getenv("STORAGE_ENDPOINT_URL")
@@ -79,13 +79,21 @@ class PrivateS3Storage(S3Storage):
     Used for user content that must only be reachable through presigned URLs
     (synced screenshots). Fails closed: without PRIVATE_STORAGE_BUCKET_NAME
     it refuses to start rather than fall back to the public document bucket.
+
+    Credentials: a key scoped to this bucket (PRIVATE_STORAGE_ACCESS_KEY_ID /
+    PRIVATE_STORAGE_SECRET_ACCESS_KEY) is recommended; when unset, the
+    document storage credentials are used.
     """
 
     def __init__(self):
         bucket = os.getenv("PRIVATE_STORAGE_BUCKET_NAME")
         if not bucket:
             raise ValueError("PRIVATE_STORAGE_BUCKET_NAME must name a private bucket")
-        super().__init__(bucket=bucket)
+        access_key = os.getenv("PRIVATE_STORAGE_ACCESS_KEY_ID")
+        secret_key = os.getenv("PRIVATE_STORAGE_SECRET_ACCESS_KEY")
+        if bool(access_key) != bool(secret_key):
+            raise ValueError("Set both PRIVATE_STORAGE_ACCESS_KEY_ID and PRIVATE_STORAGE_SECRET_ACCESS_KEY, or neither")
+        super().__init__(bucket=bucket, access_key=access_key, secret_key=secret_key)
 
     def upload(self, key: str, body: bytes, content_type: str) -> str:
         raise NotImplementedError("Private objects have no public URL; use presigned_get_url")
