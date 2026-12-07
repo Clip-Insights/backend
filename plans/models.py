@@ -46,6 +46,12 @@ class Plan(models.Model):
     max_notes_per_video = models.PositiveIntegerField(default=0)
     max_screenshots_per_video = models.PositiveIntegerField(default=0)
 
+    # Features
+    cloud_sync = models.BooleanField(
+        default=False,
+        help_text="Sync extension notes, screenshots, summaries and key points to the server",
+    )
+
     class Meta:
         ordering = ["sort_order"]
 

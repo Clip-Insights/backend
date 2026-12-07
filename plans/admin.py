@@ -13,8 +13,9 @@ class PlanAdmin(admin.ModelAdmin):
         "daily_summaries",
         "daily_chat_messages",
         "storage_limit_mb",
+        "cloud_sync",
     )
-    list_filter = ("is_active",)
+    list_filter = ("is_active", "cloud_sync")
     ordering = ("sort_order",)
 
 

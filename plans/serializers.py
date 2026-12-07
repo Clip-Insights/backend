@@ -13,6 +13,7 @@ LIMIT_FIELDS = [
     "max_note_chars",
     "max_notes_per_video",
     "max_screenshots_per_video",
+    "cloud_sync",
 ]
 
 
