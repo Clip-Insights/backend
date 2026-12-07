@@ -6,11 +6,11 @@ from botocore.exceptions import ClientError
 
 
 class S3Storage:
-    def __init__(self):
+    def __init__(self, bucket: str | None = None):
         self.access_key = os.getenv("STORAGE_ACCESS_KEY_ID") or os.getenv("AWS_ACCESS_KEY_ID")
         self.secret_key = os.getenv("STORAGE_SECRET_ACCESS_KEY") or os.getenv("AWS_SECRET_ACCESS_KEY")
         self.region = os.getenv("STORAGE_REGION") or os.getenv("AWS_REGION")
-        self.bucket = os.getenv("STORAGE_BUCKET_NAME") or os.getenv("AWS_STORAGE_BUCKET_NAME")
+        self.bucket = bucket or os.getenv("STORAGE_BUCKET_NAME") or os.getenv("AWS_STORAGE_BUCKET_NAME")
         endpoint = os.getenv("STORAGE_ENDPOINT_URL")
         if not endpoint and self.region:
             endpoint = f"https://s3.{self.region}.backblazeb2.com"
@@ -71,3 +71,21 @@ class S3Storage:
                 return None
             raise
         return int(response["ContentLength"])
+
+
+class PrivateS3Storage(S3Storage):
+    """Same account and endpoint, but a bucket with no public read access.
+
+    Used for user content that must only be reachable through presigned URLs
+    (synced screenshots). Fails closed: without PRIVATE_STORAGE_BUCKET_NAME
+    it refuses to start rather than fall back to the public document bucket.
+    """
+
+    def __init__(self):
+        bucket = os.getenv("PRIVATE_STORAGE_BUCKET_NAME")
+        if not bucket:
+            raise ValueError("PRIVATE_STORAGE_BUCKET_NAME must name a private bucket")
+        super().__init__(bucket=bucket)
+
+    def upload(self, key: str, body: bytes, content_type: str) -> str:
+        raise NotImplementedError("Private objects have no public URL; use presigned_get_url")

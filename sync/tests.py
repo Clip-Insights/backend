@@ -16,7 +16,7 @@ from rest_framework.test import APITestCase
 
 from files.models import File
 from files.utils import storage_info
-from integrations.registry import get_storage
+from integrations.registry import get_private_storage
 from plans.models import MB, Plan, UserPlan
 from sync.models import Insight, Note, Screenshot
 from sync.serializers import to_millis
@@ -57,7 +57,7 @@ class SyncTestCase(APITestCase):
     plan = Plan.PRO
 
     def setUp(self):
-        self.storage = get_storage()
+        self.storage = get_private_storage()
         self.storage.clear()
         self.user = make_user(plan=self.plan)
         self.client.force_authenticate(user=self.user)

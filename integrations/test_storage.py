@@ -85,3 +85,36 @@ def test_registry_resolves_memory_storage(monkeypatch):
     monkeypatch.setenv("STORAGE_PROVIDER", "memory")
     registry._singletons.clear()
     assert isinstance(registry.get_storage(), MemoryStorage)
+
+
+def test_private_s3_storage_uses_private_bucket(monkeypatch):
+    _s3_storage(monkeypatch)
+    monkeypatch.setenv("PRIVATE_STORAGE_BUCKET_NAME", "screenshots-private")
+    from integrations.storage.s3 import PrivateS3Storage
+
+    storage = PrivateS3Storage()
+    assert storage.bucket == "screenshots-private"
+    assert "screenshots-private" in storage.presigned_get_url("k.jpg", 60)
+    with pytest.raises(NotImplementedError):
+        storage.upload("k.jpg", b"x", "image/jpeg")  # no public URLs for private objects
+
+
+def test_private_s3_storage_fails_closed_without_bucket(monkeypatch):
+    _s3_storage(monkeypatch)  # the public bucket is configured...
+    monkeypatch.delenv("PRIVATE_STORAGE_BUCKET_NAME", raising=False)
+    from integrations.storage.s3 import PrivateS3Storage
+
+    with pytest.raises(ValueError):  # ...but is never used as a fallback
+        PrivateS3Storage()
+
+
+def test_registry_private_storage_is_separate_capability(monkeypatch):
+    from integrations.storage.memory import MemoryStorage
+
+    monkeypatch.setenv("STORAGE_PROVIDER", "memory")
+    monkeypatch.delenv("PRIVATE_STORAGE_PROVIDER", raising=False)
+    registry._singletons.clear()
+    private = registry.get_private_storage()
+    assert isinstance(private, MemoryStorage)  # defaults to STORAGE_PROVIDER's choice
+    assert private is not registry.get_storage()
+    registry._singletons.clear()

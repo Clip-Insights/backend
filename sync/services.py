@@ -15,7 +15,7 @@ from rest_framework import status
 from rest_framework.exceptions import APIException
 
 from files.utils import storage_info
-from integrations.registry import get_storage
+from integrations.registry import get_private_storage
 from plans.models import Plan
 from plans.services import LimitExceeded, get_plan_for
 
@@ -217,7 +217,7 @@ def _delete_object_after_commit(screenshot_id, key: str) -> None:
 
     def _delete():
         try:
-            get_storage().delete(key)
+            get_private_storage().delete(key)
         except Exception:
             logger.exception("Could not delete screenshot object %s; cleanup_sync will retry", key)
             return
@@ -341,7 +341,7 @@ def request_screenshot_upload(user, data: dict) -> dict:
         screenshot.save()
 
     ttl = int(UPLOAD_URL_TTL.total_seconds())
-    url = get_storage().presigned_put_url(screenshot.storage_key, screenshot.content_type, ttl)
+    url = get_private_storage().presigned_put_url(screenshot.storage_key, screenshot.content_type, ttl)
     return {
         "status": "upload_required",
         "screenshot": screenshot,
@@ -376,7 +376,7 @@ def _discard_upload(screenshot: Screenshot, storage) -> None:
 
 def commit_screenshot(user, client_id) -> dict:
     plan, _ = require_mode(user, write=True)
-    storage = get_storage()
+    storage = get_private_storage()
     rejection = None
     with transaction.atomic():
         screenshot = Screenshot.objects.select_for_update().filter(user=user, client_id=client_id).first()
@@ -420,7 +420,7 @@ def commit_screenshot(user, client_id) -> dict:
 def image_url(screenshot: Screenshot, storage=None) -> str | None:
     if screenshot.is_deleted or screenshot.status != Screenshot.STATUS_COMMITTED or not screenshot.storage_key:
         return None
-    storage = storage or get_storage()
+    storage = storage or get_private_storage()
     return storage.presigned_get_url(screenshot.storage_key, int(DOWNLOAD_URL_TTL.total_seconds()))
 
 
@@ -484,7 +484,7 @@ def changes_since(user, cursor: str | None, limit: int) -> dict:
         settle = (now() - FEED_SETTLE, ZERO_UUID)
         position = min(position, settle) if position else settle
 
-    storage = get_storage()
+    storage = get_private_storage()
     return {
         "items": [payload(row, storage) for row in page],
         "next_cursor": encode_cursor(*position),
@@ -493,7 +493,7 @@ def changes_since(user, cursor: str | None, limit: int) -> dict:
 
 
 def content_items(user, platform: str, content_id: str) -> list[dict]:
-    storage = get_storage()
+    storage = get_private_storage()
     items = []
     for model in SYNC_MODELS:
         queryset = live(model.objects.filter(user=user, platform=platform, content_id=content_id))
@@ -526,7 +526,7 @@ def status_payload(user) -> dict:
 # Cleanup (management command) and account deletion
 # --------------------------------------------------------------------------- #
 def cleanup(dry_run: bool = False) -> dict:
-    storage = get_storage()
+    storage = get_private_storage()
     counts = {"expired_uploads": 0, "orphaned_objects": 0, "purged_tombstones": 0, "errors": 0}
 
     expired = Screenshot.objects.filter(

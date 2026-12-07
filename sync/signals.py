@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 @receiver(pre_delete, sender=settings.AUTH_USER_MODEL, dispatch_uid="sync.delete_user_objects")
 def delete_user_objects(sender, instance, **kwargs):
-    from integrations.registry import get_storage
+    from integrations.registry import get_private_storage
 
     from .services import storage_keys_for_user
 
@@ -25,12 +25,18 @@ def delete_user_objects(sender, instance, **kwargs):
     if not keys:
         return
 
+    user_id = instance.pk
+
     def _delete():
-        storage = get_storage()
+        try:
+            storage = get_private_storage()
+        except Exception:
+            logger.exception("Private storage unavailable; %d objects of deleted user %s remain", len(keys), user_id)
+            return
         for key in keys:
             try:
                 storage.delete(key)
             except Exception:
-                logger.exception("Could not delete %s for deleted user %s", key, instance.pk)
+                logger.exception("Could not delete %s for deleted user %s", key, user_id)
 
     transaction.on_commit(_delete)
