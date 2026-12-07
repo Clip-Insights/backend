@@ -1,0 +1,110 @@
+"""Self-service account deletion.
+
+Order of checks: an active paid subscription refuses the request (the user
+must cancel first, so Paddle never bills a deleted account), then the caller
+re-authenticates:
+
+- accounts with a usable password send that password;
+- Google-only accounts (unusable password) send a fresh Google ID token from
+  a new Google sign-in. It must verify against our client ids, belong to the
+  account's email and have been issued within GOOGLE_REAUTH_MAX_AGE, so a
+  token captured earlier (or the long-lived JWT alone) cannot delete the
+  account.
+
+Deletion removes the user row inside one transaction. Database records
+cascade or are removed by pre_delete signals (sync rows, files and folders,
+which store user_id without a foreign key). Storage objects (screenshots,
+PDFs) are queued in that transaction and deleted after commit; failures are
+retried by `cleanup_sync` and never block the deletion. Outstanding refresh
+tokens are blacklisted first, since their user link is SET_NULL.
+"""
+from datetime import UTC, datetime, timedelta
+
+from django.contrib.auth import get_user_model
+from django.db import transaction
+from django.utils.timezone import now
+from google.auth.exceptions import TransportError
+from rest_framework import status
+from rest_framework.exceptions import APIException
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+
+from integrations.registry import get_oauth
+
+GOOGLE_REAUTH_MAX_AGE = timedelta(minutes=10)
+
+
+class AccountDeletionRefused(APIException):
+    def __init__(self, reason: str, message: str, status_code: int):
+        self.status_code = status_code
+        super().__init__(detail={"code": "account_deletion_refused", "reason": reason, "message": message})
+
+
+def blocking_subscription(user):
+    """The subscription that would keep billing a deleted account, if any.
+
+    Anything not canceled and not already scheduled to cancel at period end
+    (active, trialing, past_due with retries pending, paused).
+    """
+    from billing.models import Subscription
+
+    subscription = Subscription.objects.filter(user=user).first()
+    if subscription and subscription.status != "canceled" and not subscription.cancel_at_period_end:
+        return subscription
+    return None
+
+
+def ensure_no_active_subscription(user) -> None:
+    if blocking_subscription(user):
+        raise AccountDeletionRefused(
+            "active_subscription",
+            "You have an active subscription. Cancel it first (Account > Billing), then delete your account.",
+            status.HTTP_409_CONFLICT,
+        )
+
+
+def reauthenticate(user, password: str | None, google_id_token: str | None) -> None:
+    if user.has_usable_password():
+        if not password:
+            raise AccountDeletionRefused(
+                "credentials_required", "Enter your password to delete your account.", status.HTTP_400_BAD_REQUEST
+            )
+        if not user.check_password(password):
+            raise AccountDeletionRefused(
+                "reauthentication_failed", "The password is incorrect.", status.HTTP_403_FORBIDDEN
+            )
+        return
+
+    if not google_id_token:
+        raise AccountDeletionRefused(
+            "credentials_required",
+            "Sign in with Google again to confirm deleting your account.",
+            status.HTTP_400_BAD_REQUEST,
+        )
+    try:
+        info = get_oauth().verify(google_id_token)
+    except TransportError:
+        raise AccountDeletionRefused(
+            "google_unavailable", "Could not reach Google. Please try again.", status.HTTP_503_SERVICE_UNAVAILABLE
+        )
+    except ValueError:
+        raise AccountDeletionRefused(
+            "reauthentication_failed", "The Google sign-in could not be verified.", status.HTTP_403_FORBIDDEN
+        )
+    if (info.get("email") or "").lower() != user.email.lower():
+        raise AccountDeletionRefused(
+            "reauthentication_failed", "Sign in with the Google account of this profile.", status.HTTP_403_FORBIDDEN
+        )
+    issued_at = info.get("issued_at")
+    if not issued_at or now() - datetime.fromtimestamp(issued_at, tz=UTC) > GOOGLE_REAUTH_MAX_AGE:
+        raise AccountDeletionRefused(
+            "reauthentication_stale",
+            "Sign in with Google again to confirm; that sign-in is too old.",
+            status.HTTP_403_FORBIDDEN,
+        )
+
+
+@transaction.atomic
+def delete_account(user) -> None:
+    for token in OutstandingToken.objects.filter(user=user):
+        BlacklistedToken.objects.get_or_create(token=token)
+    get_user_model().objects.get(pk=user.pk).delete()

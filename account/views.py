@@ -18,6 +18,8 @@ import logging
 from .utils import Util
 from google.auth.exceptions import TransportError
 from integrations.registry import get_oauth
+from plans.throttling import StructuredThrottleMixin
+from .deletion import delete_account, ensure_no_active_subscription, reauthenticate
 from django.utils.http import urlsafe_base64_decode
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.utils.encoding import smart_str, DjangoUnicodeDecodeError
@@ -235,6 +237,26 @@ class GoogleLoginView(APIView):
                 {'error': 'Connection error with Google servers. Please try again.'},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE
             )
+
+
+class DeleteAccountView(StructuredThrottleMixin, APIView):
+    """Permanently delete the caller's account after re-authentication.
+
+    POST (not DELETE) because the request carries credentials in its body.
+    Uses the default renderer so errors keep the structured
+    `{code, reason, message}` shape. See account/deletion.py.
+    """
+
+    permission_classes = [IsAuthenticated]
+    throttle_scope = "account_delete"
+
+    def post(self, request):
+        user = request.user
+        ensure_no_active_subscription(user)
+        reauthenticate(user, request.data.get("password"), request.data.get("google_id_token"))
+        delete_account(user)
+        logger.info("Account %s deleted by its owner", user.pk)
+        return Response({"status": "deleted", "msg": "Your account and its data were deleted."}, status=status.HTTP_200_OK)
 
 
 class EmailVerificationView(APIView):

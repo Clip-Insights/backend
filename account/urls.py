@@ -14,6 +14,7 @@ from account.views import (
     UserLogoutView,
     EmailVerificationView,
     ResendVerificationView,
+    DeleteAccountView,
 )
 
 urlpatterns = [
@@ -29,4 +30,5 @@ urlpatterns = [
     path('google-login/', GoogleLoginView.as_view(), name='google-login'),
     path('verify-email/<uid>/<token>/', EmailVerificationView.as_view(), name='verify-email'),
     path('resend-verification/', ResendVerificationView.as_view(), name='resend-verification'),
+    path('delete/', DeleteAccountView.as_view(), name='delete-account'),
 ]
