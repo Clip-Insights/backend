@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Insight, Note, Screenshot
+from .models import Insight, Note, ObjectDeletion, Screenshot, SyncState
 
 COMMON_FILTERS = ("platform", "deleted_at")
 COMMON_READONLY = ("id", "server_updated_at")
@@ -28,3 +28,20 @@ class InsightAdmin(admin.ModelAdmin):
     list_filter = ("kind", *COMMON_FILTERS)
     search_fields = ("content_id", "user__email")
     readonly_fields = COMMON_READONLY
+
+
+@admin.register(SyncState)
+class SyncStateAdmin(admin.ModelAdmin):
+    list_display = ("user", "read_only_since", "updated_at")
+    search_fields = ("user__email",)
+    readonly_fields = ("updated_at",)
+
+
+@admin.register(ObjectDeletion)
+class ObjectDeletionAdmin(admin.ModelAdmin):
+    """Storage deletes still pending; rows with attempts > 0 have failed before."""
+
+    list_display = ("storage", "key", "reason", "attempts", "created_at", "updated_at")
+    list_filter = ("storage", "reason")
+    search_fields = ("key",)
+    readonly_fields = ("id", "created_at", "updated_at")

@@ -7,8 +7,12 @@ import uuid
 from datetime import timedelta
 from io import StringIO
 
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.core.management import call_command
+from django.test import override_settings
 from django.urls import reverse
 from django.utils.timezone import now
 from rest_framework import status
@@ -17,8 +21,9 @@ from rest_framework.test import APITestCase
 from files.models import File
 from files.utils import storage_info
 from integrations.registry import get_private_storage
+from plans import services as plan_services
 from plans.models import MB, Plan, UserPlan
-from sync.models import Insight, Note, Screenshot
+from sync.models import Insight, Note, ObjectDeletion, Screenshot, SyncState
 from sync.serializers import to_millis
 from sync.services import FEED_SETTLE, PENDING_UPLOAD_GRACE, TOMBSTONE_RETENTION, encode_cursor
 
@@ -57,6 +62,7 @@ class SyncTestCase(APITestCase):
     plan = Plan.PRO
 
     def setUp(self):
+        cache.clear()  # throttle counters
         self.storage = get_private_storage()
         self.storage.clear()
         self.user = make_user(plan=self.plan)
@@ -499,21 +505,16 @@ class PullTests(SyncTestCase):
 # Cleanup command and account deletion
 # --------------------------------------------------------------------------- #
 class CleanupTests(SyncTestCase):
-    def test_cleanup_removes_abandoned_uploads_orphans_and_old_tombstones(self):
+    def test_cleanup_removes_abandoned_uploads_and_old_tombstones(self):
         abandoned = uuid.uuid4()
         self.upload_request(abandoned)
-        abandoned_row = Screenshot.objects.get(client_id=abandoned)
-        self.storage.put(abandoned_row.storage_key, b"x")  # uploaded but never committed
-        Screenshot.objects.filter(pk=abandoned_row.pk).update(
+        abandoned_key = Screenshot.objects.get(client_id=abandoned).storage_key
+        self.storage.put(abandoned_key, b"x")  # uploaded but never committed
+        Screenshot.objects.filter(client_id=abandoned).update(
             upload_expires_at=now() - PENDING_UPLOAD_GRACE - timedelta(minutes=1)
         )
         in_flight = uuid.uuid4()
         self.upload_request(in_flight)
-
-        # Tombstone whose object delete failed earlier.
-        orphan = self.upload_screenshot()
-        orphan_key = Screenshot.objects.get(client_id=orphan).storage_key
-        Screenshot.objects.filter(client_id=orphan).update(deleted_at=now())
 
         old_note = uuid.uuid4()
         self.push_one(note_item(old_note, updated=ms(-10), deleted=True))
@@ -521,16 +522,34 @@ class CleanupTests(SyncTestCase):
 
         out = StringIO()
         call_command("cleanup_sync", "--dry-run", stdout=out)
-        self.assertIn("1 expired uploads, 1 orphaned objects, 1 tombstones", out.getvalue())
+        self.assertIn("1 expired uploads", out.getvalue())
+        self.assertIn("1 tombstones", out.getvalue())
         self.assertTrue(Screenshot.objects.filter(client_id=abandoned).exists())
 
-        call_command("cleanup_sync", stdout=StringIO())
+        with self.captureOnCommitCallbacks(execute=True):
+            call_command("cleanup_sync", stdout=StringIO())
         self.assertFalse(Screenshot.objects.filter(client_id=abandoned).exists())
-        self.assertFalse(self.storage.exists(abandoned_row.storage_key))
+        self.assertFalse(self.storage.exists(abandoned_key))
         self.assertTrue(Screenshot.objects.filter(client_id=in_flight).exists())
-        self.assertFalse(self.storage.exists(orphan_key))
-        self.assertEqual(Screenshot.objects.get(client_id=orphan).storage_key, "")
         self.assertFalse(Note.objects.filter(client_id=old_note).exists())
+        self.assertFalse(ObjectDeletion.objects.exists())
+
+    def test_failed_object_deletes_stay_queued_and_are_retried(self):
+        client_id = self.upload_screenshot()
+        key = Screenshot.objects.get(client_id=client_id).storage_key
+        delete = {"type": "screenshot", "client_id": str(client_id), "content_id": VIDEO,
+                  "updated_at": ms(-1), "deleted": True}
+        with patch.object(type(self.storage), "delete", side_effect=RuntimeError("bucket down")):
+            with self.captureOnCommitCallbacks(execute=True):
+                self.assertEqual(self.push_one(delete)["status"], "applied")
+        queued = ObjectDeletion.objects.get(key=key)
+        self.assertEqual((queued.storage, queued.attempts), (ObjectDeletion.STORAGE_PRIVATE, 1))
+        self.assertIn("bucket down", queued.last_error)
+        self.assertTrue(self.storage.exists(key))
+
+        call_command("cleanup_sync", stdout=StringIO())
+        self.assertFalse(self.storage.exists(key))
+        self.assertFalse(ObjectDeletion.objects.exists())
 
     def test_account_deletion_removes_rows_and_objects(self):
         client_id = self.upload_screenshot()
@@ -540,6 +559,166 @@ class CleanupTests(SyncTestCase):
             User.objects.get(pk=self.user.pk).delete()
         self.assertFalse(self.storage.exists(key))
         self.assertFalse(Note.objects.exists() or Screenshot.objects.exists())
+
+
+# --------------------------------------------------------------------------- #
+# Downgrade: read-only for 90 days, then deleted
+# --------------------------------------------------------------------------- #
+class ReadOnlyRetentionTests(SyncTestCase):
+    def set_plan(self, slug, expires_at=None, signal=True):
+        plan = Plan.objects.get(slug=slug)
+        if signal:  # what billing webhooks and admin edits do
+            UserPlan.objects.update_or_create(user=self.user, defaults={"plan": plan, "expires_at": expires_at})
+        else:  # no save at all, e.g. a row edited by a bulk update
+            UserPlan.objects.filter(user=self.user).update(plan=plan, expires_at=expires_at)
+        self.user = User.objects.get(pk=self.user.pk)
+        self.client.force_authenticate(user=self.user)
+
+    def clock(self):
+        state = SyncState.objects.filter(user=self.user).first()
+        return state.read_only_since if state else None
+
+    def test_downgrade_starts_clock_and_stops_counting_screenshots(self):
+        self.upload_screenshot(size=1000)
+        File.objects.create(user_id=self.user.id, path="p.com/x", name="a.pdf", size=MB)
+        self.assertIsNone(self.clock())
+
+        self.set_plan(Plan.FREE)
+        self.assertAlmostEqual(self.clock().timestamp(), now().timestamp(), delta=5)
+        body = self.client.get(reverse("sync-status")).json()
+        self.assertEqual(body["mode"], "read_only")
+        self.assertIsNotNone(body["read_only_since"])
+        self.assertIsNotNone(body["delete_after"])
+
+        info = storage_info(self.user)
+        self.assertEqual((info["screenshot_space"], info["used_space"]), (0, MB))
+        # Retained bytes cannot push a Free user over the PDF limit.
+        free = Plan.objects.get(slug=Plan.FREE)
+        self.assertEqual(info["remaining_space"], free.storage_limit_bytes - MB)
+
+    def test_reupgrade_clears_clock_and_restores_writes(self):
+        client_id = uuid.uuid4()
+        self.push_one(note_item(client_id, text="kept", updated=ms(-30)))
+        self.set_plan(Plan.FREE)
+        self.assertIsNotNone(self.clock())
+
+        self.set_plan(Plan.PREMIUM)
+        self.assertIsNone(self.clock())
+        self.assertEqual(self.push_one(note_item(client_id, text="edited", updated=ms(-1)))["status"], "applied")
+        self.assertEqual(self.client.get(reverse("sync-status")).json()["read_only_since"], None)
+
+    def test_expired_entitlement_starts_clock_at_expiry(self):
+        self.push_one(note_item())
+        expired = now() - timedelta(days=3)
+        self.set_plan(Plan.PRO, expires_at=expired, signal=False)
+        self.assertIsNone(self.clock())
+
+        call_command("cleanup_sync", stdout=StringIO())
+        self.assertEqual(self.clock(), expired)
+
+    def test_request_starts_clock_lazily(self):
+        self.push_one(note_item())
+        self.set_plan(Plan.FREE, signal=False)
+        self.assertEqual(self.client.get(reverse("sync-status")).json()["mode"], "read_only")
+        self.assertIsNotNone(self.clock())
+
+    def test_data_is_deleted_after_90_days_read_only(self):
+        client_id = self.upload_screenshot()
+        key = Screenshot.objects.get(client_id=client_id).storage_key
+        self.push_one(note_item())
+        self.push_one({"type": "summary", "content_id": VIDEO, "text": "s", "updated_at": ms(-1)})
+        self.set_plan(Plan.FREE)
+        SyncState.objects.filter(user=self.user).update(read_only_since=now() - timedelta(days=89))
+
+        call_command("cleanup_sync", stdout=StringIO())
+        self.assertTrue(Note.objects.filter(user=self.user).exists())  # day 89: kept
+
+        SyncState.objects.filter(user=self.user).update(read_only_since=now() - timedelta(days=91))
+        out = StringIO()
+        call_command("cleanup_sync", "--dry-run", stdout=out)
+        self.assertIn("1 read-only users purged", out.getvalue())
+        self.assertTrue(Note.objects.filter(user=self.user).exists())
+
+        with self.captureOnCommitCallbacks(execute=True):
+            call_command("cleanup_sync", stdout=StringIO())
+        for model in (Note, Screenshot, Insight, SyncState):
+            self.assertFalse(model.objects.filter(user=self.user).exists(), model.__name__)
+        self.assertFalse(self.storage.exists(key))
+        self.assertEqual(self.client.get(reverse("sync-status")).json()["mode"], "unavailable")
+
+    def test_reupgraded_user_is_never_purged(self):
+        self.push_one(note_item())
+        self.set_plan(Plan.FREE)
+        SyncState.objects.filter(user=self.user).update(read_only_since=now() - timedelta(days=200))
+        self.set_plan(Plan.PRO, signal=False)  # clock not cleared by a save
+
+        call_command("cleanup_sync", stdout=StringIO())
+        self.assertTrue(Note.objects.filter(user=self.user).exists())
+        self.assertIsNone(self.clock())
+
+    def test_clock_clears_when_read_only_user_deletes_everything(self):
+        client_id = uuid.uuid4()
+        self.push_one(note_item(client_id, updated=ms(-10)))
+        self.set_plan(Plan.FREE)
+        self.push_one(note_item(client_id, updated=ms(-1), deleted=True))
+        self.assertEqual(self.client.get(reverse("sync-status")).json()["mode"], "unavailable")
+        self.assertIsNone(self.clock())
+
+
+class CloudSyncFlagTests(SyncTestCase):
+    def tearDown(self):
+        plan_services._plan_cache.clear()
+
+    def test_gating_follows_the_admin_editable_flag(self):
+        Plan.objects.filter(slug=Plan.PRO).update(cloud_sync=False)
+        self.client.force_authenticate(user=User.objects.get(pk=self.user.pk))
+        self.assertEqual(self.push(note_item()).json()["reason"], "sync_not_available")
+
+        Plan.objects.filter(slug=Plan.FREE).update(cloud_sync=True)
+        plan_services._plan_cache.clear()
+        self.client.force_authenticate(user=make_user("free@test.com", plan=Plan.FREE))
+        self.assertEqual(self.push_one(note_item())["status"], "applied")
+
+    def test_flag_is_seeded_for_paid_plans_and_public(self):
+        flags = dict(Plan.objects.values_list("slug", "cloud_sync"))
+        self.assertEqual(flags, {"guest": False, "free": False, "pro": True, "premium": True})
+        plans = {p["slug"]: p["cloud_sync"] for p in self.client.get(reverse("plan-list")).json()["plans"]}
+        self.assertTrue(plans["pro"])
+        self.assertFalse(plans["free"])
+
+
+# --------------------------------------------------------------------------- #
+# Rate limiting
+# --------------------------------------------------------------------------- #
+THROTTLE_RATES = {
+    "sync_read": "2/min",
+    "sync_push": "100/min",
+    "sync_upload": "1/min",
+    "sync_commit": "100/min",
+    "account_delete": "100/min",
+}
+
+
+@override_settings(API_THROTTLE_RATES=THROTTLE_RATES)
+class ThrottleTests(SyncTestCase):
+    def test_read_endpoints_are_rate_limited_per_user(self):
+        for _ in range(2):
+            self.assertEqual(self.changes().status_code, status.HTTP_200_OK)
+        response = self.client.get(reverse("sync-status"))  # same scope as changes
+        self.assertEqual(response.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+        body = response.json()
+        self.assertEqual((body["code"], body["reason"], body["cta"]), ("limit_exceeded", "rate_limited", "wait"))
+        self.assertIn("resets_at", body)
+        self.assertGreaterEqual(int(response["Retry-After"]), 1)
+
+        # Other scopes and other users have their own budgets.
+        self.assertEqual(self.push(note_item()).status_code, status.HTTP_200_OK)
+        self.client.force_authenticate(user=make_user("other@test.com"))
+        self.assertEqual(self.changes().status_code, status.HTTP_200_OK)
+
+    def test_upload_url_has_its_own_lower_limit(self):
+        self.assertEqual(self.upload_request().status_code, status.HTTP_200_OK)
+        self.assertEqual(self.upload_request().json()["reason"], "rate_limited")
 
 
 class StorageInfoTests(SyncTestCase):

@@ -137,6 +137,50 @@ class Insight(SyncedItem):
         return f"{self.kind} {self.content_id} ({self.user_id})"
 
 
+class SyncState(models.Model):
+    """Per-user sync bookkeeping: the read-only (downgrade) retention clock.
+
+    `read_only_since` is set when a user who has synced data is no longer on a
+    plan with `cloud_sync`, and cleared when they are again. 90 days after it,
+    cleanup_sync deletes the user's synced data. See docs/NOTES_SYNC.md.
+    """
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, primary_key=True, related_name="sync_state"
+    )
+    read_only_since = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.user_id} read-only since {self.read_only_since}"
+
+
+class ObjectDeletion(models.Model):
+    """Durable queue of storage objects to delete.
+
+    Rows are written in the same transaction that removes the database
+    records, so a key is never lost: the delete is attempted right after
+    commit, and cleanup_sync retries whatever failed. It has no FK to the
+    user on purpose: the user may be gone.
+    """
+
+    STORAGE_DOCUMENTS = "documents"  # integrations.registry.get_storage (PDFs)
+    STORAGE_PRIVATE = "private"  # integrations.registry.get_private_storage (screenshots)
+    STORAGE_CHOICES = [(STORAGE_DOCUMENTS, "Documents"), (STORAGE_PRIVATE, "Private")]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    storage = models.CharField(max_length=10, choices=STORAGE_CHOICES)
+    key = models.CharField(max_length=1024)
+    reason = models.CharField(max_length=40)
+    attempts = models.PositiveIntegerField(default=0)
+    last_error = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.storage}:{self.key} ({self.reason})"
+
+
 def live(queryset):
     """Rows that are not tombstoned (and, for screenshots, are committed)."""
     queryset = queryset.filter(deleted_at__isnull=True)

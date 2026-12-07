@@ -3,6 +3,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from plans.throttling import StructuredThrottleMixin
+
 from .models import Screenshot, live
 from .serializers import (
     PUSH_SERIALIZERS,
@@ -29,19 +31,21 @@ from .services import (
 )
 
 
-class SyncStatusView(APIView):
+class SyncStatusView(StructuredThrottleMixin, APIView):
     """Sync mode (enabled / read_only / unavailable), quota and per-video caps."""
 
     permission_classes = [IsAuthenticated]
+    throttle_scope = "sync_read"
 
     def get(self, request):
         return Response(status_payload(request.user), status=status.HTTP_200_OK)
 
 
-class ChangesView(APIView):
+class ChangesView(StructuredThrottleMixin, APIView):
     """Incremental pull: every change (including tombstones) after `since`."""
 
     permission_classes = [IsAuthenticated]
+    throttle_scope = "sync_read"
 
     def get(self, request):
         require_mode(request.user, write=False)
@@ -51,10 +55,11 @@ class ChangesView(APIView):
         return Response(data, status=status.HTTP_200_OK)
 
 
-class ContentItemsView(APIView):
+class ContentItemsView(StructuredThrottleMixin, APIView):
     """All live items for one piece of content, for re-hydrating an evicted cache."""
 
     permission_classes = [IsAuthenticated]
+    throttle_scope = "sync_read"
 
     def get(self, request):
         require_mode(request.user, write=False)
@@ -64,10 +69,11 @@ class ContentItemsView(APIView):
         return Response({"items": items}, status=status.HTTP_200_OK)
 
 
-class PushView(APIView):
+class PushView(StructuredThrottleMixin, APIView):
     """Batch upsert/delete. Each item succeeds or fails on its own."""
 
     permission_classes = [IsAuthenticated]
+    throttle_scope = "sync_push"
 
     def post(self, request):
         plan, mode = require_mode(request.user, write=False)
@@ -105,10 +111,11 @@ class PushView(APIView):
         return Response({"results": results}, status=status.HTTP_200_OK)
 
 
-class ScreenshotUploadURLView(APIView):
+class ScreenshotUploadURLView(StructuredThrottleMixin, APIView):
     """Step 1 of an upload: reserve quota and get a presigned PUT URL."""
 
     permission_classes = [IsAuthenticated]
+    throttle_scope = "sync_upload"
 
     def post(self, request):
         serializer = UploadRequestSerializer(data=request.data)
@@ -120,10 +127,11 @@ class ScreenshotUploadURLView(APIView):
         )
 
 
-class ScreenshotCommitView(APIView):
+class ScreenshotCommitView(StructuredThrottleMixin, APIView):
     """Step 3 of an upload: verify the object in the bucket and publish the row."""
 
     permission_classes = [IsAuthenticated]
+    throttle_scope = "sync_commit"
 
     def post(self, request):
         serializer = CommitSerializer(data=request.data)
@@ -134,10 +142,11 @@ class ScreenshotCommitView(APIView):
         )
 
 
-class ScreenshotImageURLView(APIView):
+class ScreenshotImageURLView(StructuredThrottleMixin, APIView):
     """Fresh presigned GET for a screenshot whose earlier URL expired."""
 
     permission_classes = [IsAuthenticated]
+    throttle_scope = "sync_read"
 
     def get(self, request, client_id):
         require_mode(request.user, write=False)

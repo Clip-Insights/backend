@@ -16,19 +16,29 @@ from rest_framework.exceptions import APIException
 
 from files.utils import storage_info
 from integrations.registry import get_private_storage
-from plans.models import Plan
+from plans.models import Plan, UserPlan
 from plans.services import LimitExceeded, get_plan_for
 
-from .models import Insight, Note, Screenshot, live, visible_in_feed
+from .deletions import (
+    REASON_READ_ONLY_EXPIRED,
+    REASON_SCREENSHOT_DELETED,
+    REASON_UPLOAD_ABANDONED,
+    drain_object_deletions,
+    queue_object_deletions,
+)
+from .models import Insight, Note, ObjectDeletion, Screenshot, SyncState, live, visible_in_feed
 from .serializers import MAX_SCREENSHOT_BYTES, TYPE_NOTE, TYPE_SCREENSHOT, item_payload
 
 logger = logging.getLogger(__name__)
 
-SYNC_PLAN_SLUGS = frozenset({Plan.PRO, Plan.PREMIUM})
+# Gating is the admin-editable Plan.cloud_sync flag (True for pro and premium).
+MODE_ENABLED = "enabled"  # plan has cloud_sync: read and write
+MODE_READ_ONLY = "read_only"  # no cloud_sync, but retained server data: read, export, delete
+MODE_UNAVAILABLE = "unavailable"  # no cloud_sync and nothing stored
 
-MODE_ENABLED = "enabled"  # paid plan: read and write
-MODE_READ_ONLY = "read_only"  # no paid plan, but retained server data: read, export, delete
-MODE_UNAVAILABLE = "unavailable"  # no paid plan and nothing stored
+# How long synced data is kept after a user loses cloud_sync (downgrade or
+# expiry) before cleanup_sync deletes it. Re-upgrading in time stops the clock.
+READ_ONLY_RETENTION = timedelta(days=90)
 
 UPLOAD_URL_TTL = timedelta(minutes=10)
 DOWNLOAD_URL_TTL = timedelta(minutes=15)
@@ -74,25 +84,61 @@ def has_retained_data(user) -> bool:
     return any(live(model.objects.filter(user=user)).exists() for model in SYNC_MODELS)
 
 
+def _cloud_sync_lapsed_at(user) -> datetime:
+    """Best known moment the user stopped having cloud_sync.
+
+    When an expired entitlement is the cause, that is its expiry time; any
+    other change (webhook downgrade, admin edit, plan flag turned off) is
+    noticed when it happens, so "now" is accurate to within the sweep period.
+    """
+    user_plan = UserPlan.objects.filter(user=user).select_related("plan").first()
+    if user_plan and user_plan.plan.cloud_sync and user_plan.expires_at and user_plan.expires_at <= now():
+        return user_plan.expires_at
+    return now()
+
+
+def read_only_clock(user, plan: Plan, persist: bool = True) -> datetime | None:
+    """Return `read_only_since` after reconciling it with the effective plan.
+
+    Set when the user has live synced data but `plan` lacks cloud_sync;
+    cleared when the plan has cloud_sync again or no data is left. Called on
+    every sync request, whenever a UserPlan is saved (signals.py) and by the
+    cleanup_sync sweep, so expiry-driven downgrades without any save are
+    still caught.
+    """
+    state = SyncState.objects.filter(user=user).first()
+    since = state.read_only_since if state else None
+    if plan.cloud_sync or not has_retained_data(user):
+        if since and persist:
+            SyncState.objects.filter(user=user).update(read_only_since=None, updated_at=now())
+        return None
+    if since is None:
+        since = _cloud_sync_lapsed_at(user)
+        if persist:
+            SyncState.objects.update_or_create(user=user, defaults={"read_only_since": since})
+    return since
+
+
 def sync_mode(user, plan: Plan | None = None) -> str:
     plan = plan or get_plan_for(user)
-    if plan.slug in SYNC_PLAN_SLUGS:
+    since = read_only_clock(user, plan)
+    if plan.cloud_sync:
         return MODE_ENABLED
-    return MODE_READ_ONLY if has_retained_data(user) else MODE_UNAVAILABLE
+    return MODE_READ_ONLY if since else MODE_UNAVAILABLE
 
 
 def _not_available() -> LimitExceeded:
     return LimitExceeded(
         reason="sync_not_available",
-        message="Cloud sync is included with the Pro and Premium plans. "
+        message="Cloud sync is included with paid plans. "
         "Upgrade to keep your notes and screenshots across devices.",
     )
 
 
 def _read_only_message() -> str:
     return (
-        "Your plan no longer includes cloud sync. Your synced items are kept and you can still "
-        "view, export or delete them. Upgrade to sync new changes."
+        "Your plan no longer includes cloud sync. Your synced items are kept for 90 days, and you "
+        "can still view, export or delete them. Upgrade to sync new changes."
     )
 
 
@@ -212,29 +258,16 @@ def _apply_insight(user, plan: Plan, kind: str, data: dict) -> tuple[str, Insigh
     return STATUS_APPLIED, insight
 
 
-def _delete_object_after_commit(screenshot_id, key: str) -> None:
-    """Delete the bytes once the tombstone is durable; cleanup retries failures."""
-
-    def _delete():
-        try:
-            get_private_storage().delete(key)
-        except Exception:
-            logger.exception("Could not delete screenshot object %s; cleanup_sync will retry", key)
-            return
-        Screenshot.objects.filter(id=screenshot_id, storage_key=key).update(storage_key="")
-
-    transaction.on_commit(_delete)
-
-
 def _tombstone_screenshot(screenshot: Screenshot, updated_at: datetime) -> None:
+    # The bytes are deleted through the durable queue once this commits.
+    queue_object_deletions(ObjectDeletion.STORAGE_PRIVATE, [screenshot.storage_key], REASON_SCREENSHOT_DELETED)
+    screenshot.storage_key = ""
     screenshot.deleted_at = now()
     screenshot.status = Screenshot.STATUS_COMMITTED  # tombstones must reach the feed
     screenshot.upload_expires_at = None
     screenshot.client_updated_at = max(screenshot.client_updated_at, updated_at)
     screenshot.touch()
     screenshot.save()
-    if screenshot.storage_key:
-        _delete_object_after_commit(screenshot.id, screenshot.storage_key)
 
 
 def _apply_screenshot_delete(user, plan: Plan, data: dict) -> tuple[str, Screenshot]:
@@ -503,10 +536,14 @@ def content_items(user, platform: str, content_id: str) -> list[dict]:
 
 def status_payload(user) -> dict:
     plan = get_plan_for(user)
+    mode = sync_mode(user, plan)
+    since = read_only_clock(user, plan, persist=False) if mode == MODE_READ_ONLY else None
     info = storage_info(user)
     return {
-        "mode": sync_mode(user, plan),
+        "mode": mode,
         "plan": plan.slug,
+        "read_only_since": since.isoformat() if since else None,
+        "delete_after": (since + READ_ONLY_RETENTION).isoformat() if since else None,
         "storage": {
             "used_space": info["used_space"],
             "screenshot_space": info["screenshot_space"],
@@ -523,47 +560,78 @@ def status_payload(user) -> dict:
 
 
 # --------------------------------------------------------------------------- #
-# Cleanup (management command) and account deletion
+# Cleanup (management command), downgrade retention and account deletion
 # --------------------------------------------------------------------------- #
-def cleanup(dry_run: bool = False) -> dict:
-    storage = get_private_storage()
-    counts = {"expired_uploads": 0, "orphaned_objects": 0, "purged_tombstones": 0, "errors": 0}
+def storage_keys_for_user(user) -> list[str]:
+    return list(Screenshot.objects.filter(user=user).exclude(storage_key="").values_list("storage_key", flat=True))
 
+
+@transaction.atomic
+def purge_user_sync_data(user, reason: str) -> int:
+    """Delete every synced row of `user` (tombstones included) and queue the objects."""
+    queue_object_deletions(ObjectDeletion.STORAGE_PRIVATE, storage_keys_for_user(user), reason)
+    removed = sum(model.objects.filter(user=user).delete()[0] for model in SYNC_MODELS)
+    SyncState.objects.filter(user=user).delete()
+    return removed
+
+
+def _users_to_check_for_retention():
+    from django.contrib.auth import get_user_model
+
+    user_ids = set(SyncState.objects.filter(read_only_since__isnull=False).values_list("user_id", flat=True))
+    for model in SYNC_MODELS:
+        user_ids.update(live(model.objects.all()).values_list("user_id", flat=True).distinct())
+    return get_user_model().objects.filter(pk__in=user_ids)
+
+
+def cleanup(dry_run: bool = False) -> dict:
+    counts = {
+        "expired_uploads": 0,
+        "read_only_started": 0,
+        "read_only_purged": 0,
+        "purged_tombstones": 0,
+        "objects_deleted": 0,
+        "object_errors": 0,
+    }
+
+    # 1. Upload URLs never committed: drop the row, queue the (maybe) uploaded object.
     expired = Screenshot.objects.filter(
         status=Screenshot.STATUS_PENDING, upload_expires_at__lt=now() - PENDING_UPLOAD_GRACE
     )
     for screenshot in expired.iterator():
         counts["expired_uploads"] += 1
-        if dry_run:
-            continue
-        try:
-            if screenshot.storage_key:
-                storage.delete(screenshot.storage_key)
-            screenshot.delete()
-        except Exception:
-            counts["errors"] += 1
-            logger.exception("Could not remove expired upload %s", screenshot.storage_key)
+        if not dry_run:
+            with transaction.atomic():
+                queue_object_deletions(
+                    ObjectDeletion.STORAGE_PRIVATE, [screenshot.storage_key], REASON_UPLOAD_ABANDONED
+                )
+                screenshot.delete()
 
-    orphaned = Screenshot.objects.filter(deleted_at__isnull=False).exclude(storage_key="")
-    for screenshot in orphaned.iterator():
-        counts["orphaned_objects"] += 1
-        if dry_run:
-            continue
-        try:
-            storage.delete(screenshot.storage_key)
-            Screenshot.objects.filter(id=screenshot.id).update(storage_key="")
-        except Exception:
-            counts["errors"] += 1
-            logger.exception("Could not delete tombstoned object %s", screenshot.storage_key)
+    # 2. Read-only retention: start clocks missed by request-time checks (an
+    #    entitlement that simply expired), clear them for re-upgraded users,
+    #    and delete data whose 90 days have passed. The plan is re-resolved
+    #    here, so a user who re-upgraded is never purged.
+    horizon = now() - READ_ONLY_RETENTION
+    for user in _users_to_check_for_retention():
+        had_clock = SyncState.objects.filter(user=user, read_only_since__isnull=False).exists()
+        since = read_only_clock(user, get_plan_for(user), persist=not dry_run)
+        if since and not had_clock:
+            counts["read_only_started"] += 1
+        if since and since <= horizon:
+            counts["read_only_purged"] += 1
+            if not dry_run:
+                purge_user_sync_data(user, REASON_READ_ONLY_EXPIRED)
 
-    horizon = now() - TOMBSTONE_RETENTION
+    # 3. Tombstones past retention (clients with older cursors get 410).
+    tombstone_horizon = now() - TOMBSTONE_RETENTION
     for model in SYNC_MODELS:
-        stale = model.objects.filter(deleted_at__lt=horizon)
-        if model is Screenshot:
-            stale = stale.filter(storage_key="")  # never drop the record of an undeleted object
+        stale = model.objects.filter(deleted_at__lt=tombstone_horizon)
         counts["purged_tombstones"] += stale.count() if dry_run else stale.delete()[0]
+
+    # 4. Queued object deletes (screenshots and PDFs), including retries.
+    if dry_run:
+        counts["objects_deleted"] = ObjectDeletion.objects.count()
+    else:
+        drained = drain_object_deletions()
+        counts["objects_deleted"], counts["object_errors"] = drained["deleted"], drained["failed"]
     return counts
-
-
-def storage_keys_for_user(user) -> list[str]:
-    return list(Screenshot.objects.filter(user=user).exclude(storage_key="").values_list("storage_key", flat=True))
