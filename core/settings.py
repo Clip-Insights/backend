@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 from dotenv import load_dotenv
 from datetime import timedelta
+from django.core.exceptions import ImproperlyConfigured
 from utils.logger import TracebackFormatter
 from datetime import datetime
 
@@ -27,9 +28,19 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # See https://docs.djangoproject.com/en/5.0/howto/deployment/checklist/
 
 # SECURITY
-SECRET_KEY="django-insecure-c&h%o@dnxbu(kh^rso$m6qnf9_)nr(=(qx_3aw!dq__l4otp34"
 ENVIRONMENT = os.getenv("DJANGO_ENV", "development")
 DEBUG = ENVIRONMENT != "production"
+
+# Signs sessions, password-reset tokens and (via SIMPLE_JWT's default
+# SIGNING_KEY) every JWT, so changing it signs all users out. Production must
+# provide it; development, tests and the Docker build's collectstatic step
+# (which runs without DJANGO_ENV=production) fall back to a dev-only key.
+_DEV_ONLY_SECRET_KEY = "django-insecure-dev-only-never-use-in-production"
+SECRET_KEY = os.getenv("SECRET_KEY", "").strip()
+if not SECRET_KEY:
+    if ENVIRONMENT == "production":
+        raise ImproperlyConfigured("SECRET_KEY must be set when DJANGO_ENV=production.")
+    SECRET_KEY = _DEV_ONLY_SECRET_KEY
 ALLOWED_HOSTS = ["*"]
 
 # Application definition

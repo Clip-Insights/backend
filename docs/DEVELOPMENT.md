@@ -35,6 +35,7 @@ Settings live in `core/settings.py` and are read from `.env` (via `python-dotenv
 | Variable | Purpose |
 |---|---|
 | `DJANGO_ENV` | Set to `production` to disable `DEBUG` |
+| `DJANGO_SECRET_KEY` | Django secret key; also signs every JWT. **Required when `DJANGO_ENV=production`** (startup fails without it); development and tests fall back to a dev-only key. Generate one with `uv run python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"`. Changing it signs all users out. |
 | `DATABASE_NAME` / `USER` / `PASSWORD` / `HOST` / `PORT` | CockroachDB connection |
 | `DATABASE_CERT_PATH` | Path to the CockroachDB CA certificate (`sslmode=verify-full`) |
 | `LLM_PROVIDER`, `LLM_MODEL`, `LLM_TEMPERATURE`, `LLM_MAX_OUTPUT_TOKENS` | LLM selection and tuning |
