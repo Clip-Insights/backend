@@ -44,6 +44,9 @@ class GoogleOAuthVerifier:
                     return {
                         "email": idinfo["email"],
                         "name": idinfo.get("name", ""),
+                        # Epoch seconds; lets callers demand a fresh sign-in
+                        # (account deletion re-authentication).
+                        "issued_at": idinfo.get("iat"),
                     }
                 except TransportError:
                     if attempt == max_retries - 1:

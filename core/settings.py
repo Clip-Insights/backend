@@ -50,6 +50,7 @@ INSTALLED_APPS = [
     "analytics",
     "plans",
     "billing",
+    "sync",
 ]
 
 MIDDLEWARE = [
@@ -192,6 +193,16 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
         "rest_framework_simplejwt.authentication.JWTAuthentication",
     ),
+}
+
+# Per-user request rates for throttled views (plans/throttling.py). Format
+# "<count>/<sec|min|hour|day>"; each can be overridden from the environment.
+API_THROTTLE_RATES = {
+    "sync_read": os.getenv("THROTTLE_SYNC_READ", "120/min"),  # status, changes, content, image-url
+    "sync_push": os.getenv("THROTTLE_SYNC_PUSH", "60/min"),  # batches of up to 100 items
+    "sync_upload": os.getenv("THROTTLE_SYNC_UPLOAD", "30/min"),  # screenshot upload URLs
+    "sync_commit": os.getenv("THROTTLE_SYNC_COMMIT", "30/min"),  # screenshot commits
+    "account_delete": os.getenv("THROTTLE_ACCOUNT_DELETE", "5/hour"),  # also bounds password guessing
 }
 
 # JWT Settings

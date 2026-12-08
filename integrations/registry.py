@@ -22,6 +22,12 @@ _PROVIDERS = {
     },
     "storage": {
         "s3": "integrations.storage.s3.S3Storage",
+        "memory": "integrations.storage.memory.MemoryStorage",
+    },
+    # Same providers, separate capability: a bucket without public access.
+    "private_storage": {
+        "s3": "integrations.storage.s3.PrivateS3Storage",
+        "memory": "integrations.storage.memory.MemoryStorage",
     },
     "email": {
         "smtp": "integrations.email.smtp.SMTPEmailSender",
@@ -81,6 +87,11 @@ def get_vectorstore():
 
 def get_storage():
     return _get("storage", "STORAGE_PROVIDER", "s3")
+
+
+def get_private_storage():
+    """Storage for objects only reachable via presigned URLs (synced screenshots)."""
+    return _get("private_storage", "PRIVATE_STORAGE_PROVIDER", os.getenv("STORAGE_PROVIDER", "s3"))
 
 
 def get_email():

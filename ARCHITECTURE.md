@@ -15,6 +15,7 @@ The Clip Insights backend is a Python 3.13 application built with Django 6 and D
 | `videos` | Structured summaries, key points, transcript budgets, and streamed video chat. |
 | `files` | PDF upload, file and folder operations, search, and storage usage. |
 | `plans` | Plan definitions, user entitlements, rolling usage windows, and request allowances. |
+| `sync` | Paid-plan server copies of extension notes, screenshots, summaries, and key points. |
 | `billing` | Purchase catalog, checkout configuration, subscription state, cancellation, and Paddle webhooks. |
 | `analytics` | GA4 ingestion and administrative reporting. |
 | `integrations` | Interfaces, provider implementations, configuration, and lazy provider resolution. |
@@ -36,6 +37,7 @@ Paths below are relative to the backend base URL.
 | Files and folders | `/api/files/` | Authenticated, scoped by user. |
 | Plan catalog | `GET /api/plans/` | Public. |
 | Plan and usage | `GET /api/plans/me/` | Authenticated. |
+| Notes sync | `/api/sync/` (`status/`, `changes/`, `content/`, `push/`, `screenshots/…`) | Authenticated; writes require Pro or Premium. See [NOTES_SYNC.md](./docs/NOTES_SYNC.md). |
 | Billing catalog | `GET /api/billing/catalog/` | Public. |
 | Subscription and checkout | `/api/billing/subscription/`, `checkout/`, `cancel/` | Authenticated. |
 | Paddle notifications | `POST /api/billing/webhook/` | Validated by webhook signature. |
@@ -72,19 +74,19 @@ The Cockroach vector-store adapter uses Django's database connection. Its `video
 
 `account.User` uses a UUID primary key and email as the login identifier. Email/password registration creates an inactive account and sends a verification link. Google sign-in validates a Google ID token through the OAuth provider.
 
-DRF SimpleJWT issues access and refresh tokens. Access tokens last five minutes and refresh tokens last seven days. Logout blacklists the refresh token. Clients manage access-token renewal and retry; authorization decisions remain on the backend. Django's built-in staff, superuser, and model-permission system controls administrative access.
+DRF SimpleJWT issues access and refresh tokens. Access tokens last five minutes and refresh tokens last seven days. Logout blacklists the refresh token. `POST /api/account/delete/` deletes an account after re-authentication (password, or a fresh Google sign-in for Google-only accounts) and is refused while a subscription is active; database records are removed in one transaction and storage objects through a retried deletion queue (see [NOTES_SYNC.md](./docs/NOTES_SYNC.md#account-deletion)). Clients manage access-token renewal and retry; authorization decisions remain on the backend. Django's built-in staff, superuser, and model-permission system controls administrative access.
 
 ## Plans and usage
 
-`Plan` stores feature allowances, transcript budgets, note/screenshot caps, storage limits, and per-file limits. `UserPlan` assigns a plan and optional expiry to an account. Anonymous callers resolve to the guest plan; authenticated callers resolve to an active, unexpired entitlement or the free plan.
+`Plan` stores feature allowances, transcript budgets, note/screenshot caps, storage limits, per-file limits, and the `cloud_sync` feature flag. `UserPlan` assigns a plan and optional expiry to an account. Anonymous callers resolve to the guest plan; authenticated callers resolve to an active, unexpired entitlement or the free plan.
 
-AI allowance is measured over a rolling 24-hour window using `UsageEvent` rows. The API returns used, limit, remaining, and reset time. A depleted allowance produces a structured HTTP 429 response with a reason and an upgrade or wait action. Note and screenshot caps are supplied by this API and applied in the extension, where that working data lives.
+AI allowance is measured over a rolling 24-hour window using `UsageEvent` rows. The API returns used, limit, remaining, and reset time. A depleted allowance produces a structured HTTP 429 response with a reason and an upgrade or wait action. Note and screenshot caps are supplied by this API and applied in the extension, where that working data lives; the sync API enforces the same caps on items synced to the server.
 
 ## Documents and persistence
 
 The `files` module stores PDF objects in AWS S3 and metadata in CockroachDB. Upload requests require authentication, a PDF content type, available account storage, and a permitted file size. File and folder queries are filtered by the requesting user.
 
-Storage usage is the sum of saved file sizes; the allowance comes from the user's effective plan. File deletion removes both the object and metadata. Folder deletion removes contained documents and reports partial failures when an object cannot be deleted.
+Storage usage is the sum of saved file sizes and, while the plan includes cloud sync, synced screenshot sizes; the allowance comes from the user's effective plan. File deletion removes both the object and metadata. Folder deletion removes contained documents and reports partial failures when an object cannot be deleted.
 
 | Data | Location |
 | --- | --- |
@@ -94,6 +96,8 @@ Storage usage is the sum of saved file sizes; the allowance comes from the user'
 | Plans, usage events, and subscriptions | CockroachDB. |
 | Retrieved transcript chunks and vectors | CockroachDB vector-store table. |
 | Working notes and screenshots | Browser IndexedDB, managed by the extension. |
+| Synced notes, summaries, key points, screenshot metadata (plans with `cloud_sync`) | CockroachDB (`sync` app). |
+| Synced screenshot images | Private object-storage bucket, reached through presigned URLs. |
 
 ## Billing
 
@@ -111,6 +115,7 @@ The registry maps service capabilities to provider classes and creates instances
 | Embeddings | `EMBEDDING_PROVIDER` | Vector representation for transcript retrieval. |
 | Vector store | `VECTORSTORE_PROVIDER` | CockroachDB or in-memory test store. |
 | Document storage | `STORAGE_PROVIDER` | S3 upload and deletion. |
+| Private storage | `PRIVATE_STORAGE_PROVIDER`, `PRIVATE_STORAGE_BUCKET_NAME` | Synced screenshots; presigned PUT/GET only. |
 | Email | `EMAIL_PROVIDER` | SMTP, Resend, or console output. |
 | OAuth | `OAUTH_PROVIDER` | Google ID-token verification. |
 | Billing | `PAYMENT_PROVIDER` | Paddle or test provider. |

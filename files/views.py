@@ -15,16 +15,13 @@ from plans.services import LimitExceeded, get_plan_for
 from .models import File, Folder
 from .serializers import FileSerializer, FolderSerializer
 from .utils import storage_info
+from .utils import storage_key_from_path as _storage_key_from_path
 
 logger = logging.getLogger(__name__)
 
 
 def _user_id(request) -> str:
     return str(request.user.id)
-
-
-def _storage_key_from_path(path: str) -> str:
-    return path.split(".com/")[1]
 
 
 class FileAPIView(APIView):
