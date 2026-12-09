@@ -1,4 +1,7 @@
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
+from django.test import override_settings
 from rest_framework.test import APITestCase
 from rest_framework import status
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -39,6 +42,50 @@ class AccountTests(APITestCase):
         response = self.client.post(self.register_url, data)
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertIn("token", response.data)
+
+    def test_registration_keeps_a_given_name(self):
+        response = self.client.post(self.register_url, {
+            "email": "named@example.com", "name": "  Ada Lovelace ", "password": "newpassword123",
+        })
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(User.objects.get(email="named@example.com").name, "Ada Lovelace")
+
+    def test_registration_without_a_name_uses_the_email_prefix(self):
+        response = self.client.post(self.register_url, {
+            "email": "no.name+tag@example.com", "password": "newpassword123",
+        })
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(User.objects.get(email="no.name+tag@example.com").name, "no.name+tag")
+
+    def test_registration_with_a_blank_name_uses_the_email_prefix(self):
+        for blank in ("", "   "):
+            email = f"blank{len(blank)}@example.com"
+            response = self.client.post(self.register_url, {
+                "email": email, "name": blank, "password": "newpassword123",
+            })
+            self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+            self.assertEqual(User.objects.get(email=email).name, f"blank{len(blank)}")
+
+    def test_registration_still_rejects_a_taken_email(self):
+        response = self.client.post(self.register_url, {
+            "email": "test@example.com", "password": "newpassword123",
+        })
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("email", response.data)
+
+    @override_settings(ENVIRONMENT="production")
+    def test_nameless_registration_sends_a_verification_email_greeting_the_derived_name(self):
+        with patch("account.utils.get_email") as get_email:
+            response = self.client.post(self.register_url, {
+                "email": "verify.me@example.com", "password": "newpassword123",
+            })
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        user = User.objects.get(email="verify.me@example.com")
+        self.assertFalse(user.is_active)
+        sent = get_email.return_value.send.call_args
+        self.assertIsNotNone(sent, "verification email was not sent")
+        self.assertIn("Dear verify.me,", str(sent))
+        self.assertIn("/verify-email/", str(sent))
 
     def test_user_login(self):
         data = {"email": "test@example.com", "password": "testpassword123"}
