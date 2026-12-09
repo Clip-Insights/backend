@@ -13,14 +13,28 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 
 
+def name_from_email(email):
+    """Display name for an account created without one: the part before the "@"."""
+    return email.split("@", 1)[0][:200]
+
+
 class UserRegistrationSerializer(serializers.ModelSerializer):
+    # Optional so sign-up needs only email and password. The model column stays
+    # required: create() fills a blank name from the email, the same fallback the
+    # Google sign-up path uses, so greetings and emails never show an empty name.
+    name = serializers.CharField(max_length=200, required=False, allow_blank=True)
+
     class Meta:
         model = User
         fields = ["email", "name", "password"]
         extra_kwargs = {"password": {"write_only": True}}
 
     def create(self, validate_data):
-        return User.objects.create_user(**validate_data)
+        name = (validate_data.pop("name", "") or "").strip()
+        return User.objects.create_user(
+            name=name or name_from_email(validate_data["email"]),
+            **validate_data,
+        )
 
 
 class UserLoginSerializer(serializers.ModelSerializer):
