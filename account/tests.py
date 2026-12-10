@@ -125,6 +125,30 @@ class AccountTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["email"], "test@example.com")
 
+    def test_profile_name_can_be_changed(self):
+        response = self.client.patch(
+            self.profile_url, {"name": "  Ada Lovelace  "}, format="json", **self.auth_headers)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["name"], "Ada Lovelace")
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.name, "Ada Lovelace")
+
+    def test_profile_name_cannot_be_blank(self):
+        response = self.client.patch(
+            self.profile_url, {"name": "   "}, format="json", **self.auth_headers)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_profile_update_ignores_email(self):
+        response = self.client.patch(
+            self.profile_url, {"name": "Ada", "email": "other@example.com"}, format="json", **self.auth_headers)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.email, "test@example.com")
+
+    def test_profile_update_requires_sign_in(self):
+        response = self.client.patch(self.profile_url, {"name": "Ada"}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
     def test_change_password(self):
         data = {"password": "newpassword123"}
         response = self.client.post(

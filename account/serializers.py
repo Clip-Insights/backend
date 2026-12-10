@@ -51,6 +51,16 @@ class UserProfileSerializer(serializers.ModelSerializer):
         fields = ["id", "email", "name"]
 
 
+class UserProfileUpdateSerializer(serializers.ModelSerializer):
+    """Only the display name can be changed here; the email is the sign-in identity."""
+
+    name = serializers.CharField(max_length=200, allow_blank=False, trim_whitespace=True)
+
+    class Meta:
+        model = User
+        fields = ["name"]
+
+
 class UserChangePasswordSerializer(serializers.Serializer):
     password = serializers.CharField(
         max_length=255, style={"input_type": "password"}, write_only=True

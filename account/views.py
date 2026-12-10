@@ -9,6 +9,7 @@ from .renderers import UserRenderer
 from .serializers import (
     UserLoginSerializer,
     UserProfileSerializer,
+    UserProfileUpdateSerializer,
     UserRegistrationSerializer,
     UserPasswordResetSerializer,
     UserChangePasswordSerializer,
@@ -135,6 +136,12 @@ class UserProfileView(APIView):
     def get(self, request, format=None):
         serializer = UserProfileSerializer(request.user)
         return Response(serializer.data, status=status.HTTP_200_OK)
+
+    def patch(self, request, format=None):
+        serializer = UserProfileUpdateSerializer(request.user, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(UserProfileSerializer(request.user).data, status=status.HTTP_200_OK)
 
 
 class UserChangePasswordView(APIView):
