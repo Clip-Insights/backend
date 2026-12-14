@@ -14,6 +14,7 @@ import logging
 import time
 from datetime import datetime, timedelta
 
+from django.db.models import Count, Min
 from django.utils.timezone import now
 from rest_framework.exceptions import APIException
 
@@ -71,8 +72,15 @@ def ensure_user_plan(user) -> UserPlan:
     created before the plans app existed, so their first authenticated request
     self-heals the missing row (and /plans/me/ shows real zeroed usage).
     """
-    user_plan = getattr(user, "user_plan", None)
-    if user_plan is None:
+    # Same cache `user.user_plan` uses, but filled with the plan in one query.
+    rel = UserPlan.user.field.remote_field
+    user_plan = rel.get_cached_value(user, default=None)  # None is cached after a failed lookup
+    if user_plan is not None:
+        return user_plan
+    user_plan = UserPlan.objects.select_related("plan").filter(user=user).first()
+    if user_plan is not None:
+        rel.set_cached_value(user, user_plan)
+    else:
         user_plan, _ = UserPlan.objects.get_or_create(
             user=user, defaults={"plan": _get_plan(Plan.FREE)}
         )
@@ -148,11 +156,20 @@ def usage_summary(user, plan: Plan) -> dict:
     `resets_at` (UTC ISO-8601, null when nothing is counted) is when `used`
     next decreases, so clients can show when a depleted limit unblocks.
     """
+    # One grouped query for all kinds; the oldest event in the window is when
+    # the next allowance returns (same as limit_resets_at with skip=0).
+    rows = (
+        UsageEvent.objects.filter(user=user, created_at__gte=now() - USAGE_WINDOW)
+        .values("kind")
+        .annotate(used=Count("id"), oldest=Min("created_at"))
+    )
+    stats = {row["kind"]: row for row in rows}
     summary = {}
     for kind, (field, _) in DAILY_LIMIT_FIELDS.items():
         limit = getattr(plan, field)
-        used = usage_in_window(user, kind)
-        resets_at = limit_resets_at(user, kind)
+        row = stats.get(kind)
+        used = row["used"] if row else 0
+        resets_at = row["oldest"] + USAGE_WINDOW if row else None
         summary[kind] = {
             "used": used,
             "limit": limit,

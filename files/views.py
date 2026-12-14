@@ -131,8 +131,9 @@ class FolderAPIView(APIView):
 
     def get(self, request):
         user_id = _user_id(request)
-        folders = Folder.objects.filter(user_id=user_id).all()
-        return Response(FolderSerializer(folders, many=True).data)
+        folders = list(Folder.objects.filter(user_id=user_id))
+        context = {"folder_stats": FolderSerializer.stats_for(folders)}
+        return Response(FolderSerializer(folders, many=True, context=context).data)
 
     def post(self, request):
         user_id = _user_id(request)
