@@ -45,6 +45,24 @@ uv run python manage.py runserver
 
 Run `uv run pytest` for the test suite.
 
+## Local checks
+
+Git hooks run these checks on your machine through [prek](https://prek.j178.dev). There is no cloud CI.
+
+```bash
+uv tool install prek   # once per machine
+prek install           # once per clone
+```
+
+| When | What runs |
+| --- | --- |
+| On commit | Ruff on staged files (syntax errors and undefined names only) |
+| On push | Django system checks |
+
+Every commit is also checked for private keys, merge conflict markers and files over 1 MB. To run everything by hand, use `prek run --all-files` and `prek run --all-files --stage pre-push`.
+
+`pytest` is not in the hooks because it creates a test database on the server set by `DATABASE_HOST` in `.env`. Check that value is local before you run it.
+
 ## Explore further
 
 [Detailed architecture](./ARCHITECTURE.md) · [Configuration and verification](./docs/DEVELOPMENT.md) · [Contributing](./AGENTS.md)
