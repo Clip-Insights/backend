@@ -11,10 +11,12 @@ import numbers by roughly 3-10x because startup CPU is throttled).
 
 ## Fixes applied in code
 
-1. **Persistent DB connections** — `CONN_MAX_AGE=600` + `CONN_HEALTH_CHECKS`
-   (`core/settings.py`). Django's default closes the connection after every
-   request, so *every* API call was paying the ~1-2 s TLS handshake again.
-   This is the single biggest win for "summary/chat/everything is slow".
+1. **Pooled DB connections** — `OPTIONS["pool"]` + `CONN_HEALTH_CHECKS`
+   (`core/settings.py`). Under ASGI each request runs in a new thread, so
+   thread-local persistent connections (`CONN_MAX_AGE`) were never reused and
+   every API call paid the ~1-2 s TLS handshake. Django's psycopg pool is
+   shared across threads. The health check costs one empty round trip per
+   request (connection checkout), far less than a handshake.
 2. **Lazy `yt_dlp` import** (`videos/services/transcribe.py`) — ~200 ms of
    import work removed from every cold start; only the dormant Whisper
    transcription service pays it when invoked.

@@ -138,12 +138,25 @@ DATABASES = {
         "PASSWORD": os.getenv("DATABASE_PASSWORD", ""),
         "HOST": os.getenv("DATABASE_HOST", ""),
         "PORT": os.getenv("DATABASE_PORT", ""),
-        # Keep connections alive between requests. The TLS handshake to
-        # CockroachDB Cloud costs ~1-2s; Django's default (CONN_MAX_AGE=0)
-        # paid it on every single request.
-        "CONN_MAX_AGE": int(os.getenv("DB_CONN_MAX_AGE", 600)),
+        # Must stay 0 with a pool (Django raises otherwise). Under ASGI every
+        # request runs in a fresh thread, so thread-local persistent
+        # connections (CONN_MAX_AGE) were never reused and each request paid
+        # the TLS handshake to CockroachDB (~1-2s). The pool is shared across
+        # threads instead.
+        "CONN_MAX_AGE": 0,
+        # With a pool this becomes a cheap empty query on checkout, so a
+        # connection dropped while Cloud Run throttled the CPU is replaced.
         "CONN_HEALTH_CHECKS": True,
         'OPTIONS': {
+            'pool': {
+                'min_size': int(os.getenv("DB_POOL_MIN_SIZE", 1)),
+                'max_size': int(os.getenv("DB_POOL_MAX_SIZE", 10)),
+                'timeout': 10,
+                # Recycle before the server/proxy silently drops idle
+                # connections (pool workers are paused between requests).
+                'max_idle': 300,
+                'max_lifetime': 1800,
+            },
             'sslmode': 'verify-full',
             # Explicit CA path. libpq's default (~/.postgresql/root.crt)
             # depends on the running user's home dir, which differs between

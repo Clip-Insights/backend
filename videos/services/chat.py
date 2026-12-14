@@ -2,6 +2,7 @@ import json
 import logging
 
 from integrations.registry import get_embeddings, get_llm, get_vectorstore
+from utils.db import release_connection
 from videos.prompts import CHAT_SYSTEM_PROMPT, build_chat_user_message
 from videos.services.chunking import chunk_text
 
@@ -81,6 +82,7 @@ def build_chat_stream(youtube_url: str, user_query: str, transcription: str, cha
     messages = _history_messages(chat_history)
     messages.append({"role": "user", "content": build_chat_user_message(context=context or "", query=user_query)})
 
+    release_connection()
     for chunk in get_llm().chat_stream(messages, system=CHAT_SYSTEM_PROMPT):
         yield f"data: {json.dumps(chunk)}\n\n"
     yield "data: [DONE]\n\n"
