@@ -196,6 +196,11 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 AUTH_USER_MODEL = "account.User"
 
 
+# JSON sync pushes can include 100 items of up to 50,000 characters each.
+# DRF 3.17.2+ applies this limit to JSON bodies; Django's 2.5 MB default is
+# too small. Uploaded files are not counted toward this limit.
+DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
+
 # DRF Configurations
 # https://www.django-rest-framework.org/api-guide/settings/
 
