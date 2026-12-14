@@ -1,3 +1,4 @@
+from django.db.models import Count, Sum
 from rest_framework import serializers
 from .models import File, Folder
 
@@ -40,15 +41,35 @@ class FolderSerializer(serializers.ModelSerializer):
         model = Folder
         fields = ['id', 'name', 'items', 'size', 'user_id', 'created_date']  # Include user_id in fields
 
+    @staticmethod
+    def stats_for(folders):
+        """{folder_id: (items, size)} for many folders in one query (list endpoint)."""
+        rows = (
+            File.objects.filter(folder_id__in=[f.id for f in folders])
+            .values("folder_id")
+            .annotate(items=Count("id"), size=Sum("size"))
+        )
+        return {r["folder_id"]: (r["items"], r["size"]) for r in rows}
+
+    def _stats(self, obj):
+        stats = self.context.get("folder_stats")
+        return None if stats is None else stats.get(obj.id, (0, 0))
+
     def get_items(self, obj):
         """
         Calculate the total number of files in the folder.
         """
+        stats = self._stats(obj)
+        if stats is not None:
+            return stats[0]
         return File.objects.filter(folder_id=obj.id).count()
 
     def get_size(self, obj):
         """
         Calculate the combined size of all files in the folder.
         """
+        stats = self._stats(obj)
+        if stats is not None:
+            return stats[1]
         files = File.objects.filter(folder_id=obj.id)
         return sum(file.size for file in files)

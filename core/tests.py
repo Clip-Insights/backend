@@ -35,3 +35,11 @@ class JSONRequestBodyLimitTests(SimpleTestCase):
 
         with self.assertRaises(RequestDataTooBig):
             request.data
+
+
+class DatabasePoolSettingsTests(SimpleTestCase):
+    def test_pool_configured_and_conn_max_age_zero(self):
+        db = settings.DATABASES["default"]
+
+        self.assertEqual(db["CONN_MAX_AGE"], 0)
+        self.assertGreaterEqual(db["OPTIONS"]["pool"]["max_size"], db["OPTIONS"]["pool"]["min_size"])

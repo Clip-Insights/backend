@@ -50,6 +50,13 @@ class PlanResolutionTests(APITestCase):
         self.assertEqual(get_plan_for(user).slug, Plan.FREE)
         self.assertTrue(UserPlan.objects.filter(user=user, plan__slug=Plan.FREE).exists())
 
+    def test_selfheals_after_an_earlier_lookup_cached_the_missing_row(self):
+        user = make_user()
+        UserPlan.objects.filter(user=user).delete()
+        user = reload(user)
+        self.assertFalse(hasattr(user, "user_plan"))  # Django caches the miss
+        self.assertEqual(get_plan_for(user).slug, Plan.FREE)
+
     def test_user_with_active_paid_plan(self):
         user = make_user()
         pro = Plan.objects.get(slug=Plan.PRO)
@@ -176,3 +183,67 @@ class PlanEndpointTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(data["plan"]["slug"], "free")
         self.assertEqual(data["usage"]["summary"]["used"], 1)
+
+    def test_my_plan_query_count_is_constant(self):
+        user = reload(make_user())
+        record_usage(user, UsageEvent.KIND_SUMMARY)
+        record_usage(user, UsageEvent.KIND_CHAT)
+        self.client.force_authenticate(user=user)
+        self.client.get(reverse("my-plan"))  # warm the in-process plan cache
+        user = reload(user)
+        self.client.force_authenticate(user=user)
+
+        # user_plan + plan in one query, then one grouped usage query.
+        with self.assertNumQueries(2):
+            response = self.client.get(reverse("my-plan"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+
+class UsageSummaryTests(APITestCase):
+    def test_no_events_gives_zero_and_null_reset(self):
+        user = make_user()
+        plan = Plan.objects.get(slug=Plan.FREE)
+
+        summary = usage_summary(user, plan)
+
+        for kind in (UsageEvent.KIND_SUMMARY, UsageEvent.KIND_CHAT):
+            self.assertEqual(summary[kind]["used"], 0)
+            self.assertIsNone(summary[kind]["resets_at"])
+
+    def test_counts_both_kinds_and_resets_at_oldest_event(self):
+        user = make_user()
+        plan = Plan.objects.get(slug=Plan.FREE)
+        record_usage(user, UsageEvent.KIND_SUMMARY)
+        record_usage(user, UsageEvent.KIND_SUMMARY)
+        record_usage(user, UsageEvent.KIND_CHAT)
+        oldest = now() - timedelta(hours=3)
+        first = UsageEvent.objects.filter(user=user, kind=UsageEvent.KIND_SUMMARY).first()
+        UsageEvent.objects.filter(pk=first.pk).update(created_at=oldest)
+
+        with self.assertNumQueries(1):
+            summary = usage_summary(user, plan)
+
+        self.assertEqual(summary[UsageEvent.KIND_SUMMARY]["used"], 2)
+        self.assertEqual(summary[UsageEvent.KIND_CHAT]["used"], 1)
+        self.assertEqual(
+            summary[UsageEvent.KIND_SUMMARY]["resets_at"], (oldest + USAGE_WINDOW).isoformat()
+        )
+        self.assertEqual(
+            summary[UsageEvent.KIND_SUMMARY]["resets_at"],
+            limit_resets_at(user, UsageEvent.KIND_SUMMARY).isoformat(),
+        )
+
+    def test_events_outside_window_and_other_users_are_ignored(self):
+        user = make_user()
+        other = make_user("other@test.com")
+        plan = Plan.objects.get(slug=Plan.FREE)
+        record_usage(user, UsageEvent.KIND_CHAT)
+        record_usage(other, UsageEvent.KIND_SUMMARY)
+        UsageEvent.objects.filter(user=user).update(created_at=now() - USAGE_WINDOW - timedelta(minutes=1))
+
+        summary = usage_summary(user, plan)
+
+        self.assertEqual(summary[UsageEvent.KIND_CHAT]["used"], 0)
+        self.assertIsNone(summary[UsageEvent.KIND_CHAT]["resets_at"])
+        self.assertEqual(summary[UsageEvent.KIND_SUMMARY]["used"], 0)

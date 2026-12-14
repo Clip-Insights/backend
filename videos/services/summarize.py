@@ -4,6 +4,7 @@ from typing import List
 from pydantic import BaseModel, Field
 
 from integrations.registry import get_llm
+from utils.db import release_connection
 from videos.prompts import SUMMARY_PROMPT
 
 logger = logging.getLogger(__name__)
@@ -18,6 +19,7 @@ class VideoSummary(BaseModel):
 
 def generate_summary(youtube_url: str, transcript: str, slice_time: int) -> tuple[dict, int]:
     """Generate a summary and key points for a transcript. Returns (response_data, http_status)."""
+    release_connection()
     try:
         result = get_llm().structured(SUMMARY_PROMPT.format(transcript=transcript), VideoSummary)
     except Exception as e:

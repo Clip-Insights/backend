@@ -1,4 +1,5 @@
 """Tests for plan-based storage enforcement on file uploads."""
+import uuid
 from io import BytesIO
 from unittest.mock import MagicMock, patch
 
@@ -7,7 +8,7 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from files.models import File
+from files.models import File, Folder
 from files.utils import storage_info
 from plans.models import MB, Plan
 
@@ -67,3 +68,50 @@ class StorageInfoTests(APITestCase):
         self.assertEqual(info["allowed_space"], free.storage_limit_bytes)
         self.assertEqual(info["used_space"], 5 * MB)
         self.assertEqual(info["remaining_space"], free.storage_limit_bytes - 5 * MB)
+
+
+class FolderListTests(APITestCase):
+    def setUp(self):
+        self.user = make_user()
+        self.client.force_authenticate(user=self.user)
+        self.url = reverse("folders")
+
+    def test_items_and_size_per_folder_without_mixing_users(self):
+        other = make_user("other@test.com")
+        full = Folder.objects.create(name="full", user_id=self.user.id)
+        Folder.objects.create(name="empty", user_id=self.user.id)
+        File.objects.create(user_id=self.user.id, folder_id=full.id, path="p/1", name="a", size=100)
+        File.objects.create(user_id=self.user.id, folder_id=full.id, path="p/2", name="b", size=50)
+        File.objects.create(user_id=other.id, folder_id=uuid.uuid4(), path="p/3", name="c", size=999)
+
+        response = self.client.get(self.url)
+
+        by_name = {f["name"]: f for f in response.json()}
+        self.assertEqual(by_name["full"]["items"], 2)
+        self.assertEqual(by_name["full"]["size"], 150)
+        self.assertEqual(by_name["empty"]["items"], 0)
+        self.assertEqual(by_name["empty"]["size"], 0)
+        self.assertIsInstance(by_name["empty"]["size"], int)  # same JSON type as before
+        self.assertEqual(len(by_name), 2)
+
+    def test_query_count_does_not_grow_with_folders(self):
+        def make_folder(i):
+            folder = Folder.objects.create(name=f"f{i}", user_id=self.user.id)
+            File.objects.create(user_id=self.user.id, folder_id=folder.id, path=f"p/{i}", name="a", size=1)
+
+        make_folder(0)
+        with self.assertNumQueries(2):  # folders + one stats query
+            self.client.get(self.url)
+        for i in range(1, 6):
+            make_folder(i)
+        with self.assertNumQueries(2):
+            response = self.client.get(self.url)
+
+        self.assertEqual(len(response.json()), 6)
+
+    def test_create_response_still_has_items_and_size(self):
+        response = self.client.post(self.url, {"name": "new"}, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.json()["items"], 0)
+        self.assertEqual(response.json()["size"], 0)
