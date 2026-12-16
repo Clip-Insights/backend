@@ -35,22 +35,24 @@ Language-model providers are configurable, including Fireworks AI and Google Gem
 
 ## Run locally
 
-Use Python 3.13 and uv. Configure the database and service credentials using the [development guide](./docs/DEVELOPMENT.md), then run:
+See the [validation baseline](docs/VALIDATION.md) for exact tool versions, safe checks, review ownership and deployment evidence.
+
+Use Python 3.13.18 and uv 0.13.15. Follow the [development guide](./docs/DEVELOPMENT.md) and verify that the database target is local before applying migrations.
 
 ```bash
-uv sync
+uv sync --locked
 uv run python manage.py migrate
 uv run python manage.py runserver
 ```
 
-Run `uv run pytest` for the test suite.
+Only run `uv run pytest` with a verified disposable local database. The configured host may be a hosted cluster.
 
 ## Local checks
 
 Git hooks run these checks on your machine through [prek](https://prek.j178.dev). There is no cloud CI.
 
 ```bash
-uv tool install prek   # once per machine
+uv tool install prek==0.6.1   # once per machine
 prek install           # once per clone
 ```
 
