@@ -26,7 +26,15 @@ name="clip-tests-${tmp##*.}"
 report_tmp=''
 cleanup() {
   "$engine" rm -f "$name" >/dev/null 2>&1 || true
-  rm -rf "$tmp" ${report_tmp:+"$report_tmp"}
+  local dir
+  for dir in "$tmp" ${report_tmp:+"$report_tmp"}; do
+    rm -rf "$dir" 2>/dev/null && continue
+    # A rootful engine (Docker in CI) leaves root-owned bytecode, logs and reports
+    # in the mounted copy. Empty it from inside a container, then remove it.
+    "$engine" run --rm --pull=never --network none -v "$dir:/clean:Z" --entrypoint sh \
+      "${image:-}" -c 'rm -rf /clean/* /clean/.[!.]* /clean/..?*' >/dev/null 2>&1 || true
+    rm -rf "$dir" || echo "test-backend: could not remove $dir" >&2
+  done
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
