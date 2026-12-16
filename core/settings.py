@@ -11,12 +11,23 @@ https://docs.djangoproject.com/en/5.0/ref/settings/
 """
 
 import os
+import sys
 from pathlib import Path
 from dotenv import load_dotenv
 from datetime import timedelta
 from django.core.exceptions import ImproperlyConfigured
 from utils.logger import TracebackFormatter
 from datetime import datetime
+
+# Under pytest, whichever settings module was selected (pyproject.toml, an
+# exported DJANGO_SETTINGS_MODULE, --ds or an IDE), refuse to configure a
+# database unless ./scripts/test-backend started this process, and never read
+# .env. See core/isolation.py.
+if "pytest" in sys.modules:
+    from core import isolation
+
+    isolation.test_database(os.environ)
+    os.environ["PYTHON_DOTENV_DISABLED"] = "1"
 
 load_dotenv()
 

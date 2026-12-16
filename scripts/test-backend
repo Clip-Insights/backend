@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Only dependency metadata enters the build. The source snapshot is mounted at runtime.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+engine=${CONTAINER_ENGINE:-docker}
+command -v "$engine" >/dev/null || { echo 'Install Docker or set CONTAINER_ENGINE=podman.' >&2; exit 2; }
+if [[ ${DJANGO_SETTINGS_MODULE:-core.settings_test} != core.settings_test || -n ${PYTEST_ADDOPTS:-} ]]; then
+  echo 'Unset DJANGO_SETTINGS_MODULE and PYTEST_ADDOPTS before running isolated tests.' >&2
+  exit 2
+fi
+for arg in "$@"; do
+  case "$arg" in --ds|--ds=*|--dc|--dc=*|-c|-c?*|--override-ini*|-o|-o?*|--config-file*)
+    echo "Unsupported settings override: $arg" >&2; exit 2;;
+  esac
+done
+tmp=$(mktemp -d)
+name="clip-tests-${tmp##*.}"
+cleanup() {
+  "$engine" rm -f "$name" >/dev/null 2>&1 || true
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+cp scripts/isolation/Containerfile uv.lock pyproject.toml .python-version .tool-versions .cockroach-image "$tmp/"
+image="localhost/clipinsights-tests:$(cd "$tmp"; cat Containerfile uv.lock pyproject.toml .python-version .tool-versions .cockroach-image | sha256sum | cut -c1-20)"
+if [[ ${1:-} == --prepare ]]; then
+  "$engine" build --build-arg "DATABASE_IMAGE=$(cat .cockroach-image)" \
+    --build-arg "PYTHON_VERSION=$(cat .python-version)" --build-arg "UV_VERSION=$(awk '$1=="uv"{print $2}' .tool-versions)" \
+    -t "$image" -f "$tmp/Containerfile" "$tmp"
+  exit
+fi
+"$engine" image inspect "$image" >/dev/null 2>&1 || { echo 'Run ./scripts/test-backend --prepare first.' >&2; exit 2; }
+# Include edited and new test modules. Exclude local settings, analytics keys and Git metadata.
+git ls-files --cached --others --exclude-standard -z -- '*.py' '*.html' pyproject.toml |
+  tar --null -T - -cf - | tar -xf - -C "$tmp"
+"$engine" run --rm --pull=never --name "$name" --network none --tmpfs /run/clip:mode=700 \
+  -v "$tmp:/suite:Z" "$image" "$@"

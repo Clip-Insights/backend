@@ -33,7 +33,9 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-DJANGO_SETTINGS_MODULE = "core.settings"
+# The test settings refuse to load outside ./scripts/test-backend, so a direct
+# `pytest` run stops before it can reach the database in .env.
+DJANGO_SETTINGS_MODULE = "core.settings_test"
 # Include Django's conventional `tests.py` alongside pytest's defaults so the same
 # suite runs under both `pytest` and `python manage.py test`.
 python_files = ["tests.py", "test_*.py", "*_test.py"]

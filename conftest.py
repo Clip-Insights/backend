@@ -1,23 +1,72 @@
 """Pytest bootstrap shared by the whole backend suite.
 
-Sets safe provider defaults *before* Django/settings import so that nothing tries
-to read real third-party credentials during collection. Individual tests still
-patch `get_llm` etc. where they exercise that behaviour.
+pyproject.toml selects core.settings_test, which refuses to load outside the
+container that ./scripts/test-backend starts and forces offline providers
+before Django reads settings. This file adds what needs Django loaded:
+test doubles for providers without an offline implementation, a block on
+outbound connections, and a reset of process-wide state between tests.
 """
-import os
+import ipaddress
+import socket
 
-os.environ.setdefault("LLM_PROVIDER", "noop")
-os.environ.setdefault("EMAIL_PROVIDER", "console")
-os.environ.setdefault("ANALYTICS_PROVIDER", "noop")
-os.environ.setdefault("EMBEDDING_PROVIDER", "noop")
-os.environ.setdefault("VECTORSTORE_PROVIDER", "memory")
-os.environ.setdefault("LLM_API_KEYS", "test-key")
-os.environ.setdefault("FIREWORKS_API_KEYS", "test-key")
-# Forced, not setdefault: settings' load_dotenv() may already have set this
-# from .env (dotenv does not override, but it runs before this file on some
-# paths), and tests must never talk to the real Paddle API.
-os.environ["PAYMENT_PROVIDER"] = "noop"
-# Same reasoning: tests must never reach a real bucket. The in-memory provider
-# records objects so storage-dependent code (e.g. sync uploads) is inspectable.
-os.environ["STORAGE_PROVIDER"] = "memory"
-os.environ["PRIVATE_STORAGE_PROVIDER"] = "memory"
+import pytest
+
+from integrations import registry
+
+registry._PROVIDERS["oauth"]["unconfigured"] = "core.doubles.UnconfiguredOAuth"
+registry._PROVIDERS["transcription"]["unconfigured"] = "core.doubles.UnconfiguredTranscription"
+
+
+class UnexpectedNetworkAccess(AssertionError):
+    pass
+
+
+def _is_local(address) -> bool:
+    if isinstance(address, (str, bytes)):  # AF_UNIX path
+        return True
+    host = address[0]
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+_real_connect = socket.socket.connect
+_real_connect_ex = socket.socket.connect_ex
+
+
+def _guarded(real):
+    def connect(sock, address):
+        if not _is_local(address):
+            raise UnexpectedNetworkAccess(
+                f"Test tried to connect to {address!r}. Mock the client or provider instead."
+            )
+        return real(sock, address)
+
+    return connect
+
+
+# The test container has no network anyway; this turns a hang or a DNS error
+# into a message that names the address. Database traffic goes through libpq,
+# not Python sockets, and stays on loopback.
+socket.socket.connect = _guarded(_real_connect)
+socket.socket.connect_ex = _guarded(_real_connect_ex)
+
+
+def _reset_process_state():
+    from django.core.cache import cache
+
+    from plans import services as plan_services
+
+    registry._singletons.clear()
+    plan_services._plan_cache.clear()
+    cache.clear()  # throttle counters
+
+
+@pytest.fixture(autouse=True)
+def _isolated_process_state():
+    _reset_process_state()
+    yield
+    _reset_process_state()

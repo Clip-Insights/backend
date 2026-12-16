@@ -6,6 +6,12 @@ import sys
 
 def main():
     """Run administrative tasks."""
+    if sys.argv[1:2] == ['test']:
+        # The test runner creates and drops databases. Force the isolated test
+        # settings, which refuse to run outside ./scripts/test-backend.
+        if any(arg.startswith('--settings') for arg in sys.argv[2:]):
+            sys.exit('manage.py test always uses core.settings_test. Remove --settings.')
+        os.environ['DJANGO_SETTINGS_MODULE'] = 'core.settings_test'
     os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'core.settings')
     try:
         from django.core.management import execute_from_command_line

@@ -26,11 +26,40 @@ prek install
 prek run --all-files
 ```
 
-On Linux x86-64 with cached packages, a clean locked environment took 0.47 s to install and Ruff passed in 0.27 s. uv copied files because its cache was on a different filesystem. These are single observations, not timing requirements. Both prek stages were registered through Git configuration. On this checkout, `git hook list pre-commit` and `git hook list pre-push` show them even when the hooks directory contains only samples. Commit checks cover conflict markers, private keys, added files above 1 MB and staged Python lint. Pre-push runs Django's system checks with the configured settings.
+On Linux x86-64 with cached packages, a clean locked environment took 0.47 s to install and Ruff passed in 0.27 s. uv copied files because its cache was on a different filesystem. These are single observations, not timing requirements. Both prek stages were registered through Git configuration. On this checkout, `git hook list pre-commit` and `git hook list pre-push` show them even when the hooks directory contains only samples. Commit checks cover conflict markers, private keys, added files above 1 MB and staged Python lint. Pre-push runs Django's system checks with the configured settings. B2 will run them in the isolated launcher.
 
-**Do not run database-backed checks in a checkout pointing at a hosted cluster.** The current pytest configuration selects `core.settings`. Both settings and account serializers load dotenv. Test database creation can still contact the configured server. Verify local disposable credentials and provider isolation before invoking Django checks, migrations or pytest. The planned isolated launcher is pending.
+## Run the test suite in isolation (B1)
 
-Static inspection counted 206 test definitions in 14 app modules matching `tests.py`, `test_*.py` or `*_test.py`. The ad-hoc scripts directory is excluded. No pytest pass count or duration is claimed. Once safely isolated, run `uv run --locked python manage.py check`, `uv run --locked python manage.py makemigrations --check --dry-run` and `uv run --locked pytest`. Keep migrations enabled. Preserve the `userspace` and `textutils` app labels and test old and new writes.
+`./scripts/test-backend` is the only supported way to run pytest. It needs Docker or Podman (`CONTAINER_ENGINE=podman`).
+
+```sh
+./scripts/test-backend --prepare      # once, and after uv.lock or a pin changes
+./scripts/test-backend                # whole suite
+./scripts/test-backend core -k pool   # any pytest arguments
+```
+
+Each run copies only the `.py` and `.html` files Git tracks or would track, plus `pyproject.toml`, into a temporary directory. `.env`, `.git` and the tracked analytics key file stay out. It then starts a container with no network except loopback. Inside it, [scripts/isolation/start.py](../scripts/isolation/start.py) starts an in-memory CockroachDB from the pinned image on 127.0.0.1. It creates a `clip_test` user that may only create databases, then runs pytest with a short allowlisted environment, `TZ=UTC` and a fixed hash seed. The container and the temporary directory are removed on success, failure and Ctrl-C. Concurrent runs use separate containers and databases.
+
+Several layers keep tests away from any other database:
+
+| Guard | Where |
+| --- | --- |
+| pytest selects `core.settings_test`, which disables dotenv and replaces `DATABASES` with the loopback node | `pyproject.toml`, `core/settings_test.py` |
+| Whatever settings module is chosen (an exported `DJANGO_SETTINGS_MODULE`, `--ds` or an IDE), `core/settings.py` refuses to load under pytest unless the launcher's one-time token matches and loopback is the only network interface | `core/settings.py`, `core/isolation.py` |
+| `manage.py test` always uses the test settings and rejects `--settings` | `manage.py` |
+| Offline providers are forced. OAuth and transcription get test doubles that refuse every call, and a socket guard rejects connections to anything but loopback | `core/isolation.py`, `core/doubles.py`, `conftest.py` |
+| Registry singletons, the plan cache and Django's cache (throttle counters) are reset around every test | `conftest.py` |
+
+`core/test_isolation.py` tests the guards. The pure guard tests also run without Django: `uv run pytest -p no:django --noconftest core/test_isolation.py`. Inside the container, two more tests start fresh interpreters on a copy of the code. That copy has a fake `.env` and a synthetic disallowed host, and a spy records every DNS lookup, socket and psycopg connection.
+
+Evidence from 17 December 2026:
+
+- A direct `pytest`, a `pytest` with `DJANGO_SETTINGS_MODULE=core.settings` or `--ds=core.settings`, a forged launcher marker, `manage.py test` and `manage.py test --settings=core.settings` were each run on the host under `unshare -rn` with `strace`. Each exited non-zero with the refusal message and made zero `AF_INET` connection attempts.
+- With the `core/settings.py` guard removed, the spy test failed because Django tried to resolve the disallowed host. With the guard restored, all 16 isolation tests passed.
+- Two concurrent runs of `plans` and `account` each passed 56 tests. An interrupted run exited with 130, and no containers or temporary directories were left behind.
+- Whole suite: 207 passed in about 54 s, including about 20 s to create the test database. **`integrations/tests.py` cannot be imported:** `integrations/embeddings/` has never been committed because `.gitignore` contains `*embeddings*`. `videos/services/chat.py` imports it through the registry, so a checkout of this repository cannot serve chat. Until someone restores that package, run with `--continue-on-collection-errors` to see the rest of the suite.
+
+B2 adds Django system checks, migration drift detection and the pre-push verifier on top of this launcher.
 
 The configured database identified itself as CockroachDB CCL v26.2.11 through a read-only version query. [.cockroach-image](../.cockroach-image) pins the matching multi-platform image by digest for the future disposable test service. Verify the raw registry manifest against that digest when updating. The registry digest was checked, but migrations, pooling, vector operations and transaction behavior are still untested on that image. Keep the production connection configuration separate.
 
