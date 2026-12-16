@@ -21,9 +21,6 @@ def _missing(module: str) -> bool:
 # Class path prefix -> (module that is known to be absent, why). Each skip ends
 # by itself once the module can be found.
 _KNOWN_MISSING = {
-    "integrations.embeddings.": (
-        "integrations.embeddings", "integrations/embeddings/ was never committed",
-    ),
     "integrations.analytics.ga4.": (
         "google.analytics.data_v1beta", "google-analytics-data is not a dependency in pyproject.toml",
     ),

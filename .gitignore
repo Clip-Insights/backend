@@ -52,3 +52,6 @@ client_secrets.json
 chroma_db/
 *.dockerignore
 *static
+
+# Service-account keys never go in Git. Mount them at runtime instead.
+/analytics/*.json

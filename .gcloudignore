@@ -30,7 +30,8 @@ media/
 staticfiles/
 static/
 chroma_db/
-embeddings/
+# Root-level data folder only: integrations/embeddings/ is source code and must ship.
+/embeddings/
 
 # VCS / IDE / OS
 .git/
