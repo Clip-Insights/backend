@@ -13,11 +13,20 @@ for arg in "$@"; do
     echo "Unsupported settings override: $arg" >&2; exit 2;;
   esac
 done
+report_dir=''
+if [[ ${1:-} == --verify && -n ${CLIP_TEST_REPORT_DIR:-} ]]; then
+  report_dir=$(realpath -m -- "$CLIP_TEST_REPORT_DIR")
+  if [[ $report_dir/ == "$(pwd -P)"/* ]]; then
+    echo 'CLIP_TEST_REPORT_DIR must be outside the repository.' >&2
+    exit 2
+  fi
+fi
 tmp=$(mktemp -d)
 name="clip-tests-${tmp##*.}"
+report_tmp=''
 cleanup() {
   "$engine" rm -f "$name" >/dev/null 2>&1 || true
-  rm -rf "$tmp"
+  rm -rf "$tmp" ${report_tmp:+"$report_tmp"}
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -33,5 +42,19 @@ fi
 # Include edited and new test modules. Exclude local settings, analytics keys and Git metadata.
 git ls-files --cached --others --exclude-standard -z -- '*.py' '*.html' pyproject.toml |
   tar --null -T - -cf - | tar -xf - -C "$tmp"
+mounts=(-v "$tmp:/suite:Z")
+if [[ -n $report_dir ]]; then
+  # A directory of our own is mounted, so the caller's directory is never relabelled.
+  report_tmp=$(mktemp -d)
+  mounts+=(-v "$report_tmp:/report:Z")
+fi
+status=0
 "$engine" run --rm --pull=never --name "$name" --network none --tmpfs /run/clip:mode=700 \
-  -v "$tmp:/suite:Z" "$image" "$@"
+  "${mounts[@]}" "$image" "$@" || status=$?
+if [[ -n $report_dir && -f $report_tmp/junit.xml ]]; then
+  mkdir -p "$report_dir" && cp "$report_tmp/junit.xml" "$report_dir/junit.xml" || {
+    echo "Could not copy the JUnit report to $report_dir" >&2
+    (( status )) || status=1
+  }
+fi
+exit "$status"

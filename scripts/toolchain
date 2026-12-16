@@ -1,0 +1,19 @@
+# Sourced by bootstrap and verify from the repository root.
+require_version() {
+  if [[ "$2" != "$3" ]]; then
+    echo "Expected $1 $2, found ${3:-nothing}. Select the pinned tools and rerun ./scripts/bootstrap." >&2
+    exit 2
+  fi
+}
+pinned() { awk -v tool="$1" '$1 == tool {print $2}' .tool-versions; }
+# `uv --version` appends the platform, so compare the first two words.
+require_version uv "uv $(pinned uv)" "$( (uv --version 2>/dev/null || true) | awk '{print $1, $2}')"
+require_version prek "prek $(pinned prek)" "$(prek --version 2>/dev/null || true)"
+# Look for the interpreter without letting uv download one or create .venv.
+python_path=$(UV_PYTHON_DOWNLOADS=never uv python find "$(cat .python-version)" 2>/dev/null || true)
+if [[ -z $python_path ]]; then
+  echo "Expected Python $(cat .python-version), found nothing. Run \`uv python install $(cat .python-version)\` and rerun ./scripts/bootstrap." >&2
+  exit 2
+fi
+require_version Python "Python $(cat .python-version)" "$("$python_path" --version 2>/dev/null || true)"
+export UV_PYTHON="$(cat .python-version)" UV_PYTHON_DOWNLOADS=never

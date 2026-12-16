@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+case "$# ${1:-} ${2:-}" in
+  '0  ') groups=(fast test) ;;
+  '1 --fast ') groups=(fast) ;;
+  '2 --only fast'|'2 --only test') groups=("$2") ;;
+  *) echo 'Usage: ./scripts/verify [--fast | --only fast|test]' >&2; exit 2 ;;
+esac
+source scripts/toolchain
+# --check only compares .venv with uv.lock. Installing is bootstrap's job.
+[[ -x .venv/bin/python ]] && uv sync --locked --check --offline >/dev/null 2>&1 || {
+  echo 'Missing or outdated dependencies. Run ./scripts/bootstrap.' >&2
+  exit 2
+}
+export TZ=UTC CI=1 UV_OFFLINE=1 RUFF_NO_CACHE=true
+builtin_hooks() (
+  # prek needs a repository to list files; a source export (git archive) has none.
+  if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    tmp_git=$(mktemp -d) || exit 1
+    trap 'rm -rf "$tmp_git"' EXIT
+    export GIT_DIR="$tmp_git" GIT_WORK_TREE="$PWD"
+    git -c init.defaultBranch=main init -q && git add -A || exit 1
+  fi
+  prek run --all-files check-merge-conflict detect-private-key check-added-large-files
+)
+run_group() {
+  case $1 in
+    fast) builtin_hooks && uv run --locked ruff check ;;
+    test) ./scripts/test-backend --verify ;;
+  esac
+}
+if (( $# )); then echo "Partial verification ($groups)"; fi
+for group in "${groups[@]}"; do
+  echo "Checking $group"
+  status=0
+  run_group "$group" || status=$?
+  if (( status )); then
+    echo "Reproduce with ./scripts/verify --only $group" >&2
+    # test-backend exits 2 when the container engine or the test image is missing.
+    [[ $group == test && $status == 2 ]] && exit 2
+    exit 1
+  fi
+done

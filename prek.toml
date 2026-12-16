@@ -1,5 +1,5 @@
 # Local checks, run by prek (https://prek.j178.dev). Set up once per clone: `prek install`.
-# Commit: fast checks on staged files. Push: Django system checks.
+# Commit: fast checks on staged files. Push: ./scripts/verify.
 minimum_prek_version = "0.6.1"
 default_install_hook_types = ["pre-commit", "pre-push"]
 default_stages = ["pre-commit"]
@@ -12,9 +12,9 @@ hooks = [
   { id = "check-added-large-files", args = ["--maxkb=1024"] },
 ]
 
-# pytest is left out on purpose: it creates a test database on whatever DATABASE_HOST
-# in .env points at, which may be the hosted cluster. Ruff only checks for syntax errors
-# and undefined names.
+# Ruff's rules (syntax errors and undefined names) live in pyproject.toml. pytest never
+# runs on the host, where .env may point at the hosted cluster: ./scripts/verify runs it,
+# with Django's checks, inside the isolated container started by ./scripts/test-backend.
 [[repos]]
 repo = "local"
 
@@ -22,14 +22,14 @@ repo = "local"
 id = "ruff"
 name = "ruff"
 language = "system"
-entry = "uvx ruff@0.17.7 check --select E9,F63,F7,F82"
+entry = "uv run --locked ruff check"
 files = '\.py$'
 
 [[repos.hooks]]
-id = "django-check"
-name = "django-check"
+id = "verify"
+name = "verify"
 language = "system"
-entry = "uv run python manage.py check"
+entry = "./scripts/verify"
 pass_filenames = false
 always_run = true
 stages = ["pre-push"]

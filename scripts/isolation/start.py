@@ -2,16 +2,24 @@
 
 Starts an in-memory CockroachDB on loopback, creates a test user that may only
 create databases, then runs pytest with a small allowlisted environment.
-Arguments are passed to pytest unchanged.
+Arguments are passed to pytest unchanged. A leading `--verify` first runs
+Django's system checks and the migration drift check on the same database,
+and prints a summary of the pytest run.
 """
 import os
 import secrets
+import shutil
 import subprocess
 import sys
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 RUN_DIR = Path("/run/clip")
+# Mounted by the launcher only when CLIP_TEST_REPORT_DIR is set on the host.
+REPORT_DIR = Path("/report")
+MANAGE = [sys.executable, "manage.py"]
+SETTINGS = "--settings=core.settings_test"
 HOST, PORT, HTTP_PORT = "127.0.0.1", "26257", "8080"
 USER, NAME = "clip_test", "clipinsights"
 READY_DEADLINE_SECONDS = 60
@@ -53,6 +61,50 @@ def start_database() -> subprocess.Popen:
         time.sleep(0.5)
     node.kill()
     fail(f"CockroachDB was not ready after {READY_DEADLINE_SECONDS}s")
+
+
+def summarize(junit: Path) -> None:
+    try:
+        suites = list(ET.parse(junit).getroot().iter("testsuite"))
+    except (OSError, ET.ParseError) as error:
+        print(f"test-backend: no test summary, the JUnit report is unreadable ({error})")
+        return
+
+    def total(attribute: str) -> int:
+        return sum(int(suite.get(attribute, 0)) for suite in suites)
+
+    collected, failed = total("tests"), total("failures")
+    errors, skipped = total("errors"), total("skipped")
+    duration = sum(float(suite.get("time", 0)) for suite in suites)
+    print(
+        f"test-backend: {collected} collected, {collected - failed - errors - skipped} passed, "
+        f"{failed} failed, {errors} errors, {skipped} skipped, {duration:.1f}s"
+    )
+
+
+def verify(argv: list[str], env: dict[str, str]) -> int:
+    junit = RUN_DIR / "junit.xml"
+    steps = [
+        ("django check", [*MANAGE, "check", "--fail-level", "WARNING", SETTINGS]),
+        ("makemigrations", [*MANAGE, "makemigrations", "--check", "--dry-run", SETTINGS]),
+        ("pytest", [
+            sys.executable, "-m", "pytest", "-p", "no:cacheprovider",
+            f"--junitxml={junit}", "--durations=10", "-rfEs", *argv,
+        ]),
+    ]
+    for name, command in steps:
+        print(f"test-backend: running {name}", flush=True)
+        # Any non-zero code fails the step, including pytest's 5 (no tests collected).
+        code = subprocess.run(command, env=env, cwd="/suite").returncode
+        if name == "pytest":
+            summarize(junit)
+            if junit.exists() and REPORT_DIR.is_dir():
+                shutil.copyfile(junit, REPORT_DIR / "junit.xml")
+        if code != 0:
+            print(f"test-backend: {name} failed (exit {code})", file=sys.stderr)
+            # 1, whatever the tool returned: 2 is reserved for missing prerequisites.
+            return 1
+    return 0
 
 
 def main(argv: list[str]) -> int:
@@ -97,6 +149,8 @@ def main(argv: list[str]) -> int:
             CLIP_TEST_DB_USER=USER,
             CLIP_TEST_DB_NAME=NAME,
         )
+        if argv[:1] == ["--verify"]:
+            return verify(argv[1:], env)
         result = subprocess.run(
             [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", *argv],
             env=env,

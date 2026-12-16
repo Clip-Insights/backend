@@ -14,19 +14,9 @@ GitHub listed `anaswaleedtahir` and `zubayr-ahmad` as repository admins and `abd
 | AI provider changes and usage | `anaswaleedtahir` | `videos/`, `integrations/registry.py`, `plans/` |
 | Hooks, CI and releases | `zubayr-ahmad` | `prek.toml`, `pyproject.toml`, `Dockerfile`, `entrypoint.sh` |
 
-## Reproduce the checks without a database
+## Set up a clone
 
-Use Python 3.13.18 from [.python-version](../.python-version), uv 0.13.15 and prek 0.6.1 from [.tool-versions](../.tool-versions). From the repository root run the following in a clean checkout.
-
-```sh
-uv sync --locked
-uvx ruff@0.17.7 check --select E9,F63,F7,F82 .
-uv tool install prek==0.6.1
-prek install
-prek run --all-files
-```
-
-On Linux x86-64 with cached packages, a clean locked environment took 0.47 s to install and Ruff passed in 0.27 s. uv copied files because its cache was on a different filesystem. These are single observations, not timing requirements. Both prek stages were registered through Git configuration. On this checkout, `git hook list pre-commit` and `git hook list pre-push` show them even when the hooks directory contains only samples. Commit checks cover conflict markers, private keys, added files above 1 MB and staged Python lint. Pre-push runs Django's system checks with the configured settings. B2 will run them in the isolated launcher.
+Install Python 3.13.18 from [.python-version](../.python-version), uv 0.13.15 and prek 0.6.1 from [.tool-versions](../.tool-versions), and Docker or Podman. Then run `./scripts/bootstrap` (with `CONTAINER_ENGINE=podman` for Podman, or with `--no-hooks` to leave Git hooks alone). It installs the locked dependencies, including Ruff, builds the test image and registers the prek hooks. Commit hooks cover conflict markers, private keys, added files above 1 MB and staged Python lint. The pre-push hook runs `./scripts/verify`.
 
 ## Run the test suite in isolation (B1)
 
@@ -59,7 +49,34 @@ Evidence from 17 December 2026:
 - Two concurrent runs of `plans` and `account` each passed 56 tests. An interrupted run exited with 130, and no containers or temporary directories were left behind.
 - Whole suite: 207 passed in about 54 s, including about 20 s to create the test database. **`integrations/tests.py` cannot be imported:** `integrations/embeddings/` has never been committed because `.gitignore` contains `*embeddings*`. `videos/services/chat.py` imports it through the registry, so a checkout of this repository cannot serve chat. Until someone restores that package, run with `--continue-on-collection-errors` to see the rest of the suite.
 
-B2 adds Django system checks, migration drift detection and the pre-push verifier on top of this launcher.
+## Verify a change (B2)
+
+```sh
+./scripts/verify              # fast, then test. This is the pre-push hook
+./scripts/verify --fast       # hygiene hooks and Ruff, no container
+./scripts/verify --only test  # Django checks, migration drift and pytest
+./scripts/test-backend --verify --ignore=integrations/tests.py  # the test group with pytest arguments
+```
+
+The `test` group is `./scripts/test-backend --verify`. In one container, on one fresh database, it runs the following and stops at the first failure, naming the step:
+
+1. `manage.py check --fail-level WARNING`
+2. `manage.py makemigrations --check --dry-run`
+3. `pytest`, followed by a count of passed, failed, errored and skipped tests. Skip reasons and the 10 slowest tests are printed. Collecting no tests is a failure.
+
+Set `CLIP_TEST_REPORT_DIR` to a directory outside the repository to keep the JUnit report as `junit.xml`. Without it the report is discarded.
+
+| Failure | Recovery |
+| --- | --- |
+| Exit 2, wrong or missing uv, prek or Python | Select the pinned versions and rerun `./scripts/bootstrap` |
+| Exit 2, outdated dependencies or `Run ./scripts/test-backend --prepare first` | Run `./scripts/bootstrap`. A change to `uv.lock`, `pyproject.toml` or a pin needs a new image |
+| `django check failed` | Fix the reported error or warning |
+| `makemigrations failed` | Write and review the migration for the model change. Do not run `makemigrations` on the host, because it connects to the database in `.env` |
+| `pytest failed` | Narrow it down with `./scripts/test-backend <path> -k <name>` |
+
+**Known blocker:** a private key file is tracked in `analytics/`, so `detect-private-key` fails and `./scripts/verify` stops in the `fast` group on an unmodified checkout. The hook has no exclusion for it on purpose. The key owner needs to revoke the key and remove the file. Because the repository is public, removing the file alone is not enough.
+
+**Known blocker:** until `integrations/embeddings/` is restored, `./scripts/verify` and therefore the pre-push hook fail in pytest, because `integrations/tests.py` cannot be imported. Use the `--ignore` command above to check everything else. `integrations/test_registry.py` imports every registered provider and skips the three embedding entries only while the package is absent. It also skips `ga4` while `google.analytics` cannot be imported: `google-analytics-data` is not a dependency in `pyproject.toml`, so that provider cannot load from a locked install. Both skip reasons are printed. `.gitignore` now lets the package be committed. `.gcloudignore` still excludes `embeddings/` from `gcloud --source` uploads, so check that when restoring it.
 
 The configured database identified itself as CockroachDB CCL v26.2.11 through a read-only version query. [.cockroach-image](../.cockroach-image) pins the matching multi-platform image by digest for the future disposable test service. Verify the raw registry manifest against that digest when updating. The registry digest was checked, but migrations, pooling, vector operations and transaction behavior are still untested on that image. Keep the production connection configuration separate.
 
