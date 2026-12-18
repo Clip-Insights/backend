@@ -2,6 +2,7 @@ name: Verify
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
     branches: [main]
   push:
     branches: [main]
@@ -86,3 +87,44 @@ jobs:
           PY
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+  factory-evidence:
+    name: Factory evidence (advisory)
+    if: always() && github.event_name == 'pull_request'
+    needs: backend-verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Report risk, verification and acceptance evidence
+        env:
+          VERIFY_RESULT: ${{ needs.backend-verify.result }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          policy="$RUNNER_TEMP/policy"
+          mkdir "$policy"
+          # Apply the base rules even if the PR edits or removes them.
+          if git cat-file -e "$BASE:scripts/factory/review.py" 2>/dev/null; then
+            git show "$BASE:scripts/factory/review.py" > "$policy/review.py"
+            git show "$BASE:scripts/factory/policy.json" > "$policy/policy.json"
+          else
+            echo "Initial preview using the proposed policy." >> "$GITHUB_STEP_SUMMARY"
+            policy=scripts/factory
+          fi
+          python3 -B "$policy/review.py" --ci --json "$RUNNER_TEMP/evidence.json"
+
+      - name: Upload evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: factory-evidence-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evidence.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Test proposed review rules offline
+        run: python3 -B -m unittest discover -s scripts/factory -p 'test_*.py'
