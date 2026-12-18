@@ -66,6 +66,7 @@ INSTALLED_APPS = [
     "rest_framework",
     "rest_framework_simplejwt",
     "rest_framework_simplejwt.token_blacklist",
+    "core.apps.CoreConfig",
     "files.apps.FilesConfig",
     "videos.apps.VideosConfig",
     "account",

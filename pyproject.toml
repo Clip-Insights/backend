@@ -28,6 +28,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "mypy==2.5.0",
     "pytest>=9.1.1",
     "pytest-django>=4.12.0",
     "ruff==0.17.7",
@@ -49,3 +50,27 @@ python_files = ["tests.py", "test_*.py", "*_test.py"]
 # API code at import time; they are not pytest tests, so keep them out of collection.
 norecursedirs = ["scripts", ".venv", "node_modules"]
 addopts = "-q"
+
+# Focused typing: only the modules whose contracts other code relies on.
+# Provider protocols, quota enforcement and the video service entry points.
+[tool.mypy]
+python_version = "3.13"
+files = [
+    "integrations/*/base.py",
+    "integrations/registry.py",
+    "plans/services.py",
+    "videos/services/chunking.py",
+    "videos/services/chat.py",
+    "videos/services/summarize.py",
+]
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+check_untyped_defs = true
+follow_imports = "silent"
+
+# Django and DRF ship no type information and adding stub packages would add
+# dependencies. Their names are treated as Any; our own code is still checked.
+[[tool.mypy.overrides]]
+module = ["django.*", "rest_framework.*"]
+ignore_missing_imports = true

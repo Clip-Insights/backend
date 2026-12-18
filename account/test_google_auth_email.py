@@ -6,6 +6,9 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from integrations.email.resend import ResendEmailSender
+from google.auth.exceptions import TransportError
+
+from integrations.oauth.base import OAuthTransportError
 from integrations.oauth.google import GoogleOAuthVerifier
 
 User = get_user_model()
@@ -30,6 +33,19 @@ class GoogleOAuthVerifierTests(TestCase):
         result = GoogleOAuthVerifier().verify("fake-token")
         self.assertEqual(result["email"], "a@b.com")
         self.assertEqual(mock_verify.call_count, 2)
+
+    @patch("integrations.oauth.google.time.sleep")
+    @patch("integrations.oauth.google.id_token.verify_oauth2_token")
+    @patch("integrations.oauth.google.settings.GOOGLE_CLIENT_ID", "web-client-id")
+    @patch("integrations.oauth.google.settings.GOOGLE_EXTENSION_CLIENT_ID", None)
+    def test_translates_transport_error_after_retries(self, mock_verify, mock_sleep):
+        cause = TransportError("down")
+        mock_verify.side_effect = cause
+        with self.assertRaises(OAuthTransportError) as raised:
+            GoogleOAuthVerifier().verify("fake-token")
+        self.assertIs(raised.exception.__cause__, cause)
+        self.assertEqual(mock_verify.call_count, 3)
+        self.assertEqual(mock_sleep.call_count, 2)
 
 
 class GoogleLoginViewTests(APITestCase):

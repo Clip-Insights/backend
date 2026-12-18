@@ -23,11 +23,11 @@ from datetime import UTC, datetime, timedelta
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils.timezone import now
-from google.auth.exceptions import TransportError
 from rest_framework import status
 from rest_framework.exceptions import APIException
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
+from integrations.oauth.base import OAuthTransportError
 from integrations.registry import get_oauth
 
 GOOGLE_REAUTH_MAX_AGE = timedelta(minutes=10)
@@ -82,7 +82,7 @@ def reauthenticate(user, password: str | None, google_id_token: str | None) -> N
         )
     try:
         info = get_oauth().verify(google_id_token)
-    except TransportError:
+    except OAuthTransportError:
         raise AccountDeletionRefused(
             "google_unavailable", "Could not reach Google. Please try again.", status.HTTP_503_SERVICE_UNAVAILABLE
         )

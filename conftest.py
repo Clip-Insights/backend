@@ -13,9 +13,6 @@ import pytest
 
 from integrations import registry
 
-registry._PROVIDERS["oauth"]["unconfigured"] = "core.doubles.UnconfiguredOAuth"
-registry._PROVIDERS["transcription"]["unconfigured"] = "core.doubles.UnconfiguredTranscription"
-
 
 class UnexpectedNetworkAccess(AssertionError):
     pass

@@ -20,7 +20,7 @@ LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 NET_DIR = Path("/sys/class/net")
 
 # Providers that never leave the process. OAuth and transcription have no such
-# provider in the registry: conftest.py registers test doubles for them, which
+# provider in the registry: core/settings_test.py registers test doubles for them, which
 # refuse every call so a test must patch them explicitly.
 TEST_PROVIDERS = {
     "LLM_PROVIDER": "noop",
