@@ -47,8 +47,9 @@ if [[ ${1:-} == --prepare ]]; then
   exit
 fi
 "$engine" image inspect "$image" >/dev/null 2>&1 || { echo 'Run ./scripts/test-backend --prepare first.' >&2; exit 2; }
-# Include edited and new test modules. Exclude local settings, analytics keys and Git metadata.
-git ls-files --cached --others --exclude-standard -z -- '*.py' '*.html' pyproject.toml |
+# Include edited and new test modules and versioned contract fixtures.
+# Exclude local settings, analytics keys and Git metadata.
+git ls-files --cached --others --exclude-standard -z -- '*.py' '*.html' pyproject.toml contracts |
   tar --null -T - -cf - | tar -xf - -C "$tmp"
 mounts=(-v "$tmp:/suite:Z")
 if [[ -n $report_dir ]]; then

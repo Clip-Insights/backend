@@ -1,0 +1,174 @@
+{
+  "contract": "chat-stream",
+  "version": "v1",
+  "routes": [
+    "/api/videos/chat/",
+    "/api/textutils/chat/"
+  ],
+  "content_type": "text/event-stream",
+  "fixtures": {
+    "success": {
+      "file": "success.sse",
+      "bytes": 43,
+      "sha256": "c5822041b23a7954204798e6fcd3343b729906cc050bfa27dc578e6860f8e89d",
+      "producer_status": "emitted_current",
+      "description": "Valid JSON-encoded token stream with an embedded newline, terminated by [DONE].",
+      "expected_backend": {
+        "http_status": 200,
+        "usage_delta": 1,
+        "provider_calls": 1,
+        "has_done_marker": true
+      },
+      "expected_client": {
+        "tokens": [
+          "Hi",
+          "\nworld"
+        ],
+        "answer": "Hi\nworld",
+        "complete": true,
+        "interrupted": false,
+        "has_error": false
+      }
+    },
+    "quoted_error_phrase": {
+      "file": "quoted_error_phrase.sse",
+      "bytes": 77,
+      "sha256": "e457749fe23b6fd3b22a6d530d7942975dee67e221e4b8a083b695e51a70e381",
+      "producer_status": "emitted_current",
+      "description": "Legitimate JSON-encoded model tokens containing both the legacy and Error: phrases.",
+      "expected_backend": {
+        "http_status": 200,
+        "usage_delta": 1,
+        "provider_calls": 1,
+        "has_done_marker": true
+      },
+      "expected_client": {
+        "tokens": [
+          "Something went wrong",
+          " and Error: quoted text"
+        ],
+        "answer": "Something went wrong and Error: quoted text",
+        "complete": true,
+        "interrupted": false,
+        "has_error": false
+      }
+    },
+    "legacy_error_before_token": {
+      "file": "legacy_error_before_token.sse",
+      "bytes": 28,
+      "sha256": "0b18a69d31d3b7d0ed859a970a0148670196300f31672f03617fd16bb485171f",
+      "producer_status": "emitted_current",
+      "description": "Legacy unprefixed error frame currently emitted when the provider raises before any token.",
+      "expected_backend": {
+        "http_status": 200,
+        "usage_delta": 0,
+        "provider_calls": 1,
+        "has_done_marker": false
+      },
+      "expected_client": {
+        "tokens": [],
+        "answer": "",
+        "complete": false,
+        "interrupted": false,
+        "has_error": true
+      }
+    },
+    "legacy_error_after_token": {
+      "file": "legacy_error_after_token.sse",
+      "bytes": 40,
+      "sha256": "ee199d095a14b458f2182279cba2017a71206342b21cd9c55017c6f33def88e1",
+      "producer_status": "emitted_current",
+      "description": "Legacy unprefixed error frame currently emitted when the provider raises after yielding a token.",
+      "expected_backend": {
+        "http_status": 200,
+        "usage_delta": 0,
+        "provider_calls": 1,
+        "has_done_marker": false
+      },
+      "expected_client": {
+        "tokens": [
+          "Hi"
+        ],
+        "answer": "Hi",
+        "complete": false,
+        "interrupted": true,
+        "has_error": true
+      }
+    },
+    "error_before_token": {
+      "file": "error_before_token.sse",
+      "bytes": 35,
+      "sha256": "3fa98ba66bbf66f26f665781e013492b914b55740bdccf005f8b08d1ae97b70e",
+      "producer_status": "target_s3",
+      "description": "Desired S3 Error:-prefixed error frame when the provider raises before any token.",
+      "expected_backend": {
+        "http_status": 200,
+        "usage_delta": 0,
+        "provider_calls": 1,
+        "has_done_marker": false
+      },
+      "expected_client": {
+        "tokens": [],
+        "answer": "",
+        "complete": false,
+        "interrupted": false,
+        "has_error": true
+      }
+    },
+    "error_after_token": {
+      "file": "error_after_token.sse",
+      "bytes": 47,
+      "sha256": "50be973d30f02bfe3e7bf1e77f73c8a3c53c119e223b6b9fc2a00f53dd97c4e9",
+      "producer_status": "target_s3",
+      "description": "Desired S3 Error:-prefixed error frame when the provider raises after yielding a token.",
+      "expected_backend": {
+        "http_status": 200,
+        "usage_delta": 0,
+        "provider_calls": 1,
+        "has_done_marker": false
+      },
+      "expected_client": {
+        "tokens": [
+          "Hi"
+        ],
+        "answer": "Hi",
+        "complete": false,
+        "interrupted": true,
+        "has_error": true
+      }
+    },
+    "truncated_eof": {
+      "file": "truncated_eof.sse",
+      "bytes": 12,
+      "sha256": "f009c99087616518f5ea762bc519c7aec5aa4ccab364407ff4325523d5713b20",
+      "producer_status": "transport_edge",
+      "description": "Connection drops after a token with neither [DONE] nor an error frame.",
+      "expected_client": {
+        "tokens": [
+          "Hi"
+        ],
+        "answer": "Hi",
+        "complete": false,
+        "interrupted": true,
+        "has_error": true
+      }
+    },
+    "utf8_literal_tokens": {
+      "file": "utf8_literal_tokens.sse",
+      "bytes": 43,
+      "sha256": "a386ec7ce6f85a968a011d8b7d46e2694e092192eada0c0f66aa4703066f85ed",
+      "producer_status": "wire_compat",
+      "description": "Valid SSE stream with literal multi-byte UTF-8 sequences inside JSON-encoded tokens.",
+      "expected_client": {
+        "tokens": [
+          "Café ",
+          "☕"
+        ],
+        "answer": "Café ☕",
+        "complete": true,
+        "interrupted": false,
+        "has_error": false
+      }
+    }
+  }
+}

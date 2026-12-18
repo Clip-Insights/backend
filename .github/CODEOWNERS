@@ -12,3 +12,5 @@
 /core/settings_test.py    @zubayr-ahmad @anaswaleedtahir
 /core/doubles.py          @zubayr-ahmad @anaswaleedtahir
 /core/test_isolation.py   @zubayr-ahmad @anaswaleedtahir
+# Versioned cross-repository contracts.
+/contracts/               @zubayr-ahmad @anaswaleedtahir
