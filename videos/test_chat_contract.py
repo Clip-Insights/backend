@@ -1,0 +1,224 @@
+"""Contract tests for the versioned chat SSE stream (contracts/chat/v1/).
+
+Drives the authenticated ChatView across both `/api/videos/chat/` and its
+legacy `/api/textutils/chat/` alias using an injected LLM spy, consumes each
+streaming response completely, and asserts exact emitted UTF-8 bytes, terminal
+markers, provider call counts, and UsageEvent deltas.
+
+S1 freezes the current backend wire format (`legacy_error_*`) alongside the
+target S3 error format (`error_*`) so S2 can ship client compatibility before
+S3 changes the server error frame and usage-recording order.
+"""
+import hashlib
+import json
+from pathlib import Path
+from unittest.mock import patch
+
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.test import SimpleTestCase
+from rest_framework import status
+from rest_framework.test import APIClient, APITestCase
+
+from plans.models import Plan, UsageEvent
+from plans.services import record_usage
+
+User = get_user_model()
+
+CONTRACT_DIR = Path(settings.BASE_DIR) / "contracts" / "chat" / "v1"
+MANIFEST_PATH = CONTRACT_DIR / "manifest.json"
+CHAT_ROUTES = ("/api/videos/chat/", "/api/textutils/chat/")
+DONE_MARKER = b"data: [DONE]\n\n"
+
+SYNTHETIC_PAYLOAD = {
+    "youtube_url": "https://example.test/watch?v=contract-v1",
+    "query": "Explain the key point",
+    "transcription": "Short transcript.",
+    "chat_history": [],
+}
+
+
+def _load_manifest() -> dict:
+    return json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+
+
+def _read_fixture(manifest: dict, fixture_id: str) -> bytes:
+    entry = manifest["fixtures"][fixture_id]
+    return (CONTRACT_DIR / entry["file"]).read_bytes()
+
+
+class RecordingStreamLLM:
+    """Deterministic LLM double that replays scripted tokens and optional failure."""
+
+    def __init__(self, tokens=(), error: Exception | None = None):
+        self._tokens = list(tokens)
+        self._error = error
+        self.calls = 0
+
+    def chat_stream(self, messages, *, system=None, **kwargs):
+        self.calls += 1
+        for token in self._tokens:
+            yield token
+        if self._error is not None:
+            raise self._error
+
+
+class ChatContractManifestTests(SimpleTestCase):
+    """Verify contracts/chat/v1/ fixtures match their manifest digests and structure."""
+
+    def test_manifest_matches_fixture_files_and_hashes(self):
+        manifest = _load_manifest()
+        self.assertEqual(manifest["contract"], "chat-stream")
+        self.assertEqual(manifest["version"], "v1")
+        self.assertEqual(tuple(manifest["routes"]), CHAT_ROUTES)
+        self.assertEqual(manifest["content_type"], "text/event-stream")
+
+        fixtures = manifest["fixtures"]
+        expected_files = {entry["file"] for entry in fixtures.values()}
+        actual_files = {p.name for p in CONTRACT_DIR.glob("*.sse")}
+        self.assertEqual(
+            actual_files,
+            expected_files,
+            "Every .sse fixture in contracts/chat/v1/ must be registered in manifest.json.",
+        )
+
+        for fixture_id, entry in fixtures.items():
+            with self.subTest(fixture=fixture_id):
+                raw = (CONTRACT_DIR / entry["file"]).read_bytes()
+                self.assertEqual(len(raw), entry["bytes"])
+                self.assertEqual(hashlib.sha256(raw).hexdigest(), entry["sha256"])
+                self.assertTrue(
+                    raw.endswith(b"\n\n"),
+                    f"Fixture {fixture_id} must end with an SSE blank-line separator.",
+                )
+
+    def test_manifest_distinguishes_legacy_and_target_error_formats(self):
+        manifest = _load_manifest()
+        fixtures = manifest["fixtures"]
+
+        for legacy_id, target_id in (
+            ("legacy_error_before_token", "error_before_token"),
+            ("legacy_error_after_token", "error_after_token"),
+        ):
+            self.assertEqual(fixtures[legacy_id]["producer_status"], "emitted_current")
+            self.assertEqual(fixtures[target_id]["producer_status"], "target_s3")
+
+            legacy_raw = _read_fixture(manifest, legacy_id)
+            target_raw = _read_fixture(manifest, target_id)
+            self.assertNotEqual(legacy_raw, target_raw)
+            self.assertIn(b"data: Something went wrong\n\n", legacy_raw)
+            self.assertNotIn(b"data: Error:", legacy_raw)
+            self.assertIn(b"data: Error: Something went wrong\n\n", target_raw)
+
+
+class ChatStreamContractViewTests(APITestCase):
+    """Exercise the real authenticated ChatView on both canonical and legacy routes."""
+
+    def setUp(self):
+        self.manifest = _load_manifest()
+        self.client = APIClient()
+        self.user = User.objects.create_user(
+            email="contract@example.test",
+            name="Contract User",
+            password="contract-pass-12345",
+        )
+        self.client.force_authenticate(user=self.user)
+
+    def _chat_usage_count(self) -> int:
+        return UsageEvent.objects.filter(user=self.user, kind=UsageEvent.KIND_CHAT).count()
+
+    def _post_and_consume(self, route: str, llm: RecordingStreamLLM):
+        before = self._chat_usage_count()
+        with patch("videos.services.chat.get_llm", return_value=llm):
+            response = self.client.post(route, SYNTHETIC_PAYLOAD, format="json")
+            body = b"".join(response.streaming_content) if response.streaming else response.content
+        delta = self._chat_usage_count() - before
+        return response, body, delta
+
+    def test_emitted_current_fixtures_match_both_routes(self):
+        cases = [
+            ("success", ["Hi", "\nworld"], None),
+            ("quoted_error_phrase", ["Something went wrong", " and Error: quoted text"], None),
+            ("legacy_error_before_token", [], RuntimeError("provider unavailable")),
+            ("legacy_error_after_token", ["Hi"], RuntimeError("provider disconnected")),
+        ]
+
+        emitted_ids = {
+            fid
+            for fid, entry in self.manifest["fixtures"].items()
+            if entry["producer_status"] == "emitted_current"
+        }
+        self.assertEqual({c[0] for c in cases}, emitted_ids)
+
+        for route in CHAT_ROUTES:
+            for fixture_id, tokens, error in cases:
+                with self.subTest(route=route, fixture=fixture_id):
+                    entry = self.manifest["fixtures"][fixture_id]
+                    expected_backend = entry["expected_backend"]
+                    expected_bytes = _read_fixture(self.manifest, fixture_id)
+                    llm = RecordingStreamLLM(tokens=tokens, error=error)
+
+                    response, body, usage_delta = self._post_and_consume(route, llm)
+
+                    self.assertEqual(response.status_code, expected_backend["http_status"])
+                    self.assertTrue(
+                        response["Content-Type"].startswith(self.manifest["content_type"]),
+                        f"Unexpected Content-Type: {response['Content-Type']!r}",
+                    )
+                    self.assertEqual(body, expected_bytes)
+                    self.assertEqual(DONE_MARKER in body, expected_backend["has_done_marker"])
+                    self.assertEqual(usage_delta, expected_backend["usage_delta"])
+                    self.assertEqual(llm.calls, expected_backend["provider_calls"])
+
+    def test_unauthenticated_returns_401_without_provider_call_or_charge(self):
+        self.client.force_authenticate(user=None)
+        for route in CHAT_ROUTES:
+            with self.subTest(route=route):
+                llm = RecordingStreamLLM(tokens=["Should not stream"])
+                response, _body, usage_delta = self._post_and_consume(route, llm)
+                self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+                self.assertEqual(llm.calls, 0)
+                self.assertEqual(usage_delta, 0)
+
+    def test_exhausted_daily_limit_returns_429_without_provider_call_or_charge(self):
+        limit = Plan.objects.get(slug=Plan.FREE).daily_chat_messages
+        for _ in range(limit):
+            record_usage(self.user, UsageEvent.KIND_CHAT)
+
+        for route in CHAT_ROUTES:
+            with self.subTest(route=route):
+                llm = RecordingStreamLLM(tokens=["Should not stream"])
+                response, _body, usage_delta = self._post_and_consume(route, llm)
+                self.assertEqual(response.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+                data = response.json()
+                self.assertEqual(data["code"], "limit_exceeded")
+                self.assertEqual(data["reason"], "daily_chat_limit")
+                self.assertEqual(data["cta"], "upgrade")
+                self.assertIsNotNone(data["resets_at"])
+                self.assertEqual(llm.calls, 0)
+                self.assertEqual(usage_delta, 0)
+
+    def test_current_accounting_failure_after_done_is_recorded_until_s3(self):
+        """Document current behavior before S3 aligns accounting with [DONE].
+
+        Currently build_chat_stream yields `data: [DONE]\\n\\n` before ChatView
+        calls record_usage(). If record_usage() fails, the view's except block
+        appends the legacy error frame *after* [DONE] and records 0 usage.
+        S3 replaces this test with the non-contradictory terminal contract.
+        """
+        expected_bytes = (
+            _read_fixture(self.manifest, "success")
+            + _read_fixture(self.manifest, "legacy_error_before_token")
+        )
+        for route in CHAT_ROUTES:
+            with self.subTest(route=route):
+                llm = RecordingStreamLLM(tokens=["Hi", "\nworld"])
+                with patch(
+                    "videos.views.record_usage",
+                    side_effect=RuntimeError("simulated usage write failure"),
+                ):
+                    response, body, usage_delta = self._post_and_consume(route, llm)
+                self.assertEqual(response.status_code, status.HTTP_200_OK)
+                self.assertEqual(body, expected_bytes)
+                self.assertEqual(usage_delta, 0)
+                self.assertEqual(llm.calls, 1)
