@@ -7,6 +7,8 @@ a provider client or reaches the network, so they are safe in the isolated suite
 import ast
 import fnmatch
 import os
+import re
+import tomllib
 from datetime import date
 from pathlib import Path
 from unittest import mock
@@ -24,27 +26,78 @@ from integrations import registry
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# Vendor SDKs that only integrations/ may import. Views and services depend on
-# the provider protocols in integrations/ and get a client from integrations.registry.
-VENDOR_SDKS = frozenset({
-    "google", "groq", "langchain", "langchain_google_genai", "langchain_core", "openai",
-    "boto3", "botocore", "resend", "youtube_transcript_api", "yt_dlp", "instructor",
+# Every runtime dependency in pyproject.toml must be explicitly classified here so
+# a newly added vendor SDK cannot slip past the boundary scan unreviewed.
+FRAMEWORK_DEPENDENCIES = frozenset({
+    "django",
+    "django-cockroachdb",
+    "django-cors-headers",
+    "djangorestframework",
+    "djangorestframework-simplejwt",
+    "psycopg",
+    "python-dotenv",
+    "uvicorn",
 })
-PRODUCTION_PACKAGES = (
-    "account", "analytics", "billing", "core", "files", "plans", "sync", "utils", "videos",
+
+# Maps each vendor / raw HTTP dependency in pyproject.toml to the top-level Python
+# import names that only root integrations/ may import.
+VENDOR_DEPENDENCIES: dict[str, tuple[str, ...]] = {
+    "boto3": ("boto3", "botocore"),
+    "google-auth": ("google",),
+    "google-generativeai": ("google",),
+    "groq": ("groq",),
+    "instructor": ("instructor",),
+    "langchain-google-genai": ("langchain", "langchain_google_genai", "langchain_core"),
+    "openai": ("openai",),
+    "requests": ("requests",),
+    "resend": ("resend",),
+    "youtube-transcript-api": ("youtube_transcript_api",),
+    "yt-dlp": ("yt_dlp",),
+}
+
+# Vendor SDKs and raw HTTP clients that only root integrations/ may import.
+VENDOR_SDKS = frozenset(
+    {"httpx"} | {mod for mods in VENDOR_DEPENDENCIES.values() for mod in mods}
 )
+
+# Top-level directories that are not production Django apps.
+NON_APP_TOP_LEVEL_DIRS = frozenset({
+    "contracts",
+    "docs",
+    "integrations",
+    "scripts",
+    "tests",
+    "__pycache__",
+})
+
 # Existing violations that need a larger change than this guardrail. Keyed by
-# (path, vendor module). Each has a reason and an expiry: a new entry needs review,
-# an entry whose import is gone fails (delete it), and an expired entry fails.
+# (path, vendor module). Each has a reason, owner, cleanup note, issue and expiry:
+# a new entry needs review, an entry whose import is gone fails (delete it),
+# and an expired entry fails.
 KNOWN_EXCEPTIONS = {
     ("videos/services/transcribe.py", "yt_dlp"): {
         "reason": "YouTube audio download has no provider in integrations/ yet.",
+        "owner": "@anaswaleedtahir",
         "cleanup": "Move yt_dlp_download behind integrations/transcription or a new media provider.",
+        "issue": "Clip-Insights/backend#69 (R1 follow-up: extract yt_dlp media adapter)",
         "expires": date(2027, 3, 31),
     },
 }
 TEST_FILE_PATTERNS = ("tests.py", "test_*.py", "*_test.py")
-EXCLUDED_DIRECTORIES = {"migrations", "integrations", "tests", "__pycache__"}
+EXCLUDED_NESTED_DIRS = frozenset({"migrations", "__pycache__"})
+_DEP_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+")
+
+
+def _dependency_name(requirement: str) -> str:
+    match = _DEP_NAME_RE.match(requirement.strip())
+    if not match:
+        raise ValueError(f"Could not parse dependency name from {requirement!r}")
+    return match.group(0).lower().replace("_", "-")
+
+
+def unclassified_dependencies(requirements: list[str]) -> list[str]:
+    known = FRAMEWORK_DEPENDENCIES | set(VENDOR_DEPENDENCIES)
+    return sorted(name for req in requirements if (name := _dependency_name(req)) not in known)
 
 
 def is_test_file(relative_path: str) -> bool:
@@ -52,8 +105,20 @@ def is_test_file(relative_path: str) -> bool:
     return any(fnmatch.fnmatch(name, pattern) for pattern in TEST_FILE_PATTERNS)
 
 
-def vendor_imports(source: str) -> list[tuple[int, str]]:
-    """Return (line, module) for every import of a vendor SDK, including lazy ones."""
+def _is_forbidden_integration_import(module: str) -> bool:
+    """Outside root integrations/, allow only registry, keys, and *.base protocols."""
+    parts = module.split(".")
+    if parts[0] != "integrations" or len(parts) == 1:
+        return False
+    if parts[1] in {"registry", "keys"}:
+        return False
+    if len(parts) >= 3 and parts[2] == "base":
+        return False
+    return True
+
+
+def forbidden_imports(source: str) -> list[tuple[int, str, str]]:
+    """Return (line, module, kind) for every forbidden vendor or concrete-adapter import."""
     found = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import):
@@ -62,12 +127,17 @@ def vendor_imports(source: str) -> list[tuple[int, str]]:
             modules = [node.module]
         else:
             continue
-        found += [(node.lineno, module) for module in modules if module.split(".")[0] in VENDOR_SDKS]
+        for module in modules:
+            top = module.split(".")[0]
+            if top in VENDOR_SDKS:
+                found.append((node.lineno, module, "vendor"))
+            elif _is_forbidden_integration_import(module):
+                found.append((node.lineno, module, "adapter"))
     return found
 
 
 def violations(files: dict[str, str], exceptions=None, today: date | None = None) -> list[str]:
-    """Apply the rule to {relative path: source}. Test files and adapters are exempt.
+    """Apply the rule to {relative path: source}. Test files and root integrations/ are exempt.
 
     `exceptions` maps (path, module) to a record with an `expires` date. A listed
     import is allowed until it expires; a listed entry that matches nothing is stale.
@@ -78,59 +148,111 @@ def violations(files: dict[str, str], exceptions=None, today: date | None = None
     used = set()
     for relative_path, source in sorted(files.items()):
         parts = Path(relative_path).parts
-        if is_test_file(relative_path) or EXCLUDED_DIRECTORIES.intersection(parts[:-1]):
+        if (
+            is_test_file(relative_path)
+            or (parts and parts[0] in {"integrations", "tests"})
+            or EXCLUDED_NESTED_DIRS.intersection(parts[:-1])
+        ):
             continue
-        for line, module in vendor_imports(source):
-            key = (relative_path, module.split(".")[0])
+        for line, module, kind in forbidden_imports(source):
+            key = (relative_path, module.split(".")[0] if kind == "vendor" else module)
             if key in exceptions:
                 used.add(key)
                 if exceptions[key]["expires"] < today:
                     problems.append(f"{relative_path}:{line} exception for {key[1]} expired on {exceptions[key]['expires']}")
                 continue
-            problems.append(f"{relative_path}:{line} imports {module}; go through integrations.registry instead")
+            if kind == "adapter":
+                problems.append(
+                    f"{relative_path}:{line} imports concrete adapter {module}; use integrations.registry or integrations.<kind>.base"
+                )
+            else:
+                problems.append(f"{relative_path}:{line} imports {module}; go through integrations.registry instead")
     problems += [f"stale exception {key}: the import is gone, delete the entry" for key in sorted(set(exceptions) - used)]
     return problems
 
 
-def production_sources() -> dict[str, str]:
+def discover_production_packages(root: Path = ROOT) -> tuple[str, ...]:
+    """Discover top-level Python packages so new Django apps are scanned automatically."""
+    packages = []
+    for entry in sorted(root.iterdir()):
+        if not entry.is_dir() or entry.name.startswith(".") or entry.name in NON_APP_TOP_LEVEL_DIRS:
+            continue
+        if any(entry.rglob("*.py")):
+            packages.append(entry.name)
+    return tuple(packages)
+
+
+def production_sources(root: Path = ROOT) -> dict[str, str]:
     files = {}
-    for package in PRODUCTION_PACKAGES:
-        for current, directories, names in os.walk(ROOT / package):
-            directories[:] = [d for d in directories if d not in EXCLUDED_DIRECTORIES]
+    for package in discover_production_packages(root):
+        for current, directories, names in os.walk(root / package):
+            directories[:] = [d for d in directories if d not in EXCLUDED_NESTED_DIRS]
             for name in names:
                 if name.endswith(".py") and not is_test_file(name):
                     full = Path(current, name)
-                    files[str(full.relative_to(ROOT))] = full.read_text(encoding="utf-8")
+                    files[str(full.relative_to(root))] = full.read_text(encoding="utf-8")
     return files
 
 
 class VendorImportRuleTests(SimpleTestCase):
+    def test_every_pyproject_dependency_is_classified(self):
+        data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        deps = data["project"]["dependencies"]
+        self.assertEqual(
+            unclassified_dependencies(deps),
+            [],
+            "Classify every new runtime dependency in FRAMEWORK_DEPENDENCIES or VENDOR_DEPENDENCIES.",
+        )
+        self.assertEqual(unclassified_dependencies([*deps, "stripe>=10.0"]), ["stripe"])
+
     def test_production_code_has_no_direct_vendor_sdk_imports(self):
         sources = production_sources()
         self.assertGreater(len(sources), 50, "the scan found too few files to be trusted")
         self.assertEqual(violations(sources, KNOWN_EXCEPTIONS), [])
 
-    def test_view_importing_a_vendor_sdk_fails(self):
+    def test_view_importing_a_vendor_sdk_or_raw_http_client_fails(self):
         for statement in (
             "from google.auth.exceptions import TransportError",
             "import boto3",
             "import yt_dlp as ytdl",
             "from langchain_core.messages import HumanMessage",
+            "import requests",
+            "import httpx",
         ):
             with self.subTest(statement=statement):
                 result = violations({"account/views.py": f"{statement}\n"})
                 self.assertEqual(len(result), 1)
                 self.assertIn("account/views.py:1", result[0])
 
+    def test_view_importing_a_concrete_integration_adapter_fails(self):
+        for statement in (
+            "from integrations.oauth.google import GoogleOAuthVerifier",
+            "import integrations.storage.s3",
+            "from integrations.payment.paddle import PaddlePayment",
+        ):
+            with self.subTest(statement=statement):
+                result = violations({"account/views.py": f"{statement}\n"})
+                self.assertEqual(len(result), 1)
+                self.assertIn("concrete adapter", result[0])
+
+    def test_nested_integrations_directory_is_not_exempt(self):
+        result = violations({"videos/integrations/helper.py": "import boto3\n"})
+        self.assertEqual(len(result), 1)
+        self.assertIn("videos/integrations/helper.py:1", result[0])
+
     def test_lazy_import_inside_a_function_fails(self):
         source = "def view(request):\n    from groq import Groq\n    return Groq()\n"
         self.assertEqual(len(violations({"videos/views.py": source})), 1)
 
-    def test_adapter_import_passes(self):
-        source = "from integrations.registry import get_llm\nfrom integrations.oauth.base import OAuthTransportError\n"
+    def test_adapter_registry_and_base_imports_pass(self):
+        source = (
+            "from integrations.registry import get_llm\n"
+            "from integrations.oauth.base import OAuthTransportError\n"
+            "from integrations.keys import load_api_keys\n"
+        )
         self.assertEqual(violations({"videos/services/chat.py": source}), [])
 
-    def test_test_files_and_adapters_may_import_vendor_sdks(self):
+    def test_test_files_and_root_integrations_may_import_vendor_sdks(self):
         source = "from google.auth.exceptions import TransportError\n"
         for relative_path in (
             "account/test_deletion.py", "account/tests.py", "account/oauth_test.py",
@@ -143,10 +265,12 @@ class VendorImportRuleTests(SimpleTestCase):
         source = "import googleapiclient_stub\nfrom .google import helper\nimport instructors\n"
         self.assertEqual(violations({"core/views.py": source}), [])
 
-    def test_known_exceptions_are_documented(self):
+    def test_known_exceptions_have_required_adoption_metadata(self):
         for key, record in KNOWN_EXCEPTIONS.items():
             with self.subTest(exception=key):
-                self.assertTrue(record["reason"] and record["cleanup"])
+                for field in ("reason", "owner", "cleanup", "issue"):
+                    self.assertTrue(record.get(field), f"Missing {field} on exception {key}")
+                self.assertIsInstance(record["expires"], date)
 
     def test_listed_exception_is_allowed_until_it_expires(self):
         source = "import yt_dlp\n"
@@ -164,7 +288,10 @@ class VendorImportRuleTests(SimpleTestCase):
         self.assertEqual(len(result), 1)
         self.assertIn("stale", result[0])
 
-    def test_scan_reads_files_from_disk(self):
+    def test_scan_reads_files_from_disk_and_discovers_apps(self):
+        packages = discover_production_packages()
+        self.assertTrue({"account", "billing", "core", "files", "plans", "sync", "utils", "videos"} <= set(packages))
+        self.assertNotIn("integrations", packages)
         sources = production_sources()
         self.assertIn("account/views.py", sources)
         self.assertNotIn("account/test_deletion.py", sources)

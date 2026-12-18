@@ -57,6 +57,7 @@ addopts = "-q"
 python_version = "3.13"
 files = [
     "integrations/*/base.py",
+    "integrations/contracts_typing.py",
     "integrations/registry.py",
     "plans/services.py",
     "videos/services/chunking.py",
@@ -69,8 +70,28 @@ no_implicit_optional = true
 check_untyped_defs = true
 follow_imports = "silent"
 
-# Django and DRF ship no type information and adding stub packages would add
-# dependencies. Their names are treated as Any; our own code is still checked.
+# Third-party libraries without bundled type stubs are treated as Any;
+# our own protocols, registry getters, adapters and service code are checked.
 [[tool.mypy.overrides]]
-module = ["django.*", "rest_framework.*"]
+module = [
+    "django.*",
+    "rest_framework.*",
+    "boto3.*",
+    "botocore.*",
+    "google.*",
+    "groq.*",
+    "instructor.*",
+    "langchain.*",
+    "langchain_core.*",
+    "langchain_google_genai.*",
+    "openai.*",
+    "requests.*",
+    "resend.*",
+    "psycopg.*",
+]
 ignore_missing_imports = true
+
+# Adapter implementations must be type-checked when referenced by contracts_typing.py.
+[[tool.mypy.overrides]]
+module = "integrations.*"
+follow_imports = "normal"

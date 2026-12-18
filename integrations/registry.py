@@ -1,6 +1,18 @@
 import importlib
 import os
 import threading
+from typing import TYPE_CHECKING, Any, cast
+
+if TYPE_CHECKING:
+    from integrations.analytics.base import AnalyticsFetcher
+    from integrations.email.base import EmailSender
+    from integrations.embeddings.base import EmbeddingProvider
+    from integrations.llm.base import LLMProvider
+    from integrations.oauth.base import OAuthVerifier
+    from integrations.payment.base import PaymentProvider
+    from integrations.storage.base import ObjectStorageProvider
+    from integrations.transcription.base import TranscriptionProvider
+    from integrations.vectorstore.base import VectorStoreProvider
 
 _PROVIDERS = {
     "llm": {
@@ -89,7 +101,7 @@ def invalid_providers() -> list[str]:
     return problems
 
 
-def _get(kind: str):
+def _get(kind: str) -> Any:
     env_var, provider = configured_provider(kind)
     options = _PROVIDERS[kind]
     if provider not in options:
@@ -102,42 +114,42 @@ def _get(kind: str):
     return _singletons[key]
 
 
-def get_llm():
-    return _get("llm")
+def get_llm() -> "LLMProvider":
+    return cast("LLMProvider", _get("llm"))
 
 
-def get_transcription():
-    return _get("transcription")
+def get_transcription() -> "TranscriptionProvider":
+    return cast("TranscriptionProvider", _get("transcription"))
 
 
-def get_embeddings():
-    return _get("embedding")
+def get_embeddings() -> "EmbeddingProvider":
+    return cast("EmbeddingProvider", _get("embedding"))
 
 
-def get_vectorstore():
-    return _get("vectorstore")
+def get_vectorstore() -> "VectorStoreProvider":
+    return cast("VectorStoreProvider", _get("vectorstore"))
 
 
-def get_storage():
-    return _get("storage")
+def get_storage() -> "ObjectStorageProvider":
+    return cast("ObjectStorageProvider", _get("storage"))
 
 
-def get_private_storage():
+def get_private_storage() -> "ObjectStorageProvider":
     """Storage for objects only reachable via presigned URLs (synced screenshots)."""
-    return _get("private_storage")
+    return cast("ObjectStorageProvider", _get("private_storage"))
 
 
-def get_email():
-    return _get("email")
+def get_email() -> "EmailSender":
+    return cast("EmailSender", _get("email"))
 
 
-def get_oauth():
-    return _get("oauth")
+def get_oauth() -> "OAuthVerifier":
+    return cast("OAuthVerifier", _get("oauth"))
 
 
-def get_analytics():
-    return _get("analytics")
+def get_analytics() -> "AnalyticsFetcher":
+    return cast("AnalyticsFetcher", _get("analytics"))
 
 
-def get_payment():
-    return _get("payment")
+def get_payment() -> "PaymentProvider":
+    return cast("PaymentProvider", _get("payment"))

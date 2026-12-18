@@ -12,10 +12,10 @@ hooks = [
   { id = "check-added-large-files", args = ["--maxkb=1024"] },
 ]
 
-# mypy checks the focused file list in pyproject.toml, not just staged files.
-# Ruff's rules (syntax errors and undefined names) live in pyproject.toml. pytest never
-# runs on the host, where .env may point at the hosted cluster: ./scripts/verify runs it,
-# with Django's checks, inside the isolated container started by ./scripts/test-backend.
+# Ruff's rules (syntax errors and undefined names) and mypy's focused file list
+# live in pyproject.toml. pytest never runs on the host, where .env may point at
+# the hosted cluster: ./scripts/verify runs it, with Django's checks, inside the
+# isolated container started by ./scripts/test-backend.
 [[repos]]
 repo = "local"
 
@@ -26,6 +26,7 @@ language = "system"
 entry = "uv run --locked ruff check"
 files = '\.py$'
 
+# mypy checks the focused file list in pyproject.toml, not just staged files.
 [[repos.hooks]]
 id = "mypy"
 name = "mypy"

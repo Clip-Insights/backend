@@ -1,4 +1,5 @@
-"""Django system checks that catch configuration mistakes before a request does.
+"""Django system checks that catch configuration mistakes whenever `manage.py check` runs
+(including `./scripts/verify` and deployment checks).
 
 Both checks read configuration only. They never build a provider client and
 never touch the network or the database.
