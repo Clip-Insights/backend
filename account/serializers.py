@@ -1,14 +1,11 @@
 import logging
 import os
-from dotenv import load_dotenv
 from .utils import Util
 from .models import User
 from rest_framework import serializers
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from django.utils.encoding import smart_str, force_bytes, DjangoUnicodeDecodeError
-
-load_dotenv()
 
 logger = logging.getLogger(__name__)
 

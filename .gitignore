@@ -45,7 +45,13 @@ logs
 *credentials*
 client_secrets.json
 *embeddings*
+# The pattern above is for generated data. The provider package is source code.
+!/integrations/embeddings/
+!/integrations/embeddings/**/*.py
 *.sqlite3
 chroma_db/
 *.dockerignore
 *static
+
+# Service-account keys never go in Git. Mount them at runtime instead.
+/analytics/*.json

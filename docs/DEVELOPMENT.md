@@ -56,10 +56,12 @@ Provider names map to concrete classes in `integrations/registry.py`; env key co
 ## Testing
 
 ```bash
-uv run pytest                 # or: uv run python manage.py test
+./scripts/test-backend --prepare   # once, and after uv.lock changes
+./scripts/test-backend             # whole suite, in an isolated container
+./scripts/verify                   # every check CI runs
 ```
 
-`conftest.py` sets safe provider defaults (`LLM_PROVIDER=noop`, `EMBEDDING_PROVIDER=noop`, `VECTORSTORE_PROVIDER=memory`, and in-memory object storage via `STORAGE_PROVIDER=memory` / `PRIVATE_STORAGE_PROVIDER=memory`) so the suite — including the full RAG retrieval path — runs offline with no external calls. Per the testing rule in [AGENTS.md](../AGENTS.md), new functionality must keep existing tests green and add its own.
+Plain `pytest` and `manage.py test` refuse to run outside that container. `core/settings_test.py` forces safe providers (`LLM_PROVIDER=noop`, `EMBEDDING_PROVIDER=noop`, `VECTORSTORE_PROVIDER=memory`, and in-memory object storage via `STORAGE_PROVIDER=memory` / `PRIVATE_STORAGE_PROVIDER=memory`) so the suite — including the full RAG retrieval path — runs offline with no external calls. Per the testing rule in [AGENTS.md](../AGENTS.md), new functionality must keep existing tests green and add its own.
 
 ## Deployment
 

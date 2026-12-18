@@ -1,0 +1,12 @@
+ARG DATABASE_IMAGE
+ARG PYTHON_VERSION
+FROM ${DATABASE_IMAGE} AS database
+FROM docker.io/library/python:${PYTHON_VERSION}-slim
+ARG UV_VERSION
+COPY --from=database /cockroach/cockroach /usr/local/bin/cockroach
+WORKDIR /opt/tests
+COPY pyproject.toml uv.lock ./
+RUN pip install --no-cache-dir "uv==${UV_VERSION}" && uv sync --locked --no-install-project --no-cache
+ENV PATH="/opt/tests/.venv/bin:$PATH"
+WORKDIR /suite
+ENTRYPOINT ["python", "scripts/isolation/start.py"]

@@ -35,33 +35,34 @@ Language-model providers are configurable, including Fireworks AI and Google Gem
 
 ## Run locally
 
-Use Python 3.13 and uv. Configure the database and service credentials using the [development guide](./docs/DEVELOPMENT.md), then run:
+See the [validation baseline](docs/VALIDATION.md) for exact tool versions, safe checks, review ownership and deployment evidence.
+
+Use Python 3.13.18 and uv 0.13.15. Follow the [development guide](./docs/DEVELOPMENT.md) and verify that the database target is local before applying migrations.
 
 ```bash
-uv sync
+uv sync --locked
 uv run python manage.py migrate
 uv run python manage.py runserver
 ```
 
-Run `uv run pytest` for the test suite.
+Run the tests with `./scripts/test-backend`, never plain `pytest`. It runs them in a container with no network against a throwaway database. Plain `pytest` and `manage.py test` refuse to start, because `.env` may point at the hosted cluster. See [docs/VALIDATION.md](docs/VALIDATION.md).
 
 ## Local checks
 
-Git hooks run these checks on your machine through [prek](https://prek.j178.dev). There is no cloud CI.
+`./scripts/verify` runs every check. Git hooks run it on your machine through [prek](https://prek.j178.dev), and GitHub Actions runs it on every pull request.
 
 ```bash
-uv tool install prek   # once per machine
-prek install           # once per clone
+uv tool install prek==0.6.1   # once per machine
+./scripts/bootstrap           # once per clone: dependencies, test image, hooks
 ```
 
 | When | What runs |
 | --- | --- |
 | On commit | Ruff on staged files (syntax errors and undefined names only) |
-| On push | Django system checks |
+| On push | `./scripts/verify`: Ruff, Django system checks, migration drift and the whole test suite in the isolated container |
 
 Every commit is also checked for private keys, merge conflict markers and files over 1 MB. To run everything by hand, use `prek run --all-files` and `prek run --all-files --stage pre-push`.
 
-`pytest` is not in the hooks because it creates a test database on the server set by `DATABASE_HOST` in `.env`. Check that value is local before you run it.
 
 ## Explore further
 
