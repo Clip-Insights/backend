@@ -17,7 +17,7 @@ from .serializers import (
 )
 import logging
 from .utils import Util
-from google.auth.exceptions import TransportError
+from integrations.oauth.base import OAuthTransportError
 from integrations.registry import get_oauth
 from plans.throttling import StructuredThrottleMixin
 from .deletion import delete_account, ensure_no_active_subscription, reauthenticate
@@ -239,7 +239,7 @@ class GoogleLoginView(APIView):
                 {'error': 'Invalid Google token'},
                 status=status.HTTP_400_BAD_REQUEST
             )
-        except TransportError:
+        except OAuthTransportError:
             return Response(
                 {'error': 'Connection error with Google servers. Please try again.'},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE

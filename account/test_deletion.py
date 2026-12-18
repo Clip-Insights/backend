@@ -10,7 +10,6 @@ from django.core.management import call_command
 from django.test import override_settings
 from django.urls import reverse
 from django.utils.timezone import now
-from google.auth.exceptions import TransportError
 from rest_framework import status
 from rest_framework.test import APITestCase
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
@@ -18,6 +17,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from billing.models import Subscription
 from files.models import File, Folder
+from integrations.oauth.base import OAuthTransportError
 from integrations.registry import get_private_storage, get_storage
 from plans.models import Plan, UsageEvent, UserPlan
 from sync.models import Note, ObjectDeletion, Screenshot
@@ -204,7 +204,7 @@ class GoogleOnlyDeleteAccountTests(APITestCase):
              "reauthentication_stale"),
             ({"google_id_token": "t"}, {"email": "google@test.com"}, 403, "reauthentication_stale"),
             ({"google_id_token": "t"}, ValueError("bad audience"), 403, "reauthentication_failed"),
-            ({"google_id_token": "t"}, TransportError("down"), 503, "google_unavailable"),
+            ({"google_id_token": "t"}, OAuthTransportError("down"), 503, "google_unavailable"),
         ]
         for body, verify, code, reason in cases:
             self.oauth.verify.reset_mock()
