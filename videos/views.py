@@ -9,13 +9,21 @@ from rest_framework.views import APIView
 from plans.models import UsageEvent
 from plans.services import enforce_daily_limit, get_plan_for, record_usage
 from videos.serializers import ChatInputSerializer, SummaryInputSerializer
-from videos.services.chat import build_chat_stream
+from videos.services.chat import (
+    CHAT_ACCOUNTING_ERROR_FRAME,
+    CHAT_ERROR_FRAME,
+    build_chat_stream,
+)
 from videos.services.summarize import generate_summary
 
 logger = logging.getLogger(__name__)
 
 # Estimated characters per LLM token, shared with clients via TokenLimitView.
 CHARS_PER_TOKEN = 3
+
+
+class _UsageAccountingError(Exception):
+    """Wraps a failure recording usage after the LLM stream completed."""
 
 
 class ChatView(APIView):
@@ -51,13 +59,28 @@ class ChatView(APIView):
         user = request.user
 
         def generate_streaming_response():
+            def _record_completed_chat():
+                try:
+                    # Single non-retried write before [DONE]: retrying an uncertain
+                    # commit could double-charge, and provider failures never reach here.
+                    record_usage(user, UsageEvent.KIND_CHAT)
+                except Exception as exc:
+                    raise _UsageAccountingError("Failed to record chat usage") from exc
+
             try:
-                yield from build_chat_stream(youtube_url, user_query, transcription, chat_history)
-                # Charge only after a completed stream so provider failures are free.
-                record_usage(user, UsageEvent.KIND_CHAT)
+                yield from build_chat_stream(
+                    youtube_url,
+                    user_query,
+                    transcription,
+                    chat_history,
+                    on_complete=_record_completed_chat,
+                )
+            except _UsageAccountingError as exc:
+                logger.error("Error recording chat usage after stream: %s", exc.__cause__)
+                yield CHAT_ACCOUNTING_ERROR_FRAME
             except Exception as e:
                 logger.error("Error during chat streaming: %s", e)
-                yield "data: Something went wrong\n\n"
+                yield CHAT_ERROR_FRAME
 
         response = StreamingHttpResponse(
             generate_streaming_response(), content_type="text/event-stream"

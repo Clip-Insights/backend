@@ -18,6 +18,11 @@ MIN_TRANSCRIPT_CHARS = 40
 # Bounded fallback context used only when retrieval itself fails.
 FALLBACK_CONTEXT_CHARS = 4000
 
+# SSE terminal frames shared with clients (contracts/chat/v1/).
+CHAT_DONE_FRAME = "data: [DONE]\n\n"
+CHAT_ERROR_FRAME = "data: Error: Something went wrong\n\n"
+CHAT_ACCOUNTING_ERROR_FRAME = "data: Error: Could not record usage\n\n"
+
 
 def _history_messages(chat_history: list[dict] | None) -> list[dict]:
     """Normalise client history into role/content dicts, keeping the recent window."""
@@ -66,7 +71,14 @@ def _retrieve_context(youtube_url: str, transcription: str, user_query: str) -> 
         return None
 
 
-def build_chat_stream(youtube_url: str, user_query: str, transcription: str, chat_history: list[dict] | None = None):
+def build_chat_stream(
+    youtube_url: str,
+    user_query: str,
+    transcription: str,
+    chat_history: list[dict] | None = None,
+    *,
+    on_complete=None,
+):
     """Stream a conversational answer to `user_query` as SSE events.
 
     The static system prompt carries persona/behaviour; the retrieved transcript
@@ -74,6 +86,10 @@ def build_chat_stream(youtube_url: str, user_query: str, transcription: str, cha
     keeping it out of the system prompt preserves provider prompt caching);
     recent history is passed as real chat turns. Each token is JSON-encoded so
     newlines survive the `data: ...\\n\\n` SSE framing.
+
+    When `on_complete` is supplied, it runs once after the provider finishes
+    and *before* `CHAT_DONE_FRAME` is emitted, so usage is recorded before
+    signalling success and an accounting failure never emits `[DONE]`.
     """
     context = _retrieve_context(youtube_url, transcription, user_query)
     if context is None and transcription:
@@ -85,4 +101,6 @@ def build_chat_stream(youtube_url: str, user_query: str, transcription: str, cha
     release_connection()
     for chunk in get_llm().chat_stream(messages, system=CHAT_SYSTEM_PROMPT):
         yield f"data: {json.dumps(chunk)}\n\n"
-    yield "data: [DONE]\n\n"
+    if on_complete is not None:
+        on_complete()
+    yield CHAT_DONE_FRAME

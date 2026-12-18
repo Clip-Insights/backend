@@ -5,9 +5,10 @@ legacy `/api/textutils/chat/` alias using an injected LLM spy, consumes each
 streaming response completely, and asserts exact emitted UTF-8 bytes, terminal
 markers, provider call counts, and UsageEvent deltas.
 
-S1 freezes the current backend wire format (`legacy_error_*`) alongside the
-target S3 error format (`error_*`) so S2 can ship client compatibility before
-S3 changes the server error frame and usage-recording order.
+S3 emits `Error:`-prefixed frames for provider and accounting failures, records
+usage once *before* emitting `data: [DONE]\\n\\n`, never emits `[DONE]` alongside
+an error frame, and retains `legacy_error_*` fixtures as `legacy_compat` for
+client compatibility testing.
 """
 import hashlib
 import json
@@ -92,23 +93,23 @@ class ChatContractManifestTests(SimpleTestCase):
                     f"Fixture {fixture_id} must end with an SSE blank-line separator.",
                 )
 
-    def test_manifest_distinguishes_legacy_and_target_error_formats(self):
+    def test_manifest_retains_legacy_compat_alongside_current_error_formats(self):
         manifest = _load_manifest()
         fixtures = manifest["fixtures"]
 
-        for legacy_id, target_id in (
+        for legacy_id, current_id in (
             ("legacy_error_before_token", "error_before_token"),
             ("legacy_error_after_token", "error_after_token"),
         ):
-            self.assertEqual(fixtures[legacy_id]["producer_status"], "emitted_current")
-            self.assertEqual(fixtures[target_id]["producer_status"], "target_s3")
+            self.assertEqual(fixtures[legacy_id]["producer_status"], "legacy_compat")
+            self.assertEqual(fixtures[current_id]["producer_status"], "emitted_current")
 
             legacy_raw = _read_fixture(manifest, legacy_id)
-            target_raw = _read_fixture(manifest, target_id)
-            self.assertNotEqual(legacy_raw, target_raw)
+            current_raw = _read_fixture(manifest, current_id)
+            self.assertNotEqual(legacy_raw, current_raw)
             self.assertIn(b"data: Something went wrong\n\n", legacy_raw)
             self.assertNotIn(b"data: Error:", legacy_raw)
-            self.assertIn(b"data: Error: Something went wrong\n\n", target_raw)
+            self.assertIn(b"data: Error: Something went wrong\n\n", current_raw)
 
 
 class ChatStreamContractViewTests(APITestCase):
@@ -139,16 +140,17 @@ class ChatStreamContractViewTests(APITestCase):
         cases = [
             ("success", ["Hi", "\nworld"], None),
             ("quoted_error_phrase", ["Something went wrong", " and Error: quoted text"], None),
-            ("legacy_error_before_token", [], RuntimeError("provider unavailable")),
-            ("legacy_error_after_token", ["Hi"], RuntimeError("provider disconnected")),
+            ("error_before_token", [], RuntimeError("provider unavailable")),
+            ("error_after_token", ["Hi"], RuntimeError("provider disconnected")),
         ]
 
+        # accounting_error_after_tokens is verified in its own dedicated test below.
         emitted_ids = {
             fid
             for fid, entry in self.manifest["fixtures"].items()
             if entry["producer_status"] == "emitted_current"
         }
-        self.assertEqual({c[0] for c in cases}, emitted_ids)
+        self.assertEqual({c[0] for c in cases} | {"accounting_error_after_tokens"}, emitted_ids)
 
         for route in CHAT_ROUTES:
             for fixture_id, tokens, error in cases:
@@ -166,9 +168,32 @@ class ChatStreamContractViewTests(APITestCase):
                         f"Unexpected Content-Type: {response['Content-Type']!r}",
                     )
                     self.assertEqual(body, expected_bytes)
-                    self.assertEqual(DONE_MARKER in body, expected_backend["has_done_marker"])
+                    self.assertEqual(body.count(DONE_MARKER), 1 if expected_backend["has_done_marker"] else 0)
                     self.assertEqual(usage_delta, expected_backend["usage_delta"])
                     self.assertEqual(llm.calls, expected_backend["provider_calls"])
+
+    def test_usage_is_recorded_after_provider_finishes_and_before_done(self):
+        """Charging must not happen before provider success and must commit before [DONE]."""
+        for route in CHAT_ROUTES:
+            with self.subTest(route=route):
+                before = self._chat_usage_count()
+                llm = RecordingStreamLLM(tokens=["Hi", "\nworld"])
+                usage_after_chunk = []
+
+                with patch("videos.services.chat.get_llm", return_value=llm):
+                    response = self.client.post(route, SYNTHETIC_PAYLOAD, format="json")
+                    chunks = []
+                    for chunk in response.streaming_content:
+                        chunks.append(chunk)
+                        usage_after_chunk.append((chunk, self._chat_usage_count() - before))
+
+                self.assertEqual(b"".join(chunks), _read_fixture(self.manifest, "success"))
+                # During token frames the stream has not finished, so usage delta is still 0.
+                self.assertEqual(usage_after_chunk[0], (b'data: "Hi"\n\n', 0))
+                self.assertEqual(usage_after_chunk[1], (b'data: "\\nworld"\n\n', 0))
+                # By the time [DONE] is emitted, usage has already been recorded exactly once.
+                self.assertEqual(usage_after_chunk[2], (DONE_MARKER, 1))
+                self.assertEqual(len(usage_after_chunk), 3)
 
     def test_unauthenticated_returns_401_without_provider_call_or_charge(self):
         self.client.force_authenticate(user=None)
@@ -198,27 +223,20 @@ class ChatStreamContractViewTests(APITestCase):
                 self.assertEqual(llm.calls, 0)
                 self.assertEqual(usage_delta, 0)
 
-    def test_current_accounting_failure_after_done_is_recorded_until_s3(self):
-        """Document current behavior before S3 aligns accounting with [DONE].
-
-        Currently build_chat_stream yields `data: [DONE]\\n\\n` before ChatView
-        calls record_usage(). If record_usage() fails, the view's except block
-        appends the legacy error frame *after* [DONE] and records 0 usage.
-        S3 replaces this test with the non-contradictory terminal contract.
-        """
-        expected_bytes = (
-            _read_fixture(self.manifest, "success")
-            + _read_fixture(self.manifest, "legacy_error_before_token")
-        )
+    def test_accounting_failure_emits_distinct_error_without_done_or_retry(self):
+        """Accounting failure emits one Error: frame without [DONE] and does not retry."""
+        expected_bytes = _read_fixture(self.manifest, "accounting_error_after_tokens")
         for route in CHAT_ROUTES:
             with self.subTest(route=route):
                 llm = RecordingStreamLLM(tokens=["Hi", "\nworld"])
                 with patch(
                     "videos.views.record_usage",
                     side_effect=RuntimeError("simulated usage write failure"),
-                ):
+                ) as mock_record_usage:
                     response, body, usage_delta = self._post_and_consume(route, llm)
                 self.assertEqual(response.status_code, status.HTTP_200_OK)
                 self.assertEqual(body, expected_bytes)
+                self.assertNotIn(DONE_MARKER, body)
+                self.assertEqual(mock_record_usage.call_count, 1)
                 self.assertEqual(usage_delta, 0)
                 self.assertEqual(llm.calls, 1)
