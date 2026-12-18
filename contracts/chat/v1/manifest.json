@@ -57,8 +57,8 @@
       "file": "legacy_error_before_token.sse",
       "bytes": 28,
       "sha256": "0b18a69d31d3b7d0ed859a970a0148670196300f31672f03617fd16bb485171f",
-      "producer_status": "emitted_current",
-      "description": "Legacy unprefixed error frame currently emitted when the provider raises before any token.",
+      "producer_status": "legacy_compat",
+      "description": "Legacy unprefixed error frame emitted before S3 when the provider raised before any token (retained for client compatibility tests).",
       "expected_backend": {
         "http_status": 200,
         "usage_delta": 0,
@@ -77,8 +77,8 @@
       "file": "legacy_error_after_token.sse",
       "bytes": 40,
       "sha256": "ee199d095a14b458f2182279cba2017a71206342b21cd9c55017c6f33def88e1",
-      "producer_status": "emitted_current",
-      "description": "Legacy unprefixed error frame currently emitted when the provider raises after yielding a token.",
+      "producer_status": "legacy_compat",
+      "description": "Legacy unprefixed error frame emitted before S3 when the provider raised after yielding a token (retained for client compatibility tests).",
       "expected_backend": {
         "http_status": 200,
         "usage_delta": 0,
@@ -99,8 +99,8 @@
       "file": "error_before_token.sse",
       "bytes": 35,
       "sha256": "3fa98ba66bbf66f26f665781e013492b914b55740bdccf005f8b08d1ae97b70e",
-      "producer_status": "target_s3",
-      "description": "Desired S3 Error:-prefixed error frame when the provider raises before any token.",
+      "producer_status": "emitted_current",
+      "description": "Error:-prefixed error frame emitted when the provider raises before any token.",
       "expected_backend": {
         "http_status": 200,
         "usage_delta": 0,
@@ -119,8 +119,8 @@
       "file": "error_after_token.sse",
       "bytes": 47,
       "sha256": "50be973d30f02bfe3e7bf1e77f73c8a3c53c119e223b6b9fc2a00f53dd97c4e9",
-      "producer_status": "target_s3",
-      "description": "Desired S3 Error:-prefixed error frame when the provider raises after yielding a token.",
+      "producer_status": "emitted_current",
+      "description": "Error:-prefixed error frame emitted when the provider raises after yielding a token.",
       "expected_backend": {
         "http_status": 200,
         "usage_delta": 0,
@@ -132,6 +132,29 @@
           "Hi"
         ],
         "answer": "Hi",
+        "complete": false,
+        "interrupted": true,
+        "has_error": true
+      }
+    },
+    "accounting_error_after_tokens": {
+      "file": "accounting_error_after_tokens.sse",
+      "bytes": 66,
+      "sha256": "5a50c1d45af2b188e7c5ca10fd111b420d57b10643fc3ddcd0c3e25176a358b4",
+      "producer_status": "emitted_current",
+      "description": "Distinct Error:-prefixed frame emitted without [DONE] when usage accounting fails after streaming tokens.",
+      "expected_backend": {
+        "http_status": 200,
+        "usage_delta": 0,
+        "provider_calls": 1,
+        "has_done_marker": false
+      },
+      "expected_client": {
+        "tokens": [
+          "Hi",
+          "\nworld"
+        ],
+        "answer": "Hi\nworld",
         "complete": false,
         "interrupted": true,
         "has_error": true
