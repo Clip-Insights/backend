@@ -17,7 +17,8 @@ from rest_framework.exceptions import APIException
 from files.utils import storage_info
 from integrations.registry import get_private_storage
 from plans.models import Plan, UserPlan
-from plans.services import LimitExceeded, get_plan_for
+from plans.services import LimitExceeded, get_plan_for, lock_user_storage
+from utils.db import run_in_atomic_with_retry
 
 from .deletions import (
     REASON_READ_ONLY_EXPIRED,
@@ -330,14 +331,15 @@ def request_screenshot_upload(user, data: dict) -> dict:
             message=f"This screenshot exceeds the {limit // (1024 * 1024)} MB per-screenshot limit.",
         )
 
-    with transaction.atomic():
+    def _reserve() -> tuple[bool, Screenshot]:
+        lock_user_storage(user)
         screenshot = (
             Screenshot.objects.select_for_update().filter(user=user, client_id=data["client_id"]).first()
         )
         if screenshot is not None:
             _check_upload_target(screenshot, data)
             if screenshot.status == Screenshot.STATUS_COMMITTED:
-                return {"status": "already_committed", "screenshot": screenshot, "upload": None}
+                return True, screenshot
 
         others = Screenshot.objects.filter(
             user=user, platform=data["platform"], content_id=data["content_id"], deleted_at__isnull=True
@@ -372,6 +374,11 @@ def request_screenshot_upload(user, data: dict) -> dict:
         screenshot.upload_expires_at = now() + UPLOAD_URL_TTL
         screenshot.touch()
         screenshot.save()
+        return False, screenshot
+
+    already_committed, screenshot = run_in_atomic_with_retry(_reserve)
+    if already_committed:
+        return {"status": "already_committed", "screenshot": screenshot, "upload": None}
 
     ttl = int(UPLOAD_URL_TTL.total_seconds())
     url = get_private_storage().presigned_put_url(screenshot.storage_key, screenshot.content_type, ttl)
@@ -410,44 +417,62 @@ def _discard_upload(screenshot: Screenshot, storage) -> None:
 def commit_screenshot(user, client_id) -> dict:
     plan, _ = require_mode(user, write=True)
     storage = get_private_storage()
-    rejection = None
-    with transaction.atomic():
+
+    # Check the object size outside any DB transaction/lock so slow storage I/O
+    # never holds a row lock.
+    existing = Screenshot.objects.filter(user=user, client_id=client_id).first()
+    if existing is None:
+        raise SyncError("not_found", "No upload was requested for this screenshot.", status.HTTP_404_NOT_FOUND)
+    if existing.is_deleted:
+        raise SyncError("screenshot_deleted", "This screenshot was deleted.", status.HTTP_409_CONFLICT)
+    if existing.status == Screenshot.STATUS_COMMITTED:
+        return {"status": "already_committed", "screenshot": existing}
+
+    size = storage.object_size(existing.storage_key)
+    if size is None:
+        raise SyncError(
+            "upload_missing",
+            "The image has not been uploaded yet. Upload it with the issued URL, then commit again.",
+            status.HTTP_409_CONFLICT,
+        )
+
+    def _commit() -> tuple[str, Screenshot, APIException | None]:
+        lock_user_storage(user)
         screenshot = Screenshot.objects.select_for_update().filter(user=user, client_id=client_id).first()
         if screenshot is None:
             raise SyncError("not_found", "No upload was requested for this screenshot.", status.HTTP_404_NOT_FOUND)
         if screenshot.is_deleted:
             raise SyncError("screenshot_deleted", "This screenshot was deleted.", status.HTTP_409_CONFLICT)
         if screenshot.status == Screenshot.STATUS_COMMITTED:
-            return {"status": "already_committed", "screenshot": screenshot}
+            return "already_committed", screenshot, None
 
-        size = storage.object_size(screenshot.storage_key)
-        if size is None:
-            raise SyncError(
-                "upload_missing",
-                "The image has not been uploaded yet. Upload it with the issued URL, then commit again.",
-                status.HTTP_409_CONFLICT,
-            )
         if size > screenshot.size_bytes or size > max_screenshot_bytes(plan):
-            rejection = SyncError(
-                "upload_size_mismatch",
-                "The uploaded image is larger than declared. Request a new upload URL.",
-                status.HTTP_422_UNPROCESSABLE_ENTITY,
+            return (
+                "rejected",
+                screenshot,
+                SyncError(
+                    "upload_size_mismatch",
+                    "The uploaded image is larger than declared. Request a new upload URL.",
+                    status.HTTP_422_UNPROCESSABLE_ENTITY,
+                ),
             )
         # Committed usage excludes this row, so this is the authoritative check.
-        elif size > storage_info(user)["remaining_space"]:
-            rejection = _storage_full(plan)
-        else:
-            screenshot.size_bytes = size
-            screenshot.status = Screenshot.STATUS_COMMITTED
-            screenshot.upload_expires_at = None
-            screenshot.touch()
-            screenshot.save()
+        if size > storage_info(user)["remaining_space"]:
+            return "rejected", screenshot, _storage_full(plan)
 
+        screenshot.size_bytes = size
+        screenshot.status = Screenshot.STATUS_COMMITTED
+        screenshot.upload_expires_at = None
+        screenshot.touch()
+        screenshot.save()
+        return "committed", screenshot, None
+
+    outcome, screenshot, rejection = run_in_atomic_with_retry(_commit)
     if rejection is not None:
         # Outside the atomic block so the reservation release is not rolled back.
         _discard_upload(screenshot, storage)
         raise rejection
-    return {"status": "committed", "screenshot": screenshot}
+    return {"status": outcome, "screenshot": screenshot}
 
 
 def image_url(screenshot: Screenshot, storage=None) -> str | None:

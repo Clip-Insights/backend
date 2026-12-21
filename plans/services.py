@@ -87,6 +87,19 @@ def ensure_user_plan(user) -> UserPlan:
     return user_plan
 
 
+def lock_user_storage(user) -> None:
+    """Serialize storage-quota writes for `user` by locking only their UserPlan row.
+
+    Must be called inside `transaction.atomic()`. Deliberately avoids joining
+    `Plan` so unrelated users on the same plan never contend on the shared
+    plan row.
+    """
+    locked = UserPlan.objects.select_for_update().only("id").filter(user=user).first()
+    if locked is None:
+        ensure_user_plan(user)
+        UserPlan.objects.select_for_update().only("id").get(user=user)
+
+
 def get_plan_for(user) -> Plan:
     """Effective plan: guest for anonymous, the user's active unexpired plan, else free."""
     if user is None or not getattr(user, "is_authenticated", False):
