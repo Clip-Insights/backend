@@ -15,12 +15,28 @@ for arg in "$@"; do
 done
 report_dir=''
 export_tmp=''
+baseline_tmp=''
+force_upgrade=0
+if [[ ${CLIP_UPGRADE_REHEARSAL_FORCE:-} == 1 ]]; then
+  force_upgrade=1
+fi
 if [[ ${1:-} == --export-openapi && $# -ne 1 ]]; then
   echo 'Usage: ./scripts/test-backend --export-openapi' >&2
   exit 2
 fi
-if [[ ${1:-} == --verify && -n ${CLIP_TEST_REPORT_DIR:-} ]]; then
-  report_dir=$(realpath -m -- "$CLIP_TEST_REPORT_DIR")
+if [[ ${1:-} == --upgrade-rehearsal ]]; then
+  if [[ $# -gt 2 || ( $# -eq 2 && ${2:-} != --force ) ]]; then
+    echo 'Usage: ./scripts/test-backend --upgrade-rehearsal [--force]' >&2
+    exit 2
+  fi
+  if [[ ${2:-} == --force ]]; then
+    force_upgrade=1
+  fi
+fi
+python_bin=.venv/bin/python
+[[ -x $python_bin ]] || python_bin=python3
+if [[ ( ${1:-} == --verify || ${1:-} == --upgrade-rehearsal ) && -n ${CLIP_TEST_REPORT_DIR:-} ]]; then
+  report_dir=$("$python_bin" -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$CLIP_TEST_REPORT_DIR")
   if [[ $report_dir/ == "$(pwd -P)"/* ]]; then
     echo 'CLIP_TEST_REPORT_DIR must be outside the repository.' >&2
     exit 2
@@ -32,7 +48,7 @@ report_tmp=''
 cleanup() {
   "$engine" rm -f "$name" >/dev/null 2>&1 || true
   local dir
-  for dir in "$tmp" ${report_tmp:+"$report_tmp"} ${export_tmp:+"$export_tmp"}; do
+  for dir in "$tmp" ${report_tmp:+"$report_tmp"} ${export_tmp:+"$export_tmp"} ${baseline_tmp:+"$baseline_tmp"}; do
     rm -rf "$dir" 2>/dev/null && continue
     # A rootful engine (Docker in CI) leaves root-owned bytecode, logs and reports
     # in the mounted copy. Empty it from inside a container, then remove it.
@@ -52,9 +68,9 @@ if [[ ${1:-} == --prepare ]]; then
   exit
 fi
 "$engine" image inspect "$image" >/dev/null 2>&1 || { echo 'Run ./scripts/test-backend --prepare first.' >&2; exit 2; }
-# Include edited and new test modules and versioned contract fixtures.
+# Include edited and new test modules, versioned contract fixtures and upgrade baseline metadata.
 # Exclude local settings, analytics keys and Git metadata.
-git ls-files --cached --others --exclude-standard -z -- '*.py' '*.html' pyproject.toml contracts |
+git ls-files --cached --others --exclude-standard -z -- '*.py' '*.html' pyproject.toml contracts tests/upgrades |
   tar --null -T - -cf - | tar -xf - -C "$tmp"
 # API compatibility baselines (tests/contracts/test_openapi.py) come from the base
 # revision, never from the files under test, so a PR cannot rewrite the release it
@@ -68,7 +84,33 @@ if [[ -n $base ]] && git cat-file -e "$base^{commit}" 2>/dev/null; then
     git archive "$base" contracts/openapi | tar -xf - -C "$tmp/.contract-base"
   fi
 fi
+# Migration upgrade rehearsal (I3): resolve the trusted baseline commit from
+# tests/upgrades/baseline.json on the base revision (not origin/main) and detect
+# migration changes relative to that pinned baseline. Only export /baseline when
+# migration changes exist or a forced rehearsal was requested.
+upgrade_base=${CLIP_UPGRADE_BASE:-$base}
+baseline_tmp=$(mktemp -d)
+prep_args=(
+  tests/upgrades/manifest.py prepare
+  --repo .
+  --candidate "$tmp"
+  --out-dir "$tmp/.upgrade-base"
+  --baseline-out "$baseline_tmp"
+)
+if [[ -n $upgrade_base ]]; then
+  prep_args+=(--base-rev "$upgrade_base")
+fi
+if (( force_upgrade )); then
+  prep_args+=(--force)
+fi
+prep_out=$("$python_bin" "${prep_args[@]}") || exit 1
+run_rehearsal=$(awk -F= '$1=="RUN_REHEARSAL"{print $2}' <<<"$prep_out")
 mounts=(-v "$tmp:/suite:Z")
+if [[ $run_rehearsal == 1 ]]; then
+  # Pre-create logs/ so Docker can mount a writable tmpfs on top of the read-only baseline tree.
+  mkdir -p "$baseline_tmp/logs"
+  mounts+=(-v "$baseline_tmp:/baseline:ro,Z" --tmpfs /baseline/logs:mode=700)
+fi
 if [[ ${1:-} == --export-openapi ]]; then
   export_tmp=$(mktemp -d)
   mounts+=(-v "$export_tmp:/export:Z")
@@ -84,6 +126,12 @@ status=0
 if [[ -n $report_dir && -f $report_tmp/junit.xml ]]; then
   mkdir -p "$report_dir" && cp "$report_tmp/junit.xml" "$report_dir/junit.xml" || {
     echo "Could not copy the JUnit report to $report_dir" >&2
+    (( status )) || status=1
+  }
+fi
+if [[ -n $report_dir && -f $report_tmp/upgrade-rehearsal.json ]]; then
+  mkdir -p "$report_dir" && cp "$report_tmp/upgrade-rehearsal.json" "$report_dir/upgrade-rehearsal.json" || {
+    echo "Could not copy the upgrade rehearsal report to $report_dir" >&2
     (( status )) || status=1
   }
 fi

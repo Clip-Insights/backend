@@ -3,10 +3,13 @@
 Starts an in-memory CockroachDB on loopback, creates a test user that may only
 create databases, then runs pytest with a small allowlisted environment.
 Arguments are passed to pytest unchanged. A leading `--verify` first runs
-Django's system checks and the migration drift check on the same database,
-and prints a summary of the pytest run. `--export-openapi` instead writes the
-OpenAPI document to the /export mount.
+Django's system checks, the migration drift check, pytest on a fresh database,
+and the I3 migration upgrade rehearsal gate (full baseline->candidate replay
+when migrations changed or forced, or explicit no-migration evidence otherwise).
+`--upgrade-rehearsal [--force]` runs the upgrade rehearsal gate directly.
+`--export-openapi` instead writes the OpenAPI document to the /export mount.
 """
+import json
 import os
 import secrets
 import shutil
@@ -14,6 +17,7 @@ import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
+from datetime import UTC, datetime
 from pathlib import Path
 
 RUN_DIR = Path("/run/clip")
@@ -21,10 +25,13 @@ RUN_DIR = Path("/run/clip")
 REPORT_DIR = Path("/report")
 # Mounted by the launcher only for `--export-openapi`.
 EXPORT_DIR = Path("/export")
+# Mounted read-only by the launcher when an upgrade rehearsal runs.
+BASELINE_DIR = Path("/baseline")
+UPGRADE_PLAN = Path("/suite/.upgrade-base/plan.json")
 MANAGE = [sys.executable, "manage.py"]
 SETTINGS = "--settings=core.settings_test"
 HOST, PORT, HTTP_PORT = "127.0.0.1", "26257", "8080"
-USER, NAME = "clip_test", "clipinsights"
+USER, NAME, UPGRADE_DB_NAME = "clip_test", "clipinsights", "clipinsights_upgrade"
 READY_DEADLINE_SECONDS = 60
 
 
@@ -85,6 +92,114 @@ def summarize(junit: Path) -> None:
     )
 
 
+def _copy_upgrade_report(report_path: Path) -> None:
+    if report_path.exists() and REPORT_DIR.is_dir():
+        shutil.copyfile(report_path, REPORT_DIR / "upgrade-rehearsal.json")
+
+
+def upgrade_rehearsal(env: dict[str, str]) -> int:
+    """Run the I3 migration upgrade rehearsal gate inside the isolated container."""
+    if not UPGRADE_PLAN.is_file():
+        print("test-backend: missing .upgrade-base/plan.json", file=sys.stderr)
+        return 1
+
+    plan = json.loads(UPGRADE_PLAN.read_text(encoding="utf-8"))
+    report_path = RUN_DIR / "upgrade-rehearsal.json"
+
+    if not plan.get("run_rehearsal"):
+        report = {
+            "schema_version": 1,
+            "status": "inapplicable",
+            "rehearsal_executed": False,
+            "mode": plan["mode"],
+            "forced": bool(plan.get("forced", False)),
+            "migration_changes_detected": False,
+            "reason": plan["reason"],
+            "baseline_id": plan["baseline_id"],
+            "baseline_commit": plan["baseline_commit"],
+            "baseline_source": plan["baseline_source"],
+            "baseline_provenance": plan["baseline_provenance"],
+            "baseline_migrations_sha256": plan["baseline_migrations_sha256"],
+            "candidate_migrations_sha256": plan["candidate_migrations_sha256"],
+            "changed_migrations": plan["changed_migrations"],
+            "newly_applied_migrations": [],
+            "fresh_db_migrations_verified": True,
+            "recorded_at_utc": datetime.now(UTC).isoformat(),
+        }
+        report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        _copy_upgrade_report(report_path)
+        print(
+            f"test-backend: upgrade rehearsal inapplicable "
+            f"(no migration changes vs baseline {plan['baseline_id']} @ {plan['baseline_commit'][:12]}; "
+            f"digest {plan['candidate_migrations_sha256'][:12]})",
+            flush=True,
+        )
+        return 0
+
+    if not (BASELINE_DIR.is_dir() and (BASELINE_DIR / "manage.py").is_file()):
+        print(
+            "test-backend: upgrade rehearsal requested, but /baseline mount is missing",
+            file=sys.stderr,
+        )
+        return 1
+
+    print(
+        f"test-backend: running upgrade rehearsal ({plan['mode']}: "
+        f"baseline {plan['baseline_id']} @ {plan['baseline_commit'][:12]} -> candidate)",
+        flush=True,
+    )
+    setup = sql(
+        f"DROP DATABASE IF EXISTS {UPGRADE_DB_NAME} CASCADE; "
+        f"CREATE DATABASE {UPGRADE_DB_NAME} OWNER {USER};"
+    )
+    if setup.returncode != 0:
+        print(f"test-backend: could not create {UPGRADE_DB_NAME}:\n{setup.stderr}", file=sys.stderr)
+        return 1
+
+    snapshot_path = RUN_DIR / "baseline-snapshot.json"
+    upgrade_env = {**env, "CLIP_TEST_DB_NAME": UPGRADE_DB_NAME}
+    phases = [
+        ("upgrade: baseline migrate", [*MANAGE, "migrate", "--noinput", SETTINGS], str(BASELINE_DIR)),
+        (
+            "upgrade: baseline seed",
+            [sys.executable, "/suite/tests/upgrades/rehearsal.py", "seed", "--snapshot", str(snapshot_path)],
+            str(BASELINE_DIR),
+        ),
+        ("upgrade: candidate migrate", [*MANAGE, "migrate", "--noinput", SETTINGS], "/suite"),
+        ("upgrade: candidate migrate --check", [*MANAGE, "migrate", "--check", SETTINGS], "/suite"),
+        ("upgrade: candidate django check", [*MANAGE, "check", "--fail-level", "WARNING", SETTINGS], "/suite"),
+        (
+            "upgrade: verify upgraded database",
+            [
+                sys.executable,
+                "/suite/tests/upgrades/rehearsal.py",
+                "verify",
+                "--snapshot",
+                str(snapshot_path),
+                "--plan",
+                str(UPGRADE_PLAN),
+                "--report",
+                str(report_path),
+            ],
+            "/suite",
+        ),
+    ]
+    for label, command, cwd in phases:
+        print(f"test-backend: running {label}", flush=True)
+        code = subprocess.run(command, env=upgrade_env, cwd=cwd).returncode
+        if code != 0:
+            print(f"test-backend: {label} failed (exit {code})", file=sys.stderr)
+            return 1
+
+    _copy_upgrade_report(report_path)
+    print(
+        f"test-backend: upgrade rehearsal passed ({plan['mode']}: "
+        f"baseline {plan['baseline_id']} @ {plan['baseline_commit'][:12]} -> candidate)",
+        flush=True,
+    )
+    return 0
+
+
 def verify(argv: list[str], env: dict[str, str]) -> int:
     junit = RUN_DIR / "junit.xml"
     steps = [
@@ -107,6 +222,8 @@ def verify(argv: list[str], env: dict[str, str]) -> int:
             print(f"test-backend: {name} failed (exit {code})", file=sys.stderr)
             # 1, whatever the tool returned: 2 is reserved for missing prerequisites.
             return 1
+    if upgrade_rehearsal(env) != 0:
+        return 1
     return 0
 
 
@@ -161,6 +278,8 @@ def main(argv: list[str]) -> int:
         )
         if argv[:1] == ["--verify"]:
             return verify(argv[1:], env)
+        if argv[:1] == ["--upgrade-rehearsal"]:
+            return upgrade_rehearsal(env)
         if argv == ["--export-openapi"]:
             return export_openapi(env)
         result = subprocess.run(

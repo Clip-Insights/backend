@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "description": "Trusted prior backend release baseline for I3 migration upgrade rehearsal. Do not assume origin/main is deployed; update this record only after a newer revision is verified deployed to Cloud Run.",
+  "baseline": {
+    "id": "2026-12-21-prod",
+    "commit": "4e943d6fd8c2a38e4f310e77abaf7c88b5edea91",
+    "recorded_on": "2026-12-21",
+    "provenance": {
+      "source": "contracts/openapi/releases/manifest.json (release 2026-12-21)",
+      "evidence": "Recorded production revision 4e943d6 (PR #73, K1 HTTP contracts). Kept independent from origin/main so upgrade rehearsals never assume unverified main commits are deployed.",
+      "cloud_run_service": "clipinsights",
+      "cloud_run_region": "europe-west1",
+      "deployment_verification_status": "recorded_in_k2_manifest_pending_l1_cloud_run_attestation"
+    },
+    "migrations_sha256": "b93a5da3b6d2af726e6a63ed3b618ba6a08be8ad52f53f7a2e3a1cc503ee3a43",
+    "app_labels": {
+      "files": "userspace",
+      "videos": "textutils"
+    },
+    "leaf_migrations": {
+      "account": "0005_role_flag_db_defaults",
+      "analytics": "0001_initial",
+      "billing": "0001_initial",
+      "plans": "0005_plan_cloud_sync",
+      "sync": "0002_read_only_clock_and_deletion_queue",
+      "textutils": "0002_remove_cache_layers",
+      "userspace": "0001_initial"
+    }
+  }
+}
