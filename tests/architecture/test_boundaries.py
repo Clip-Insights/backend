@@ -34,6 +34,7 @@ FRAMEWORK_DEPENDENCIES = frozenset({
     "django-cors-headers",
     "djangorestframework",
     "djangorestframework-simplejwt",
+    "drf-spectacular",
     "psycopg",
     "python-dotenv",
     "uvicorn",

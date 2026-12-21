@@ -22,6 +22,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # No secrets or environments: the suite runs offline in a network-less container.
+    env:
+      # API compatibility baselines are read from this revision, never from the PR's
+      # own files (tests/contracts/test_openapi.py).
+      CLIP_CONTRACT_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,6 +51,12 @@ jobs:
           uv python find "$(cat .python-version)"
           prek --version
           docker --version
+
+      - name: Fetch the API compatibility base revision
+        run: |
+          git cat-file -e "$CLIP_CONTRACT_BASE^{commit}" 2>/dev/null ||
+            git fetch --no-tags --depth=1 origin "$CLIP_CONTRACT_BASE"
+          echo "contract base=$(git rev-parse "$CLIP_CONTRACT_BASE^{commit}")"
 
       - name: Bootstrap
         run: ./scripts/bootstrap --no-hooks

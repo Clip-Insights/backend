@@ -1,0 +1,1698 @@
+{
+  "components": {
+    "schemas": {
+      "BillingCatalogResponse": {
+        "properties": {
+          "catalog": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogEntry"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "catalog"
+        ],
+        "type": "object"
+      },
+      "CatalogEntry": {
+        "properties": {
+          "annual_price_usd": {
+            "format": "double",
+            "type": "number"
+          },
+          "monthly_price_usd": {
+            "format": "double",
+            "type": "number"
+          },
+          "paddle_price_id_annual": {
+            "description": "Empty until the plan is synced to Paddle; checkout is then unavailable.",
+            "type": "string"
+          },
+          "paddle_price_id_monthly": {
+            "description": "Empty until the plan is synced to Paddle; checkout is then unavailable.",
+            "type": "string"
+          },
+          "plan_slug": {
+            "pattern": "^[-a-zA-Z0-9_]+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "annual_price_usd",
+          "monthly_price_usd",
+          "paddle_price_id_annual",
+          "paddle_price_id_monthly",
+          "plan_slug"
+        ],
+        "type": "object"
+      },
+      "DetailError": {
+        "description": "DRF's default error body, e.g. a 401 on a route without UserRenderer.",
+        "properties": {
+          "detail": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "type": "object"
+      },
+      "FieldErrors": {
+        "description": "Validation and login errors on account routes.\n\n{\"errors\": {\"<field>\" | \"non_field_errors\": [\"message\", ...]}}. Clients show\n`errors.non_field_errors[0]` when present, else the first field message.",
+        "properties": {
+          "errors": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "errors"
+        ],
+        "type": "object"
+      },
+      "LoginBadRequest": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/FieldErrors"
+          },
+          {
+            "$ref": "#/components/schemas/WrappedDetailError"
+          }
+        ]
+      },
+      "LoginResponse": {
+        "properties": {
+          "msg": {
+            "type": "string"
+          },
+          "token": {
+            "$ref": "#/components/schemas/TokenPair"
+          }
+        },
+        "required": [
+          "msg",
+          "token"
+        ],
+        "type": "object"
+      },
+      "LoginUnauthorized": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/NonFieldErrors"
+          },
+          {
+            "$ref": "#/components/schemas/WrappedDetailError"
+          }
+        ]
+      },
+      "MyPlanResponse": {
+        "properties": {
+          "plan": {
+            "$ref": "#/components/schemas/Plan"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "plan",
+          "usage"
+        ],
+        "type": "object"
+      },
+      "NonFieldErrorList": {
+        "properties": {
+          "non_field_errors": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "non_field_errors"
+        ],
+        "type": "object"
+      },
+      "NonFieldErrors": {
+        "description": "A request-level refusal on account routes: {\"errors\": {\"non_field_errors\": [\"message\", ...]}}.",
+        "properties": {
+          "errors": {
+            "$ref": "#/components/schemas/NonFieldErrorList"
+          }
+        },
+        "required": [
+          "errors"
+        ],
+        "type": "object"
+      },
+      "Plan": {
+        "description": "Output only. Every field is always emitted, so mark each one required: the OpenAPI\ndocument would otherwise inherit the model defaults as optional fields.",
+        "properties": {
+          "cloud_sync": {
+            "description": "Sync extension notes, screenshots, summaries and key points to the server",
+            "type": "boolean"
+          },
+          "daily_chat_messages": {
+            "format": "int64",
+            "maximum": 9223372036854775807,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "daily_summaries": {
+            "format": "int64",
+            "maximum": 9223372036854775807,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": {
+            "maxLength": 255,
+            "type": "string"
+          },
+          "max_chat_query_chars": {
+            "format": "int64",
+            "maximum": 9223372036854775807,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_file_size_mb": {
+            "format": "int64",
+            "maximum": 9223372036854775807,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_note_chars": {
+            "format": "int64",
+            "maximum": 9223372036854775807,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_notes_per_video": {
+            "format": "int64",
+            "maximum": 9223372036854775807,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_screenshots_per_video": {
+            "format": "int64",
+            "maximum": 9223372036854775807,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "monthly_price_usd": {
+            "format": "double",
+            "type": "number"
+          },
+          "name": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "slug": {
+            "maxLength": 30,
+            "pattern": "^[-a-zA-Z0-9_]+$",
+            "type": "string"
+          },
+          "storage_limit_mb": {
+            "format": "int64",
+            "maximum": 9223372036854775807,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "transcript_token_budget": {
+            "description": "Max transcript tokens sent per AI request (video token limit)",
+            "format": "int64",
+            "maximum": 9223372036854775807,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cloud_sync",
+          "daily_chat_messages",
+          "daily_summaries",
+          "description",
+          "max_chat_query_chars",
+          "max_file_size_mb",
+          "max_note_chars",
+          "max_notes_per_video",
+          "max_screenshots_per_video",
+          "monthly_price_usd",
+          "name",
+          "slug",
+          "storage_limit_mb",
+          "transcript_token_budget"
+        ],
+        "type": "object"
+      },
+      "PlanListResponse": {
+        "properties": {
+          "plans": {
+            "items": {
+              "$ref": "#/components/schemas/Plan"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "plans"
+        ],
+        "type": "object"
+      },
+      "TokenObtainPair": {
+        "properties": {
+          "access": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "refresh": {
+            "readOnly": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "access",
+          "refresh"
+        ],
+        "type": "object"
+      },
+      "TokenObtainPairRequest": {
+        "properties": {
+          "email": {
+            "minLength": 1,
+            "type": "string",
+            "writeOnly": true
+          },
+          "password": {
+            "minLength": 1,
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ],
+        "type": "object"
+      },
+      "TokenPair": {
+        "properties": {
+          "access": {
+            "type": "string"
+          },
+          "refresh": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "access",
+          "refresh"
+        ],
+        "type": "object"
+      },
+      "TokenRefresh": {
+        "properties": {
+          "access": {
+            "readOnly": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "access"
+        ],
+        "type": "object"
+      },
+      "TokenRefreshRequest": {
+        "properties": {
+          "refresh": {
+            "minLength": 1,
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "refresh"
+        ],
+        "type": "object"
+      },
+      "Usage": {
+        "properties": {
+          "chat": {
+            "$ref": "#/components/schemas/UsageCounter"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/UsageCounter"
+          }
+        },
+        "required": [
+          "chat",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "UsageCounter": {
+        "properties": {
+          "limit": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "remaining": {
+            "description": "max(0, limit - used)",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "resets_at": {
+            "description": "UTC ISO-8601 (`+00:00`) moment the oldest counted use leaves the rolling 24-hour window; null when nothing is counted.",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "used": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "limit",
+          "remaining",
+          "resets_at",
+          "used"
+        ],
+        "type": "object"
+      },
+      "UserLoginRequest": {
+        "properties": {
+          "email": {
+            "format": "email",
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          },
+          "password": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ],
+        "type": "object"
+      },
+      "UserProfile": {
+        "properties": {
+          "email": {
+            "format": "email",
+            "maxLength": 255,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "readOnly": true,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "WrappedDetail": {
+        "properties": {
+          "detail": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "type": "object"
+      },
+      "WrappedDetailError": {
+        "description": "A DRF error re-wrapped by account.renderers.UserRenderer: {\"errors\": {\"detail\": \"...\"}}.",
+        "properties": {
+          "errors": {
+            "$ref": "#/components/schemas/WrappedDetail"
+          }
+        },
+        "required": [
+          "errors"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "jwtAuth": {
+        "bearerFormat": "JWT",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "title": "Clip Insights API",
+    "version": "1"
+  },
+  "openapi": "3.0.3",
+  "paths": {
+    "/api/account/change-password/": {
+      "post": {
+        "operationId": "account_change_password_create",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/account/delete/": {
+      "post": {
+        "description": "Permanently delete the caller's account after re-authentication.\n\nPOST (not DELETE) because the request carries credentials in its body.\nUses the default renderer so errors keep the structured\n`{code, reason, message}` shape. See account/deletion.py.",
+        "operationId": "account_delete_create",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/account/google-login/": {
+      "post": {
+        "operationId": "account_google_login_create",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          },
+          {}
+        ],
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/account/login/": {
+      "post": {
+        "description": "400: invalid fields (`errors.<field>`) or an unparseable body (`errors.detail`). 401: wrong email or password (`errors.non_field_errors[0]`), or a rejected Authorization header (`errors.detail`). 403: the email is not verified yet (production only).",
+        "operationId": "account_login_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserLoginRequest"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/UserLoginRequest"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/UserLoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginBadRequest"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginUnauthorized"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NonFieldErrors"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/account/logout/": {
+      "post": {
+        "operationId": "account_logout_create",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/account/obtain-token/": {
+      "post": {
+        "description": "Takes a set of user credentials and returns an access and refresh JSON web\ntoken pair to prove the authentication of those credentials.",
+        "operationId": "account_obtain_token_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenObtainPairRequest"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenObtainPairRequest"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenObtainPairRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenObtainPair"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/account/profile/": {
+      "get": {
+        "operationId": "account_profile_retrieve",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfile"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WrappedDetailError"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "account"
+        ]
+      },
+      "patch": {
+        "operationId": "account_profile_partial_update",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/account/refresh-token/": {
+      "post": {
+        "description": "Takes a refresh type JSON web token and returns an access type JSON web\ntoken if the refresh token is valid.",
+        "operationId": "account_refresh_token_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenRefreshRequest"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenRefreshRequest"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenRefreshRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenRefresh"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/account/resend-verification/": {
+      "post": {
+        "operationId": "account_resend_verification_create",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          },
+          {}
+        ],
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/account/reset-password/": {
+      "post": {
+        "operationId": "account_reset_password_create",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          },
+          {}
+        ],
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/account/reset-password/{uid}/{token}/": {
+      "post": {
+        "operationId": "account_reset_password_create_2",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "uid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          },
+          {}
+        ],
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/account/signup/": {
+      "post": {
+        "operationId": "account_signup_create",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          },
+          {}
+        ],
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/account/verify-email/{uid}/{token}/": {
+      "get": {
+        "operationId": "account_verify_email_retrieve",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "uid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          },
+          {}
+        ],
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/billing/cancel/": {
+      "post": {
+        "description": "Schedule cancellation at period end (the webhook records the change).",
+        "operationId": "billing_cancel_create",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/billing/catalog/": {
+      "get": {
+        "description": "Purchase metadata for the pricing page: which plans are buyable, their\nannual price, and the Paddle price ids. Plan limits come from /api/plans/.",
+        "operationId": "billing_catalog_retrieve",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingCatalogResponse"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/billing/checkout/": {
+      "post": {
+        "description": "Everything Paddle.js needs to open the overlay checkout for a plan.\n\nNo server-side transaction is created: the browser opens the checkout with\na price id, and the webhook brings the resulting subscription back to us\n(with our user id in custom_data).",
+        "operationId": "billing_checkout_create",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/billing/subscription/": {
+      "get": {
+        "description": "The signed-in user's Paddle subscription state (plan/usage: /api/plans/me/).",
+        "operationId": "billing_subscription_retrieve",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/billing/webhook/": {
+      "post": {
+        "description": "Receives Paddle notifications. Signature-verified, so AllowAny is safe.",
+        "operationId": "billing_webhook_create",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {}
+        ],
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/files/files/": {
+      "delete": {
+        "operationId": "files_files_destroy",
+        "responses": {
+          "204": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      },
+      "get": {
+        "operationId": "files_files_retrieve",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      },
+      "patch": {
+        "operationId": "files_files_partial_update",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      },
+      "post": {
+        "operationId": "files_files_create",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/files/folder-files/": {
+      "get": {
+        "operationId": "files_folder_files_retrieve",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/files/folders/": {
+      "delete": {
+        "operationId": "files_folders_destroy",
+        "responses": {
+          "204": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      },
+      "get": {
+        "operationId": "files_folders_retrieve",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      },
+      "patch": {
+        "operationId": "files_folders_partial_update",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      },
+      "post": {
+        "operationId": "files_folders_create",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/files/move-file/": {
+      "post": {
+        "operationId": "files_move_file_create",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/files/search-files/": {
+      "get": {
+        "operationId": "files_search_files_retrieve",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/files/storage-info/": {
+      "get": {
+        "operationId": "files_storage_info_retrieve",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/plans/": {
+      "get": {
+        "description": "Public plan catalogue: powers the pricing page and guest limit values.",
+        "operationId": "plans_retrieve",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanListResponse"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "tags": [
+          "plans"
+        ]
+      }
+    },
+    "/api/plans/me/": {
+      "get": {
+        "description": "The caller's effective plan plus live usage counters.",
+        "operationId": "plans_me_retrieve",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyPlanResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "plans"
+        ]
+      }
+    },
+    "/api/sync/changes/": {
+      "get": {
+        "description": "Incremental pull: every change (including tombstones) after `since`.",
+        "operationId": "sync_changes_retrieve",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "sync"
+        ]
+      }
+    },
+    "/api/sync/content/": {
+      "get": {
+        "description": "All live items for one piece of content, for re-hydrating an evicted cache.",
+        "operationId": "sync_content_retrieve",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "sync"
+        ]
+      }
+    },
+    "/api/sync/push/": {
+      "post": {
+        "description": "Batch upsert/delete. Each item succeeds or fails on its own.",
+        "operationId": "sync_push_create",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "sync"
+        ]
+      }
+    },
+    "/api/sync/screenshots/commit/": {
+      "post": {
+        "description": "Step 3 of an upload: verify the object in the bucket and publish the row.",
+        "operationId": "sync_screenshots_commit_create",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "sync"
+        ]
+      }
+    },
+    "/api/sync/screenshots/upload-url/": {
+      "post": {
+        "description": "Step 1 of an upload: reserve quota and get a presigned PUT URL.",
+        "operationId": "sync_screenshots_upload_url_create",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "sync"
+        ]
+      }
+    },
+    "/api/sync/screenshots/{client_id}/image-url/": {
+      "get": {
+        "description": "Fresh presigned GET for a screenshot whose earlier URL expired.",
+        "operationId": "sync_screenshots_image_url_retrieve",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "client_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "sync"
+        ]
+      }
+    },
+    "/api/sync/status/": {
+      "get": {
+        "description": "Sync mode (enabled / read_only / unavailable), quota and per-video caps.",
+        "operationId": "sync_status_retrieve",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "sync"
+        ]
+      }
+    },
+    "/api/textutils/chat/": {
+      "post": {
+        "operationId": "textutils_chat_create",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "textutils"
+        ]
+      }
+    },
+    "/api/textutils/summary/": {
+      "post": {
+        "operationId": "textutils_summary_create",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "textutils"
+        ]
+      }
+    },
+    "/api/textutils/tokenlimit/": {
+      "get": {
+        "description": "Transcript token budget for the caller's plan (guest plan when anonymous).\n\nClients use this to slice transcripts before sending them to AI endpoints.",
+        "operationId": "textutils_tokenlimit_retrieve",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          },
+          {}
+        ],
+        "tags": [
+          "textutils"
+        ]
+      }
+    },
+    "/api/userspace/files/": {
+      "delete": {
+        "operationId": "userspace_files_destroy",
+        "responses": {
+          "204": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "userspace"
+        ]
+      },
+      "get": {
+        "operationId": "userspace_files_retrieve",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "userspace"
+        ]
+      },
+      "patch": {
+        "operationId": "userspace_files_partial_update",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "userspace"
+        ]
+      },
+      "post": {
+        "operationId": "userspace_files_create",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "userspace"
+        ]
+      }
+    },
+    "/api/userspace/folder-files/": {
+      "get": {
+        "operationId": "userspace_folder_files_retrieve",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "userspace"
+        ]
+      }
+    },
+    "/api/userspace/folders/": {
+      "delete": {
+        "operationId": "userspace_folders_destroy",
+        "responses": {
+          "204": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "userspace"
+        ]
+      },
+      "get": {
+        "operationId": "userspace_folders_retrieve",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "userspace"
+        ]
+      },
+      "patch": {
+        "operationId": "userspace_folders_partial_update",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "userspace"
+        ]
+      },
+      "post": {
+        "operationId": "userspace_folders_create",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "userspace"
+        ]
+      }
+    },
+    "/api/userspace/move-file/": {
+      "post": {
+        "operationId": "userspace_move_file_create",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "userspace"
+        ]
+      }
+    },
+    "/api/userspace/search-files/": {
+      "get": {
+        "operationId": "userspace_search_files_retrieve",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "userspace"
+        ]
+      }
+    },
+    "/api/userspace/storage-info/": {
+      "get": {
+        "operationId": "userspace_storage_info_retrieve",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "userspace"
+        ]
+      }
+    },
+    "/api/videos/chat/": {
+      "post": {
+        "operationId": "videos_chat_create",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "videos"
+        ]
+      }
+    },
+    "/api/videos/summary/": {
+      "post": {
+        "operationId": "videos_summary_create",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "videos"
+        ]
+      }
+    },
+    "/api/videos/tokenlimit/": {
+      "get": {
+        "description": "Transcript token budget for the caller's plan (guest plan when anonymous).\n\nClients use this to slice transcripts before sending them to AI endpoints.",
+        "operationId": "videos_tokenlimit_retrieve",
+        "responses": {
+          "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          },
+          {}
+        ],
+        "tags": [
+          "videos"
+        ]
+      }
+    }
+  }
+}

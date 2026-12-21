@@ -1,0 +1,12 @@
+{
+  "description": "Supported backend API releases. tests/contracts/test_openapi.py checks the schema generated from the code under test against every baseline here, as read from the base revision. Add a release after it deploys; remove one when no supported client depends on it.",
+  "releases": [
+    {
+      "id": "2026-12-21",
+      "schema": "2026-12-21.json",
+      "sha256": "bffcf0daa99733810e665b87b39e7dc34d2ec5d127247a7b0751834db0f5d800",
+      "describes": "Production revision 4e943d6 and main 141d5ac. They expose the same operations, and the five modeled operations behave identically in both.",
+      "added_in": "K2"
+    }
+  ]
+}

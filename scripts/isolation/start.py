@@ -4,7 +4,8 @@ Starts an in-memory CockroachDB on loopback, creates a test user that may only
 create databases, then runs pytest with a small allowlisted environment.
 Arguments are passed to pytest unchanged. A leading `--verify` first runs
 Django's system checks and the migration drift check on the same database,
-and prints a summary of the pytest run.
+and prints a summary of the pytest run. `--export-openapi` instead writes the
+OpenAPI document to the /export mount.
 """
 import os
 import secrets
@@ -18,6 +19,8 @@ from pathlib import Path
 RUN_DIR = Path("/run/clip")
 # Mounted by the launcher only when CLIP_TEST_REPORT_DIR is set on the host.
 REPORT_DIR = Path("/report")
+# Mounted by the launcher only for `--export-openapi`.
+EXPORT_DIR = Path("/export")
 MANAGE = [sys.executable, "manage.py"]
 SETTINGS = "--settings=core.settings_test"
 HOST, PORT, HTTP_PORT = "127.0.0.1", "26257", "8080"
@@ -107,6 +110,13 @@ def verify(argv: list[str], env: dict[str, str]) -> int:
     return 0
 
 
+def export_openapi(env: dict[str, str]) -> int:
+    if not EXPORT_DIR.is_dir():
+        fail("--export-openapi needs the /export mount from ./scripts/test-backend")
+    command = [*MANAGE, "openapi_schema", str(EXPORT_DIR / "openapi.json"), SETTINGS]
+    return subprocess.run(command, env=env, cwd="/suite").returncode
+
+
 def main(argv: list[str]) -> int:
     if not RUN_DIR.is_dir():
         fail("run the backend tests with ./scripts/test-backend")
@@ -151,6 +161,8 @@ def main(argv: list[str]) -> int:
         )
         if argv[:1] == ["--verify"]:
             return verify(argv[1:], env)
+        if argv == ["--export-openapi"]:
+            return export_openapi(env)
         result = subprocess.run(
             [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", *argv],
             env=env,
