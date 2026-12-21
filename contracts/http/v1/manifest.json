@@ -1,0 +1,55 @@
+{
+  "contract": "http",
+  "version": "v1",
+  "fixtures": {
+    "email_login.json": {
+      "bytes": 5120,
+      "sha256": "67a067f387971c22c96ce2de6888e7a9828d8e40d3f2d2a621ecfbede84ba595",
+      "description": "Email and password sign-in.",
+      "operations": [
+        "email_login"
+      ]
+    },
+    "files_and_sync.json": {
+      "bytes": 74771,
+      "sha256": "374e5937f9cadf460e241c75cd6de2cfffb718bf28cc6ef797782d4b3e174c69",
+      "description": "Files, folders and the cloud-sync API (status, pull, push, screenshot upload).",
+      "operations": [
+        "sync_status",
+        "sync_changes",
+        "sync_push",
+        "sync_screenshot_upload_url",
+        "sync_screenshot_commit",
+        "files_list",
+        "folders_list"
+      ]
+    },
+    "my_plan_and_quota.json": {
+      "bytes": 22988,
+      "sha256": "dc2db5ca4a0569e43e8df91e68fc22be3d53a3f1d6186c23d5001b1bd2750bd5",
+      "description": "Signed-in plan, usage counters and structured quota 429s (plan limits versus throttling).",
+      "operations": [
+        "plans_me",
+        "chat_quota",
+        "summary_quota"
+      ]
+    },
+    "profile.json": {
+      "bytes": 3517,
+      "sha256": "4c67d041808f74032cdd6996d8d104fbacaabd815661bc8829905709ab6bdf13",
+      "description": "Signed-in user profile.",
+      "operations": [
+        "profile_get"
+      ]
+    },
+    "public_catalog.json": {
+      "bytes": 24941,
+      "sha256": "ce4ce3cff1b5f2c6081693334c2ab58f71d79eda7dd1fef37276d47c65efe750",
+      "description": "Public plan limits and purchasable billing catalog.",
+      "operations": [
+        "plans_list",
+        "billing_catalog"
+      ]
+    }
+  }
+}

@@ -1,0 +1,689 @@
+{
+  "contract": "http",
+  "version": "v1",
+  "description": "Public plan limits and purchasable billing catalog.",
+  "operations": [
+    {
+      "id": "plans_list",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "GET",
+      "routes": {
+        "canonical": "/api/plans/",
+        "legacy_aliases": []
+      },
+      "required_headers": {},
+      "success": {
+        "status": 200,
+        "body": {
+          "plans": [
+            {
+              "slug": "guest",
+              "name": "Guest",
+              "description": "Try Clip Insights without an account: notes, screenshots and PDF export.",
+              "monthly_price_usd": 0.0,
+              "daily_summaries": 0,
+              "daily_chat_messages": 0,
+              "max_chat_query_chars": 0,
+              "transcript_token_budget": 0,
+              "storage_limit_mb": 0,
+              "max_file_size_mb": 0,
+              "max_note_chars": 500,
+              "max_notes_per_video": 10,
+              "max_screenshots_per_video": 10,
+              "cloud_sync": false
+            },
+            {
+              "slug": "free",
+              "name": "Free",
+              "description": "Everything you need to study smarter, free with an account.",
+              "monthly_price_usd": 0.0,
+              "daily_summaries": 5,
+              "daily_chat_messages": 15,
+              "max_chat_query_chars": 1000,
+              "transcript_token_budget": 8000,
+              "storage_limit_mb": 100,
+              "max_file_size_mb": 10,
+              "max_note_chars": 1000,
+              "max_notes_per_video": 100,
+              "max_screenshots_per_video": 40,
+              "cloud_sync": false
+            },
+            {
+              "slug": "pro",
+              "name": "Pro",
+              "description": "For daily learners: more AI, longer context and 1 GB of storage.",
+              "monthly_price_usd": 5.0,
+              "daily_summaries": 25,
+              "daily_chat_messages": 100,
+              "max_chat_query_chars": 2000,
+              "transcript_token_budget": 16000,
+              "storage_limit_mb": 1024,
+              "max_file_size_mb": 25,
+              "max_note_chars": 5000,
+              "max_notes_per_video": 300,
+              "max_screenshots_per_video": 100,
+              "cloud_sync": true
+            },
+            {
+              "slug": "premium",
+              "name": "Premium",
+              "description": "Maximum limits for power users, researchers and teams of one.",
+              "monthly_price_usd": 12.0,
+              "daily_summaries": 50,
+              "daily_chat_messages": 200,
+              "max_chat_query_chars": 4000,
+              "transcript_token_budget": 32000,
+              "storage_limit_mb": 5120,
+              "max_file_size_mb": 50,
+              "max_note_chars": 10000,
+              "max_notes_per_video": 1000,
+              "max_screenshots_per_video": 200,
+              "cloud_sync": true
+            }
+          ]
+        },
+        "semantics": [
+          "Only active plans, ordered by `sort_order`: guest, free, pro, premium.",
+          "`monthly_price_usd` is a JSON number (float), not a decimal string.",
+          "A limit of 0 means the feature is off for that plan; every limit is a non-negative integer.",
+          "`cloud_sync` is an additive boolean feature flag older clients ignore."
+        ]
+      },
+      "error": {
+        "method_not_allowed": {
+          "status": 405,
+          "body": {
+            "detail": "Method \"POST\" not allowed."
+          },
+          "semantics": [
+            "Standard DRF error body; the public catalogue is read-only."
+          ],
+          "request_method": "POST"
+        }
+      },
+      "null": {
+        "status": 200,
+        "body": {
+          "plans": []
+        },
+        "semantics": [
+          "Unavailable state: when no plan is active the list is empty, never null; clients show pricing as unavailable."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "plans": [
+            {
+              "slug": "guest",
+              "name": "Guest",
+              "description": "Try Clip Insights without an account: notes, screenshots and PDF export.",
+              "monthly_price_usd": 0.0,
+              "daily_summaries": 0,
+              "daily_chat_messages": 0,
+              "max_chat_query_chars": 0,
+              "transcript_token_budget": 0,
+              "storage_limit_mb": 0,
+              "max_file_size_mb": 0,
+              "max_note_chars": 500,
+              "max_notes_per_video": 10,
+              "max_screenshots_per_video": 10,
+              "cloud_sync": false
+            },
+            {
+              "slug": "free",
+              "name": "Free",
+              "description": "Everything you need to study smarter, free with an account.",
+              "monthly_price_usd": 0.0,
+              "daily_summaries": 5,
+              "daily_chat_messages": 15,
+              "max_chat_query_chars": 1000,
+              "transcript_token_budget": 8000,
+              "storage_limit_mb": 100,
+              "max_file_size_mb": 10,
+              "max_note_chars": 1000,
+              "max_notes_per_video": 100,
+              "max_screenshots_per_video": 40,
+              "cloud_sync": false
+            },
+            {
+              "slug": "pro",
+              "name": "Pro",
+              "description": "For daily learners: more AI, longer context and 1 GB of storage.",
+              "monthly_price_usd": 5.0,
+              "daily_summaries": 25,
+              "daily_chat_messages": 100,
+              "max_chat_query_chars": 2000,
+              "transcript_token_budget": 16000,
+              "storage_limit_mb": 1024,
+              "max_file_size_mb": 25,
+              "max_note_chars": 5000,
+              "max_notes_per_video": 300,
+              "max_screenshots_per_video": 100,
+              "cloud_sync": true,
+              "badge": "popular"
+            },
+            {
+              "slug": "premium",
+              "name": "Premium",
+              "description": "Maximum limits for power users, researchers and teams of one.",
+              "monthly_price_usd": 12.0,
+              "daily_summaries": 50,
+              "daily_chat_messages": 200,
+              "max_chat_query_chars": 4000,
+              "transcript_token_budget": 32000,
+              "storage_limit_mb": 5120,
+              "max_file_size_mb": 50,
+              "max_note_chars": 10000,
+              "max_notes_per_video": 1000,
+              "max_screenshots_per_video": 200,
+              "cloud_sync": true
+            }
+          ],
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown top-level and per-plan fields."
+        ]
+      },
+      "invalid_type": {
+        "negative_limit": {
+          "status": 200,
+          "body": {
+            "plans": [
+              {
+                "slug": "guest",
+                "name": "Guest",
+                "description": "Try Clip Insights without an account: notes, screenshots and PDF export.",
+                "monthly_price_usd": 0.0,
+                "daily_summaries": 0,
+                "daily_chat_messages": 0,
+                "max_chat_query_chars": 0,
+                "transcript_token_budget": 0,
+                "storage_limit_mb": 0,
+                "max_file_size_mb": 0,
+                "max_note_chars": 500,
+                "max_notes_per_video": 10,
+                "max_screenshots_per_video": 10,
+                "cloud_sync": false
+              },
+              {
+                "slug": "free",
+                "name": "Free",
+                "description": "Everything you need to study smarter, free with an account.",
+                "monthly_price_usd": 0.0,
+                "daily_summaries": 5,
+                "daily_chat_messages": -1,
+                "max_chat_query_chars": 1000,
+                "transcript_token_budget": 8000,
+                "storage_limit_mb": 100,
+                "max_file_size_mb": 10,
+                "max_note_chars": 1000,
+                "max_notes_per_video": 100,
+                "max_screenshots_per_video": 40,
+                "cloud_sync": false
+              },
+              {
+                "slug": "pro",
+                "name": "Pro",
+                "description": "For daily learners: more AI, longer context and 1 GB of storage.",
+                "monthly_price_usd": 5.0,
+                "daily_summaries": 25,
+                "daily_chat_messages": 100,
+                "max_chat_query_chars": 2000,
+                "transcript_token_budget": 16000,
+                "storage_limit_mb": 1024,
+                "max_file_size_mb": 25,
+                "max_note_chars": 5000,
+                "max_notes_per_video": 300,
+                "max_screenshots_per_video": 100,
+                "cloud_sync": true
+              },
+              {
+                "slug": "premium",
+                "name": "Premium",
+                "description": "Maximum limits for power users, researchers and teams of one.",
+                "monthly_price_usd": 12.0,
+                "daily_summaries": 50,
+                "daily_chat_messages": 200,
+                "max_chat_query_chars": 4000,
+                "transcript_token_budget": 32000,
+                "storage_limit_mb": 5120,
+                "max_file_size_mb": 50,
+                "max_note_chars": 10000,
+                "max_notes_per_video": 1000,
+                "max_screenshots_per_video": 200,
+                "cloud_sync": true
+              }
+            ]
+          },
+          "violations": [
+            {
+              "path": "plans[1].daily_chat_messages",
+              "expected": "non-negative-integer",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "price_as_string": {
+          "status": 200,
+          "body": {
+            "plans": [
+              {
+                "slug": "guest",
+                "name": "Guest",
+                "description": "Try Clip Insights without an account: notes, screenshots and PDF export.",
+                "monthly_price_usd": 0.0,
+                "daily_summaries": 0,
+                "daily_chat_messages": 0,
+                "max_chat_query_chars": 0,
+                "transcript_token_budget": 0,
+                "storage_limit_mb": 0,
+                "max_file_size_mb": 0,
+                "max_note_chars": 500,
+                "max_notes_per_video": 10,
+                "max_screenshots_per_video": 10,
+                "cloud_sync": false
+              },
+              {
+                "slug": "free",
+                "name": "Free",
+                "description": "Everything you need to study smarter, free with an account.",
+                "monthly_price_usd": 0.0,
+                "daily_summaries": 5,
+                "daily_chat_messages": 15,
+                "max_chat_query_chars": 1000,
+                "transcript_token_budget": 8000,
+                "storage_limit_mb": 100,
+                "max_file_size_mb": 10,
+                "max_note_chars": 1000,
+                "max_notes_per_video": 100,
+                "max_screenshots_per_video": 40,
+                "cloud_sync": false
+              },
+              {
+                "slug": "pro",
+                "name": "Pro",
+                "description": "For daily learners: more AI, longer context and 1 GB of storage.",
+                "monthly_price_usd": "5.00",
+                "daily_summaries": 25,
+                "daily_chat_messages": 100,
+                "max_chat_query_chars": 2000,
+                "transcript_token_budget": 16000,
+                "storage_limit_mb": 1024,
+                "max_file_size_mb": 25,
+                "max_note_chars": 5000,
+                "max_notes_per_video": 300,
+                "max_screenshots_per_video": 100,
+                "cloud_sync": true
+              },
+              {
+                "slug": "premium",
+                "name": "Premium",
+                "description": "Maximum limits for power users, researchers and teams of one.",
+                "monthly_price_usd": 12.0,
+                "daily_summaries": 50,
+                "daily_chat_messages": 200,
+                "max_chat_query_chars": 4000,
+                "transcript_token_budget": 32000,
+                "storage_limit_mb": 5120,
+                "max_file_size_mb": 50,
+                "max_note_chars": 10000,
+                "max_notes_per_video": 1000,
+                "max_screenshots_per_video": 200,
+                "cloud_sync": true
+              }
+            ]
+          },
+          "violations": [
+            {
+              "path": "plans[2].monthly_price_usd",
+              "expected": "number",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "cloud_sync_as_string": {
+          "status": 200,
+          "body": {
+            "plans": [
+              {
+                "slug": "guest",
+                "name": "Guest",
+                "description": "Try Clip Insights without an account: notes, screenshots and PDF export.",
+                "monthly_price_usd": 0.0,
+                "daily_summaries": 0,
+                "daily_chat_messages": 0,
+                "max_chat_query_chars": 0,
+                "transcript_token_budget": 0,
+                "storage_limit_mb": 0,
+                "max_file_size_mb": 0,
+                "max_note_chars": 500,
+                "max_notes_per_video": 10,
+                "max_screenshots_per_video": 10,
+                "cloud_sync": false
+              },
+              {
+                "slug": "free",
+                "name": "Free",
+                "description": "Everything you need to study smarter, free with an account.",
+                "monthly_price_usd": 0.0,
+                "daily_summaries": 5,
+                "daily_chat_messages": 15,
+                "max_chat_query_chars": 1000,
+                "transcript_token_budget": 8000,
+                "storage_limit_mb": 100,
+                "max_file_size_mb": 10,
+                "max_note_chars": 1000,
+                "max_notes_per_video": 100,
+                "max_screenshots_per_video": 40,
+                "cloud_sync": false
+              },
+              {
+                "slug": "pro",
+                "name": "Pro",
+                "description": "For daily learners: more AI, longer context and 1 GB of storage.",
+                "monthly_price_usd": 5.0,
+                "daily_summaries": 25,
+                "daily_chat_messages": 100,
+                "max_chat_query_chars": 2000,
+                "transcript_token_budget": 16000,
+                "storage_limit_mb": 1024,
+                "max_file_size_mb": 25,
+                "max_note_chars": 5000,
+                "max_notes_per_video": 300,
+                "max_screenshots_per_video": 100,
+                "cloud_sync": "yes"
+              },
+              {
+                "slug": "premium",
+                "name": "Premium",
+                "description": "Maximum limits for power users, researchers and teams of one.",
+                "monthly_price_usd": 12.0,
+                "daily_summaries": 50,
+                "daily_chat_messages": 200,
+                "max_chat_query_chars": 4000,
+                "transcript_token_budget": 32000,
+                "storage_limit_mb": 5120,
+                "max_file_size_mb": 50,
+                "max_note_chars": 10000,
+                "max_notes_per_video": 1000,
+                "max_screenshots_per_video": 200,
+                "cloud_sync": true
+              }
+            ]
+          },
+          "violations": [
+            {
+              "path": "plans[2].cloud_sync",
+              "expected": "boolean",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_slug": {
+          "status": 200,
+          "body": {
+            "plans": [
+              {
+                "name": "Guest",
+                "description": "Try Clip Insights without an account: notes, screenshots and PDF export.",
+                "monthly_price_usd": 0.0,
+                "daily_summaries": 0,
+                "daily_chat_messages": 0,
+                "max_chat_query_chars": 0,
+                "transcript_token_budget": 0,
+                "storage_limit_mb": 0,
+                "max_file_size_mb": 0,
+                "max_note_chars": 500,
+                "max_notes_per_video": 10,
+                "max_screenshots_per_video": 10,
+                "cloud_sync": false
+              },
+              {
+                "slug": "free",
+                "name": "Free",
+                "description": "Everything you need to study smarter, free with an account.",
+                "monthly_price_usd": 0.0,
+                "daily_summaries": 5,
+                "daily_chat_messages": 15,
+                "max_chat_query_chars": 1000,
+                "transcript_token_budget": 8000,
+                "storage_limit_mb": 100,
+                "max_file_size_mb": 10,
+                "max_note_chars": 1000,
+                "max_notes_per_video": 100,
+                "max_screenshots_per_video": 40,
+                "cloud_sync": false
+              },
+              {
+                "slug": "pro",
+                "name": "Pro",
+                "description": "For daily learners: more AI, longer context and 1 GB of storage.",
+                "monthly_price_usd": 5.0,
+                "daily_summaries": 25,
+                "daily_chat_messages": 100,
+                "max_chat_query_chars": 2000,
+                "transcript_token_budget": 16000,
+                "storage_limit_mb": 1024,
+                "max_file_size_mb": 25,
+                "max_note_chars": 5000,
+                "max_notes_per_video": 300,
+                "max_screenshots_per_video": 100,
+                "cloud_sync": true
+              },
+              {
+                "slug": "premium",
+                "name": "Premium",
+                "description": "Maximum limits for power users, researchers and teams of one.",
+                "monthly_price_usd": 12.0,
+                "daily_summaries": 50,
+                "daily_chat_messages": 200,
+                "max_chat_query_chars": 4000,
+                "transcript_token_budget": 32000,
+                "storage_limit_mb": 5120,
+                "max_file_size_mb": 50,
+                "max_note_chars": 10000,
+                "max_notes_per_video": 1000,
+                "max_screenshots_per_video": 200,
+                "cloud_sync": true
+              }
+            ]
+          },
+          "violations": [
+            {
+              "path": "plans[0].slug",
+              "expected": "string",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "billing_catalog",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "GET",
+      "routes": {
+        "canonical": "/api/billing/catalog/",
+        "legacy_aliases": []
+      },
+      "required_headers": {},
+      "success": {
+        "status": 200,
+        "body": {
+          "catalog": [
+            {
+              "plan_slug": "premium",
+              "monthly_price_usd": 12.0,
+              "annual_price_usd": 120.0,
+              "paddle_price_id_monthly": "pri_synthetic_premium_monthly",
+              "paddle_price_id_annual": "pri_synthetic_premium_annual"
+            },
+            {
+              "plan_slug": "pro",
+              "monthly_price_usd": 5.0,
+              "annual_price_usd": 50.0,
+              "paddle_price_id_monthly": "pri_synthetic_pro_monthly",
+              "paddle_price_id_annual": "pri_synthetic_pro_annual"
+            }
+          ]
+        },
+        "semantics": [
+          "One row per active plan that has a Paddle mapping; the free and guest plans never appear.",
+          "Annual price is sold at 10x monthly (two months free); clients display it, never recompute it.",
+          "Row order is not guaranteed by the view; fixtures are sorted by `plan_slug` and clients must not depend on order."
+        ]
+      },
+      "error": {
+        "method_not_allowed": {
+          "status": 405,
+          "body": {
+            "detail": "Method \"DELETE\" not allowed."
+          },
+          "semantics": [
+            "Standard DRF error body."
+          ],
+          "request_method": "DELETE"
+        }
+      },
+      "null": {
+        "status": 200,
+        "body": {
+          "catalog": []
+        },
+        "semantics": [
+          "Unavailable state: with no PaddlePlanMap rows the catalog is an empty list; clients disable checkout."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "catalog": [
+            {
+              "plan_slug": "premium",
+              "monthly_price_usd": 12.0,
+              "annual_price_usd": 120.0,
+              "paddle_price_id_monthly": "pri_synthetic_premium_monthly",
+              "paddle_price_id_annual": "pri_synthetic_premium_annual",
+              "currency": "USD"
+            },
+            {
+              "plan_slug": "pro",
+              "monthly_price_usd": 5.0,
+              "annual_price_usd": 50.0,
+              "paddle_price_id_monthly": "pri_synthetic_pro_monthly",
+              "paddle_price_id_annual": "pri_synthetic_pro_annual"
+            }
+          ],
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown top-level and per-row fields."
+        ]
+      },
+      "invalid_type": {
+        "annual_as_string": {
+          "status": 200,
+          "body": {
+            "catalog": [
+              {
+                "plan_slug": "premium",
+                "monthly_price_usd": 12.0,
+                "annual_price_usd": 120.0,
+                "paddle_price_id_monthly": "pri_synthetic_premium_monthly",
+                "paddle_price_id_annual": "pri_synthetic_premium_annual"
+              },
+              {
+                "plan_slug": "pro",
+                "monthly_price_usd": 5.0,
+                "annual_price_usd": "50.00",
+                "paddle_price_id_monthly": "pri_synthetic_pro_monthly",
+                "paddle_price_id_annual": "pri_synthetic_pro_annual"
+              }
+            ]
+          },
+          "violations": [
+            {
+              "path": "catalog[1].annual_price_usd",
+              "expected": "number",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "catalog_not_array": {
+          "status": 200,
+          "body": {
+            "catalog": {
+              "pro": {}
+            }
+          },
+          "violations": [
+            {
+              "path": "catalog",
+              "expected": "array",
+              "actual": "object"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_price_id": {
+          "status": 200,
+          "body": {
+            "catalog": [
+              {
+                "plan_slug": "premium",
+                "monthly_price_usd": 12.0,
+                "annual_price_usd": 120.0,
+                "paddle_price_id_annual": "pri_synthetic_premium_annual"
+              },
+              {
+                "plan_slug": "pro",
+                "monthly_price_usd": 5.0,
+                "annual_price_usd": 50.0,
+                "paddle_price_id_monthly": "pri_synthetic_pro_monthly",
+                "paddle_price_id_annual": "pri_synthetic_pro_annual"
+              }
+            ]
+          },
+          "violations": [
+            {
+              "path": "catalog[0].paddle_price_id_monthly",
+              "expected": "string",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      },
+      "variants": {
+        "unsynced_price_ids": {
+          "status": 200,
+          "body": {
+            "catalog": [
+              {
+                "plan_slug": "pro",
+                "monthly_price_usd": 5.0,
+                "annual_price_usd": 50.0,
+                "paddle_price_id_monthly": "",
+                "paddle_price_id_annual": ""
+              }
+            ]
+          },
+          "semantics": [
+            "A mapped plan not yet synced to Paddle has empty-string price ids, not null; clients treat blank as not purchasable."
+          ]
+        }
+      }
+    }
+  ]
+}
