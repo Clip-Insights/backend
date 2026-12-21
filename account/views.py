@@ -192,6 +192,8 @@ class UserLogoutView(APIView):
         try:
             refresh_token = request.data.get('refresh')
             token = RefreshToken(refresh_token)
+            if str(token.get('user_id')) != str(request.user.id):
+                return Response({'error': 'Invalid token'}, status=status.HTTP_400_BAD_REQUEST)
             token.blacklist()
             return Response({'msg': 'Successfully logged out'}, status=status.HTTP_200_OK)
         except TokenError:

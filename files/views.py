@@ -11,17 +11,46 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from integrations.registry import get_storage
-from plans.services import LimitExceeded, get_plan_for
+from plans.services import LimitExceeded, get_plan_for, lock_user_storage
+from utils.db import run_in_atomic_with_retry
 from .models import File, Folder
 from .serializers import FileSerializer, FolderSerializer
 from .utils import storage_info
 from .utils import storage_key_from_path as _storage_key_from_path
 
 logger = logging.getLogger(__name__)
+NIL_UUID = uuid.UUID(int=0)
+# Storage and database errors stay in the logs; clients get no internal details.
+UPLOAD_FAILED_MESSAGE = "Upload failed. Please try again."
 
 
 def _user_id(request) -> str:
     return str(request.user.id)
+
+
+def _parse_uuid(value) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(value))
+    except (ValueError, AttributeError, TypeError):
+        return None
+
+
+def _cleanup_rejected_pdf(s3_key: str) -> None:
+    """Remove an uploaded PDF whose DB commit was rejected or failed."""
+    try:
+        get_storage().delete(s3_key)
+    except Exception as exc:
+        logger.exception("Could not delete rejected PDF %s; queuing for cleanup_sync", s3_key)
+        from sync.deletions import REASON_UPLOAD_REJECTED
+        from sync.models import ObjectDeletion
+
+        ObjectDeletion.objects.create(
+            storage=ObjectDeletion.STORAGE_DOCUMENTS,
+            key=s3_key,
+            reason=REASON_UPLOAD_REJECTED,
+            attempts=1,
+            last_error=str(exc)[:1000],
+        )
 
 
 class FileAPIView(APIView):
@@ -58,25 +87,46 @@ class FileAPIView(APIView):
                 "Delete some files or upgrade your plan.",
             )
 
-        filename = file.name
-        base_name, extension = os.path.splitext(filename)
-        count = 0
-        while File.objects.filter(user_id=user_id, name=filename).exists():
-            count += 1
-            filename = f"{base_name} ({count}){extension}"
-
         s3_key = f"userspace/{user_id}/{uuid.uuid4()}.pdf"
         try:
             s3_url = get_storage().upload(s3_key, file.read(), "application/pdf")
-            file_obj = File.objects.create(
+        except Exception:
+            logger.exception("PDF upload to storage failed for %s", s3_key)
+            return Response({"error": UPLOAD_FAILED_MESSAGE}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        def _commit_file():
+            lock_user_storage(request.user)
+            if file.size > storage_info(request.user)["remaining_space"]:
+                return None
+            filename = file.name
+            base_name, extension = os.path.splitext(filename)
+            count = 0
+            while File.objects.filter(user_id=user_id, name=filename).exists():
+                count += 1
+                filename = f"{base_name} ({count}){extension}"
+            return File.objects.create(
                 user_id=user_id, path=s3_url, name=filename, size=file.size, created_date=now()
             )
-            return Response(
-                {"status": "file uploaded", "file": FileSerializer(file_obj).data},
-                status=status.HTTP_200_OK,
+
+        try:
+            file_obj = run_in_atomic_with_retry(_commit_file)
+        except Exception:
+            logger.exception("Could not record uploaded PDF %s", s3_key)
+            _cleanup_rejected_pdf(s3_key)
+            return Response({"error": UPLOAD_FAILED_MESSAGE}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        if file_obj is None:
+            _cleanup_rejected_pdf(s3_key)
+            raise LimitExceeded(
+                reason="storage_limit",
+                message=f"You have used your {plan.storage_limit_mb} MB of storage. "
+                "Delete some files or upgrade your plan.",
             )
-        except Exception as e:
-            return Response({"error": f"S3 upload failed: {str(e)}"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        return Response(
+            {"status": "file uploaded", "file": FileSerializer(file_obj).data},
+            status=status.HTTP_200_OK,
+        )
 
     def patch(self, request):
         user_id = _user_id(request)
@@ -91,6 +141,19 @@ class FileAPIView(APIView):
         if not file:
             return Response({"error": "File not found"}, status=status.HTTP_404_NOT_FOUND)
 
+        if folder_id is not None:
+            parsed_folder_id = _parse_uuid(folder_id)
+            if parsed_folder_id is None:
+                return Response({"error": "Invalid folder ID"}, status=status.HTTP_400_BAD_REQUEST)
+            if parsed_folder_id != NIL_UUID and not Folder.objects.filter(
+                id=parsed_folder_id, user_id=user_id
+            ).exists():
+                return Response(
+                    {"error": "Folder not found or unauthorized"},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            file.folder_id = parsed_folder_id
+
         if new_name:
             base_name = new_name
             count = 0
@@ -98,9 +161,6 @@ class FileAPIView(APIView):
                 count += 1
                 new_name = f"{base_name} ({count})"
             file.name = new_name
-
-        if folder_id is not None:
-            file.folder_id = folder_id
 
         file.save()
         return Response(
@@ -290,8 +350,15 @@ class MoveFileAPIView(APIView):
         if not file:
             return Response({"error": "File not found or unauthorized"}, status=status.HTTP_404_NOT_FOUND)
 
-        folder = Folder.objects.get(id=new_folder_id)
-        file.folder_id = new_folder_id
+        parsed_folder_id = _parse_uuid(new_folder_id)
+        if parsed_folder_id is None:
+            return Response({"error": "Invalid folder ID"}, status=status.HTTP_400_BAD_REQUEST)
+
+        folder = Folder.objects.filter(id=parsed_folder_id, user_id=user_id).first()
+        if not folder:
+            return Response({"error": "Folder not found or unauthorized"}, status=status.HTTP_404_NOT_FOUND)
+
+        file.folder_id = folder.id
         file.save()
         return Response(
             {"success": True, "message": f"File '{file.name}' moved to folder '{folder.name}'"},

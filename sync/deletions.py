@@ -22,6 +22,7 @@ STORAGE_GETTERS = {
 
 REASON_SCREENSHOT_DELETED = "screenshot_deleted"
 REASON_UPLOAD_ABANDONED = "upload_abandoned"
+REASON_UPLOAD_REJECTED = "upload_rejected"
 REASON_READ_ONLY_EXPIRED = "read_only_expired"
 REASON_ACCOUNT_DELETED = "account_deleted"
 

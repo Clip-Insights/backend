@@ -43,17 +43,20 @@ class FolderSerializer(serializers.ModelSerializer):
 
     @staticmethod
     def stats_for(folders):
-        """{folder_id: (items, size)} for many folders in one query (list endpoint)."""
+        """{(folder_id, user_id): (items, size)} for many folders in one query (list endpoint)."""
         rows = (
-            File.objects.filter(folder_id__in=[f.id for f in folders])
-            .values("folder_id")
+            File.objects.filter(
+                folder_id__in=[f.id for f in folders],
+                user_id__in={f.user_id for f in folders},
+            )
+            .values("folder_id", "user_id")
             .annotate(items=Count("id"), size=Sum("size"))
         )
-        return {r["folder_id"]: (r["items"], r["size"]) for r in rows}
+        return {(r["folder_id"], r["user_id"]): (r["items"], r["size"]) for r in rows}
 
     def _stats(self, obj):
         stats = self.context.get("folder_stats")
-        return None if stats is None else stats.get(obj.id, (0, 0))
+        return None if stats is None else stats.get((obj.id, obj.user_id), (0, 0))
 
     def get_items(self, obj):
         """
@@ -62,7 +65,7 @@ class FolderSerializer(serializers.ModelSerializer):
         stats = self._stats(obj)
         if stats is not None:
             return stats[0]
-        return File.objects.filter(folder_id=obj.id).count()
+        return File.objects.filter(folder_id=obj.id, user_id=obj.user_id).count()
 
     def get_size(self, obj):
         """
@@ -71,5 +74,5 @@ class FolderSerializer(serializers.ModelSerializer):
         stats = self._stats(obj)
         if stats is not None:
             return stats[1]
-        files = File.objects.filter(folder_id=obj.id)
+        files = File.objects.filter(folder_id=obj.id, user_id=obj.user_id)
         return sum(file.size for file in files)

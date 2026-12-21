@@ -796,6 +796,7 @@ class FilesContractTests(ContractCase):
 
     def test_files_update_rename_move_and_errors_on_both_routes(self):
         op = self.files_update_op
+        self.seed_folders()
         for route in (op["routes"]["canonical"], *op["routes"]["legacy_aliases"]):
             File.objects.filter(user_id=USER_ID).delete()
             self.seed_files(self.files_op["success"]["body"]["files"][:1])
