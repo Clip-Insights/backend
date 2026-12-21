@@ -6,6 +6,7 @@ so documenting a body cannot change it. tests/contracts/test_openapi.py checks
 the recorded K1 bodies (contracts/http/v1/) against the generated schema, which
 keeps these descriptions honest.
 """
+from drf_spectacular.extensions import OpenApiSerializerExtension
 from drf_spectacular.utils import PolymorphicProxySerializer
 from rest_framework import serializers
 
@@ -14,6 +15,47 @@ class DetailErrorSerializer(serializers.Serializer):
     """DRF's default error body, e.g. a 401 on a route without UserRenderer."""
 
     detail = serializers.CharField()
+
+
+class ErrorMessageSerializer(serializers.Serializer):
+    """Plain error envelope used by hand-built views: {"error": "..."}."""
+
+    error = serializers.CharField()
+
+
+class PlainFieldErrorsSerializer(serializers.Serializer):
+    """DRF field validation error map on routes without UserRenderer: {"<field>": ["message", ...]}."""
+
+
+class _PlainFieldErrorsExtension(OpenApiSerializerExtension):
+    target_class = "core.api_schema.PlainFieldErrorsSerializer"
+
+    def map_serializer(self, auto_schema, direction):
+        return {
+            "type": "object",
+            "additionalProperties": {
+                "type": "array",
+                "items": {"type": "string"},
+            },
+        }
+
+
+class LimitExceededSerializer(serializers.Serializer):
+    """Structured 429 body from plans.services.LimitExceeded and plans.throttling.RateLimited.
+
+    `resets_at` is omitted (never null) when waiting does not help (zero plan limit,
+    storage full, max file size, or cloud sync unavailable).
+    """
+
+    code = serializers.ChoiceField(choices=["limit_exceeded"])
+    reason = serializers.CharField()
+    message = serializers.CharField()
+    cta = serializers.ChoiceField(choices=["upgrade", "wait"])
+    resets_at = serializers.DateTimeField(
+        required=False,
+        help_text="UTC ISO-8601 (`+00:00`) moment the next allowance returns or the throttle expires; "
+        "omitted when waiting does not help.",
+    )
 
 
 class WrappedDetailSerializer(serializers.Serializer):

@@ -7,8 +7,11 @@ rounding) so last-write-wins comparisons are stable across round trips.
 from datetime import UTC, datetime, timedelta
 
 from django.utils.timezone import now
+from drf_spectacular.extensions import OpenApiSerializerExtension
+from drf_spectacular.utils import PolymorphicProxySerializer, extend_schema_field
 from rest_framework import serializers
 
+from core.api_schema import PlainFieldErrorsSerializer
 from plans.models import MB
 
 from .models import Insight, Note, Screenshot, SyncedItem
@@ -186,3 +189,180 @@ def item_payload(obj, image_url: str | None = None) -> dict:
             "image_url": image_url,
         }
     return {"type": obj.kind, "client_id": None, **_base(obj), "text": obj.text}
+
+
+# --------------------------------------------------------------------------- #
+# Response envelopes for the OpenAPI document only (never used to render bodies)
+# --------------------------------------------------------------------------- #
+class SyncErrorSerializer(serializers.Serializer):
+    """Structured non-quota sync error from sync.services.SyncError."""
+
+    code = serializers.ChoiceField(choices=["sync_error"])
+    reason = serializers.CharField()
+    message = serializers.CharField()
+
+
+SyncBadRequestSerializer = PolymorphicProxySerializer(
+    component_name="SyncBadRequest",
+    serializers=[SyncErrorSerializer, PlainFieldErrorsSerializer],
+    resource_type_field_name=None,
+)
+
+
+class SyncStorageSerializer(serializers.Serializer):
+    used_space = serializers.FloatField(min_value=0)
+    screenshot_space = serializers.IntegerField(min_value=0)
+    allowed_space = serializers.IntegerField(min_value=0)
+    remaining_space = serializers.FloatField(min_value=0)
+
+
+class SyncLimitsSerializer(serializers.Serializer):
+    max_note_chars = serializers.IntegerField(min_value=0)
+    max_notes_per_video = serializers.IntegerField(min_value=0)
+    max_screenshots_per_video = serializers.IntegerField(min_value=0)
+    max_screenshot_bytes = serializers.IntegerField(min_value=0)
+
+
+class SyncStatusResponseSerializer(serializers.Serializer):
+    mode = serializers.ChoiceField(choices=["enabled", "read_only", "unavailable"])
+    plan = serializers.SlugField()
+    read_only_since = serializers.DateTimeField(allow_null=True)
+    delete_after = serializers.DateTimeField(allow_null=True)
+    storage = SyncStorageSerializer()
+    limits = SyncLimitsSerializer()
+
+
+class SyncedNoteSerializer(serializers.Serializer):
+    type = serializers.ChoiceField(choices=[TYPE_NOTE])
+    client_id = serializers.UUIDField()
+    platform = serializers.ChoiceField(choices=SyncedItem.PLATFORM_CHOICES)
+    content_id = serializers.CharField()
+    updated_at = serializers.IntegerField(min_value=0)
+    deleted = serializers.BooleanField()
+    text = serializers.CharField(allow_blank=True)
+    video_timestamp = serializers.FloatField(min_value=0)
+    created_at = serializers.IntegerField(min_value=0)
+
+
+class SyncedScreenshotSerializer(serializers.Serializer):
+    type = serializers.ChoiceField(choices=[TYPE_SCREENSHOT])
+    client_id = serializers.UUIDField()
+    platform = serializers.ChoiceField(choices=SyncedItem.PLATFORM_CHOICES)
+    content_id = serializers.CharField()
+    updated_at = serializers.IntegerField(min_value=0)
+    deleted = serializers.BooleanField()
+    video_timestamp = serializers.FloatField(min_value=0)
+    width = serializers.IntegerField(min_value=0)
+    height = serializers.IntegerField(min_value=0)
+    created_at = serializers.IntegerField(min_value=0)
+    content_type = serializers.CharField()
+    size_bytes = serializers.IntegerField(min_value=0)
+    status = serializers.ChoiceField(choices=[Screenshot.STATUS_PENDING, Screenshot.STATUS_COMMITTED])
+    image_url = serializers.CharField(allow_null=True)
+
+
+class SyncedInsightSerializer(serializers.Serializer):
+    type = serializers.ChoiceField(choices=[Insight.KIND_SUMMARY, Insight.KIND_KEYPOINTS])
+    client_id = serializers.UUIDField(allow_null=True)
+    platform = serializers.ChoiceField(choices=SyncedItem.PLATFORM_CHOICES)
+    content_id = serializers.CharField()
+    updated_at = serializers.IntegerField(min_value=0)
+    deleted = serializers.BooleanField()
+    text = serializers.CharField(allow_blank=True)
+
+
+SyncedItemSerializer = PolymorphicProxySerializer(
+    component_name="SyncedItem",
+    serializers=[SyncedNoteSerializer, SyncedScreenshotSerializer, SyncedInsightSerializer],
+    resource_type_field_name=None,
+)
+
+
+@extend_schema_field(SyncedItemSerializer)
+class SyncedItemField(serializers.Field):
+    pass
+
+
+class SyncChangesResponseSerializer(serializers.Serializer):
+    items = serializers.ListField(child=SyncedItemField())
+    next_cursor = serializers.CharField()
+    has_more = serializers.BooleanField()
+
+
+class SyncContentResponseSerializer(serializers.Serializer):
+    items = serializers.ListField(child=SyncedItemField())
+
+
+class PushAcceptedResultSerializer(serializers.Serializer):
+    type = serializers.ChoiceField(choices=ITEM_TYPES)
+    client_id = serializers.UUIDField(allow_null=True)
+    content_id = serializers.CharField()
+    status = serializers.ChoiceField(choices=["applied", "unchanged", "stale"])
+    item = SyncedItemField()
+
+
+class PushRejectedResultSerializer(serializers.Serializer):
+    type = serializers.CharField(allow_null=True)
+    client_id = serializers.CharField(allow_null=True)
+    content_id = serializers.CharField(allow_null=True)
+    status = serializers.ChoiceField(choices=["rejected"])
+    reason = serializers.CharField()
+    message = serializers.CharField()
+    errors = serializers.DictField(required=False)
+
+
+PushResultSerializer = PolymorphicProxySerializer(
+    component_name="PushResult",
+    serializers=[PushAcceptedResultSerializer, PushRejectedResultSerializer],
+    resource_type_field_name=None,
+)
+
+
+@extend_schema_field(PushResultSerializer)
+class PushResultField(serializers.Field):
+    pass
+
+
+class PushResponseSerializer(serializers.Serializer):
+    results = serializers.ListField(child=PushResultField())
+
+
+class ScreenshotUploadHeadersSerializer(serializers.Serializer):
+    def get_fields(self):
+        return {"Content-Type": serializers.CharField()}
+
+
+class ScreenshotUploadInstructionSerializer(serializers.Serializer):
+    method = serializers.ChoiceField(choices=["PUT"])
+    url = serializers.CharField()
+    headers = ScreenshotUploadHeadersSerializer()
+    expires_in = serializers.IntegerField(min_value=0)
+
+
+class _NullableUploadInstructionExtension(OpenApiSerializerExtension):
+    """OpenAPI 3.0 forbids `nullable` beside `$ref`, so drf-spectacular wraps nullable
+    nested serializers in `allOf: [{$ref}]`. OAS30ReadValidator requires the referenced
+    component itself to be nullable for `null` to satisfy `allOf`."""
+
+    target_class = "sync.serializers.ScreenshotUploadInstructionSerializer"
+
+    def map_serializer(self, auto_schema, direction):
+        schema = auto_schema._map_serializer(self.target, direction, bypass_extensions=True)
+        schema["nullable"] = True
+        return schema
+
+
+class ScreenshotUploadURLResponseSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=["upload_required", "already_committed"])
+    screenshot = SyncedScreenshotSerializer()
+    upload = ScreenshotUploadInstructionSerializer(allow_null=True)
+
+
+class ScreenshotCommitResponseSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=["committed", "already_committed"])
+    screenshot = SyncedScreenshotSerializer()
+
+
+class ScreenshotImageURLResponseSerializer(serializers.Serializer):
+    image_url = serializers.CharField()
+    expires_in = serializers.IntegerField(min_value=0)

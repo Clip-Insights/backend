@@ -76,3 +76,56 @@ class FolderSerializer(serializers.ModelSerializer):
             return stats[1]
         files = File.objects.filter(folder_id=obj.id, user_id=obj.user_id)
         return sum(file.size for file in files)
+
+
+# Response envelopes for the OpenAPI document only (never used to render bodies).
+
+
+class FileResponseSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    path = serializers.CharField()
+    created_date = serializers.DateTimeField()
+    size = serializers.FloatField(min_value=0)
+    folder_id = serializers.UUIDField()
+
+
+class UploadedFileResponseSerializer(serializers.Serializer):
+    """POST /api/files/files/ serializes the unrefreshed File(folder_id=0), rendering '0'
+    instead of the nil UUID until read back via GET."""
+
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    path = serializers.CharField()
+    created_date = serializers.DateTimeField()
+    size = serializers.FloatField(min_value=0)
+    folder_id = serializers.CharField()
+
+
+class FileListResponseSerializer(serializers.Serializer):
+    files = FileResponseSerializer(many=True)
+
+
+class FileUploadResponseSerializer(serializers.Serializer):
+    status = serializers.CharField()
+    file = UploadedFileResponseSerializer()
+
+
+class FileUpdateResponseSerializer(serializers.Serializer):
+    message = serializers.CharField()
+    new_name = serializers.CharField()
+    folder_id = serializers.UUIDField()
+
+
+class FolderResponseSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    items = serializers.IntegerField(min_value=0)
+    size = serializers.FloatField(min_value=0)
+    created_date = serializers.DateTimeField()
+
+
+class FolderUpdateResponseSerializer(serializers.Serializer):
+    success = serializers.BooleanField()
+    message = serializers.CharField()
+    new_folder_name = serializers.CharField()

@@ -4,17 +4,31 @@ import uuid
 
 from django.db.models import Q
 from django.utils.timezone import now
+from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from core.api_schema import (
+    DetailErrorSerializer,
+    ErrorMessageSerializer,
+    LimitExceededSerializer,
+)
 from integrations.registry import get_storage
 from plans.services import LimitExceeded, get_plan_for, lock_user_storage
 from utils.db import run_in_atomic_with_retry
 from .models import File, Folder
-from .serializers import FileSerializer, FolderSerializer
+from .serializers import (
+    FileListResponseSerializer,
+    FileSerializer,
+    FileUpdateResponseSerializer,
+    FileUploadResponseSerializer,
+    FolderResponseSerializer,
+    FolderSerializer,
+    FolderUpdateResponseSerializer,
+)
 from .utils import storage_info
 from .utils import storage_key_from_path as _storage_key_from_path
 
@@ -57,6 +71,7 @@ class FileAPIView(APIView):
     parser_classes = (MultiPartParser, FormParser, JSONParser)
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(responses={200: FileListResponseSerializer, 401: DetailErrorSerializer})
     def get(self, request):
         user_id = _user_id(request)
         number_of_files = request.query_params.get("number_of_files")
@@ -65,6 +80,15 @@ class FileAPIView(APIView):
             files = files[:int(number_of_files)]
         return Response({"files": FileSerializer(files, many=True).data}, status=status.HTTP_200_OK)
 
+    @extend_schema(
+        responses={
+            200: FileUploadResponseSerializer,
+            400: ErrorMessageSerializer,
+            401: DetailErrorSerializer,
+            429: LimitExceededSerializer,
+            500: ErrorMessageSerializer,
+        }
+    )
     def post(self, request):
         user_id = _user_id(request)
         if "file" not in request.FILES:
@@ -128,6 +152,14 @@ class FileAPIView(APIView):
             status=status.HTTP_200_OK,
         )
 
+    @extend_schema(
+        responses={
+            200: FileUpdateResponseSerializer,
+            400: ErrorMessageSerializer,
+            401: DetailErrorSerializer,
+            404: ErrorMessageSerializer,
+        }
+    )
     def patch(self, request):
         user_id = _user_id(request)
         file_id = request.data.get("file_id")
@@ -189,6 +221,7 @@ class FileAPIView(APIView):
 class FolderAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(responses={200: FolderResponseSerializer(many=True), 401: DetailErrorSerializer})
     def get(self, request):
         user_id = _user_id(request)
         folders = list(Folder.objects.filter(user_id=user_id))
@@ -217,6 +250,14 @@ class FolderAPIView(APIView):
             return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+    @extend_schema(
+        responses={
+            200: FolderUpdateResponseSerializer,
+            400: ErrorMessageSerializer,
+            401: DetailErrorSerializer,
+            404: ErrorMessageSerializer,
+        }
+    )
     def patch(self, request):
         user_id = _user_id(request)
         folder_id = request.data.get("folder_id")
