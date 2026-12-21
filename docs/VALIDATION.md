@@ -101,3 +101,7 @@ Before release, the operator should map the serving revision and image digest to
 ## CI
 
 `.github/workflows/verify.yml` runs the `backend-verify` job on every pull request to `main`, on pushes to `main`, in the merge queue and on demand. It runs `./scripts/bootstrap --no-hooks` and then `./scripts/verify`, the same commands as the pre-push hook. The job has a read-only token and no secrets. Tests run in the same network-less container as locally. The JUnit report is uploaded as the `backend-junit` artifact for 14 days, and the job summary lists the tested revision and test counts. To reproduce a failure, run the `./scripts/verify --only <group>` command printed in the log.
+
+## Pull request review
+
+The [factory review guide](../scripts/factory/README.md) explains the acceptance criteria, risk report and optional AI review. Keep the repository verifier and manual review in place.
