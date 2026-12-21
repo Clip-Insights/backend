@@ -7,6 +7,12 @@ The flow every gated endpoint follows:
     ... do the work ...
     record_usage(request.user, UsageEvent.KIND_X)                # only charge successes
 
+Daily AI limits are a soft cap. The count is checked at admission and charged
+on success, with nothing reserved in between, so requests admitted while a
+credit remains may all finish and be charged. Overlapping requests can push
+usage past the limit, bounded by how many were admitted at once; the next
+request after those charges is refused with 429 before any provider call.
+
 Guests (unauthenticated requests) never reach the enforcement step: gated views
 use IsAuthenticated, so they receive 401 and the clients show a sign-up prompt.
 """
@@ -49,10 +55,13 @@ DAILY_LIMIT_FIELDS = {
 class LimitExceeded(APIException):
     """Structured 429 so clients can render the right CTA without guessing.
 
-    `resets_at` is the UTC ISO-8601 moment the rolling window returns an
-    allowance; clients render it in the viewer's local timezone. It is omitted
-    (not null — DRF coerces None in detail dicts to the string 'None') when
-    waiting doesn't help (feature not in the plan, storage full).
+    `resets_at` is the UTC ISO-8601 instant at which the counted event reaches
+    the window edge (event + USAGE_WINDOW). The window is inclusive, so a
+    request at exactly `resets_at` is still refused and the allowance is
+    available immediately after it. Clients render it in the viewer's local
+    timezone. It is omitted (not null — DRF coerces None in detail dicts to
+    the string 'None') when waiting doesn't help (feature not in the plan,
+    storage full).
     """
 
     status_code = 429
@@ -113,17 +122,25 @@ def get_plan_for(user) -> Plan:
 
 
 def usage_in_window(user, kind: str) -> int:
+    """Events of `kind` in the rolling window `[now - USAGE_WINDOW, now]`.
+
+    Inclusive: an event still counts at exactly USAGE_WINDOW old and drops out
+    1 µs later.
+    """
     return UsageEvent.objects.filter(user=user, kind=kind, created_at__gte=now() - USAGE_WINDOW).count()
 
 
 def limit_resets_at(user, kind: str, skip: int = 0) -> datetime | None:
-    """UTC moment the rolling window next returns an allowance for `kind`.
+    """UTC instant the next allowance for `kind` is reached: an event + USAGE_WINDOW.
 
-    Allowances come back one at a time, exactly USAGE_WINDOW after each event,
-    so the next one frees up when the oldest counted event leaves the window.
+    Allowances come back one at a time as each counted event ages out. The
+    window is inclusive, so the event still counts at the returned instant and
+    the allowance is usable immediately after it.
+
     `skip` ignores that many oldest events — used when consumption exceeds the
-    current limit (an admin lowered it), because the surplus events must
-    expire before the first free slot appears. None when nothing is counted.
+    current limit (an admin lowered it, or overlapping requests overshot the
+    soft cap), because the surplus events must expire before the first free
+    slot appears. None when nothing is counted.
     """
     oldest = list(
         UsageEvent.objects.filter(user=user, kind=kind, created_at__gte=now() - USAGE_WINDOW)
@@ -134,7 +151,11 @@ def limit_resets_at(user, kind: str, skip: int = 0) -> datetime | None:
 
 
 def enforce_daily_limit(user, plan: Plan, kind: str) -> None:
-    """Raise LimitExceeded when the user has no allowance left for `kind`."""
+    """Raise LimitExceeded when the user has no allowance left for `kind`.
+
+    Admission check only: it reserves nothing. Concurrent requests that pass
+    it while one credit remains are all charged by `record_usage` (soft cap).
+    """
     field, label = DAILY_LIMIT_FIELDS[kind]
     limit = getattr(plan, field)
     if limit == 0:
@@ -155,6 +176,7 @@ def enforce_daily_limit(user, plan: Plan, kind: str) -> None:
 
 
 def record_usage(user, kind: str) -> None:
+    """Charge one completed request. Not re-checked against the limit (soft cap)."""
     UsageEvent.objects.create(user=user, kind=kind)
 
 
