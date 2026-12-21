@@ -8,12 +8,12 @@ The supported prior release is pinned in [`tests/upgrades/baseline.json`](../tes
 
 | Field | Current value |
 | --- | --- |
-| Baseline ID | `2026-12-21-prod` |
-| Pinned commit | `4e943d6fd8c2a38e4f310e77abaf7c88b5edea91` |
-| Provenance source | `contracts/openapi/releases/manifest.json` (`2026-12-21`, PR #73) |
+| Baseline ID | `2026-12-21-prod-00048` |
+| Pinned commit | `23e18955d77e04a908c01a35e42a28f78f57f4f0` |
+| Provenance source | Cloud Run revision `clipinsights-00048-v2c` and [verified source](https://github.com/Clip-Insights/backend/actions/runs/50857714838) |
 | Target service | Cloud Run `clipinsights` in `europe-west1` |
 | Migration tree SHA-256 | `b93a5da3b6d2af726e6a63ed3b618ba6a08be8ad52f53f7a2e3a1cc503ee3a43` |
-| Deployment attestation | Recorded in K2 release manifest; live Cloud Run image-digest attestation remains an L1 handoff item |
+| Deployment attestation | 100% of traffic observed on 21 December 2026. Image digest and Cloud Build ID recorded in the baseline manifest. |
 
 **Do not assume `origin/main` is deployed.** `main` can contain merged PRs that have not yet rolled out to Cloud Run. Comparing candidate migrations against the pinned production baseline ensures undeployed migrations on `main` are still rehearsed until a newer revision is verified in production and `baseline.json` is updated in its own reviewed change.
 
@@ -43,7 +43,7 @@ On GitHub Actions, `backend-verify` in [`.github/workflows/verify.yml`](../.gith
 
 ## Explicit no-migration evidence
 
-When a PR changes no migration files relative to the trusted baseline (`4e943d6`), the required `backend-verify` workflow still runs and stays green:
+When a PR changes no migration files relative to the trusted baseline (`23e1895`), the required `backend-verify` workflow still runs and stays green:
 
 1. Fresh-database `manage.py check`, `makemigrations --check --dry-run`, and the full `pytest` suite (including always-on invariants in [`tests/upgrades/test_upgrade_invariants.py`](../tests/upgrades/test_upgrade_invariants.py)) execute normally.
 2. The upgrade rehearsal step records structured JSON evidence (`mode: "inapplicable_no_migration_changes"`, `status: "inapplicable"`, `rehearsal_executed: false`) naming the baseline commit, provenance, identical migration digests, empty changed-file list, and explicit reason why full replay was inapplicable.
