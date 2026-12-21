@@ -113,13 +113,20 @@ class PaymentOrderingTests(TestCase):
         first = self.client.post(url, body, format="json").json()["checkout_id"]
         other = APIClient()
         other.force_authenticate(user=make_user("another@example.test"))
+        def pending(client):
+            return client.get(reverse("billing-subscription")).json()["checkout_pending"]
+
+        self.assertTrue(pending(self.client))
+        self.assertFalse(pending(other))
         other.post(release, {"checkout_id": first}, format="json")
         self.assertEqual(self.client.post(url, body, format="json").status_code, 409)
         self.client.post(release, {"checkout_id": first}, format="json")
+        self.assertFalse(pending(self.client))
         second = self.client.post(url, body, format="json").json()["checkout_id"]
         self.client.post(release, {"checkout_id": first}, format="json")
         self.assertTrue(CheckoutLease.objects.filter(pk=second).exists())
         CheckoutLease.objects.filter(pk=second).update(expires_at=T0 - timedelta(days=3650))
+        self.assertFalse(pending(self.client))
         self.assertEqual(self.client.post(url, body, format="json").status_code, 200)
         deliver(APIClient(), subscription_event(self.user, self.pro_price, ends_at=self.ends_at))
         self.assertFalse(CheckoutLease.objects.exists())

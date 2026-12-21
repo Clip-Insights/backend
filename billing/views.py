@@ -2,7 +2,7 @@ import json
 import logging
 
 from django.utils.dateparse import parse_datetime
-from django.utils.timezone import is_naive
+from django.utils.timezone import is_naive, now
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -47,6 +47,7 @@ class SubscriptionView(APIView):
     def get(self, request):
         subscription = Subscription.objects.filter(user=request.user).select_related("plan").first()
         return Response({
+            "checkout_pending": CheckoutLease.objects.filter(user=request.user, expires_at__gt=now()).exists(),
             "subscription": {
                 "plan_slug": subscription.plan.slug,
                 "status": subscription.status,
