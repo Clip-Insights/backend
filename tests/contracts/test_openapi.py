@@ -381,7 +381,7 @@ def _check_release(
     return breaking_changes(filtered_baseline, candidate_path)
 
 
-def _release_source() -> tuple[Path, set[str], str]:
+def _release_source() -> tuple[Path, str]:
     revision = BASE / "REVISION"
     assert revision.is_file(), (
         "No base revision for the API compatibility check. Run `git fetch origin main` "
@@ -389,22 +389,43 @@ def _release_source() -> tuple[Path, set[str], str]:
     )
     sha = revision.read_text().strip()
     if (BASE / "contracts" / "openapi").is_dir():
-        source = f"base revision {sha[:12]}"
-        coverage_path = BASE / "contracts" / "openapi" / "v1" / "coverage.json"
-        assert coverage_path.is_file(), f"{source} has contracts/openapi/ but no v1/coverage.json"
-        coverage = json.loads(coverage_path.read_text(encoding="utf-8"))
-        return BASE / "contracts" / "openapi" / "releases", _contracted_keys(coverage), source
+        return BASE / "contracts" / "openapi" / "releases", f"base revision {sha[:12]}"
     # Only the change that introduces contracts/openapi/ has no baselines to inherit.
     warnings.warn(f"Base {sha[:12]} predates contracts/openapi/; checking this change's own baselines.")
-    return RELEASES, _contracted_keys(_coverage()), "this change (bootstrap)"
+    return RELEASES, "this change (bootstrap)"
+
+
+def _release_operations(release: dict, own_releases: list[dict]) -> set[str]:
+    """The operations a release promises: those modeled or aliased when it was cut.
+
+    Each manifest entry lists them in `operations`. The list belongs to the release,
+    not to whichever revision is the base: an operation modeled later was a generated
+    stub in that baseline and is no contract of it. A base manifest written before
+    entries carried `operations` may borrow the list from this change's entry for the
+    same baseline (same id and digest), once; after that change merges, the base has
+    its own list and this change's copy is ignored.
+    """
+    if "operations" in release:
+        return set(release["operations"])
+    own = next(
+        (entry for entry in own_releases if entry["id"] == release["id"] and entry["sha256"] == release["sha256"]),
+        None,
+    )
+    assert own is not None and own.get("operations"), (
+        f"release {release['id']}: the base manifest lists no `operations` and this change "
+        "has no entry with the same id and digest that does"
+    )
+    warnings.warn(f"release {release['id']}: base manifest has no `operations`; using this change's list.")
+    return set(own["operations"])
 
 
 def test_candidate_is_compatible_with_every_supported_release(schema, tmp_path):
-    releases_dir, contracted_keys, source = _release_source()
+    releases_dir, source = _release_source()
     manifest = releases_dir / "manifest.json"
     assert manifest.is_file(), f"{source} has contracts/openapi/ but no releases/manifest.json"
     releases = json.loads(manifest.read_text(encoding="utf-8"))["releases"]
     assert releases, f"{source} lists no supported releases"
+    own_releases = json.loads((RELEASES / "manifest.json").read_text(encoding="utf-8"))["releases"]
 
     candidate = tmp_path / "candidate.json"
     candidate.write_text(render(schema), encoding="utf-8")
@@ -414,10 +435,39 @@ def test_candidate_is_compatible_with_every_supported_release(schema, tmp_path):
         assert baseline.is_file(), f"release {release['id']}: baseline {release['schema']} is missing"
         assert _sha256(baseline) == release["sha256"], f"release {release['id']}: baseline digest mismatch"
         baseline_doc = json.loads(baseline.read_text(encoding="utf-8"))
-        result = _check_release(baseline_doc, contracted_keys, candidate, tmp_path)
+        operations = _release_operations(release, own_releases)
+        result = _check_release(baseline_doc, operations, candidate, tmp_path)
         if result.returncode != 0:
             failures.append(f"release {release['id']} ({source}):\n{result.stdout}{result.stderr}")
     assert failures == [], "\n\n".join(failures)
+
+
+def test_release_operations_belong_to_the_release():
+    base = {"id": "r1", "sha256": "abc", "operations": ["GET /api/a/"]}
+    assert _release_operations(base, [{"id": "r1", "sha256": "abc", "operations": ["GET /api/b/"]}]) == {
+        "GET /api/a/"
+    }, "a base entry's own list wins over this change's"
+    legacy = {"id": "r1", "sha256": "abc"}
+    with pytest.warns(UserWarning, match="base manifest has no `operations`"):
+        assert _release_operations(legacy, [{"id": "r1", "sha256": "abc", "operations": ["GET /api/b/"]}]) == {
+            "GET /api/b/"
+        }
+    for own in ([], [{"id": "r1", "sha256": "other", "operations": ["GET /api/b/"]}], [{"id": "r1", "sha256": "abc"}]):
+        with pytest.raises(AssertionError, match="lists no `operations`"):
+            _release_operations(legacy, own)
+
+
+def test_operations_modeled_after_a_release_are_not_its_contracts(schema, tmp_path):
+    """A release cut while an operation was pending holds a generated stub for it. Modeling
+    the operation later changes that stub; the release must not treat it as a promise."""
+    modeled = sorted(_coverage()["modeled"])
+    later, earlier = modeled[-1], set(modeled[:-1])
+    baseline = _replace_first_2xx(schema, later)  # the release's stub differs from today's model
+    candidate = tmp_path / "candidate.json"
+    candidate.write_text(render(schema), encoding="utf-8")
+    assert _check_release(baseline, earlier, candidate, tmp_path).returncode == 0
+    promised = _check_release(baseline, earlier | {later}, candidate, tmp_path)
+    assert "error\t[response-success-status-removed]" in promised.stdout, promised.stdout
 
 
 def test_release_manifest_in_this_change_is_consistent():
@@ -427,8 +477,19 @@ def test_release_manifest_in_this_change_is_consistent():
     # would fail them all, including a change that restores it.
     assert releases, "releases/manifest.json must list at least one supported release"
     assert len({release["id"] for release in releases}) == len(releases)
+    coverage = _coverage()
+    contracted = _contracted_keys(coverage)
     for release in releases:
         assert _sha256(RELEASES / release["schema"]) == release["sha256"], release["id"]
+        # Cut a release with the operations modeled or aliased at that moment.
+        operations = release.get("operations")
+        assert operations, f"release {release['id']}: list the operations it promises in `operations`"
+        assert operations == sorted(set(operations)), f"release {release['id']}: `operations` must be sorted and unique"
+        baseline = dict(_operations(json.loads((RELEASES / release["schema"]).read_text(encoding="utf-8"))))
+        assert sorted(set(operations) - set(baseline)) == [], f"release {release['id']}: unknown operations"
+        assert sorted(set(operations) - contracted) == [], (
+            f"release {release['id']}: promises operations that are not modeled or aliased"
+        )
 
 
 # 5. The rule set itself
