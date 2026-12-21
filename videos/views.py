@@ -1,14 +1,21 @@
 import logging
 
 from django.http import JsonResponse, StreamingHttpResponse
+from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from core.api_schema import DetailErrorSerializer, LimitExceededSerializer, PlainFieldErrorsSerializer
 from plans.models import UsageEvent
 from plans.services import enforce_daily_limit, get_plan_for, record_usage
-from videos.serializers import ChatInputSerializer, SummaryInputSerializer
+from videos.serializers import (
+    ChatInputSerializer,
+    SummaryInputSerializer,
+    SummaryInternalErrorSerializer,
+    SummaryResponseSerializer,
+)
 from videos.services.chat import (
     CHAT_ACCOUNTING_ERROR_FRAME,
     CHAT_ERROR_FRAME,
@@ -94,6 +101,15 @@ class ChatView(APIView):
 class SummaryView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        responses={
+            200: SummaryResponseSerializer,
+            400: PlainFieldErrorsSerializer,
+            401: DetailErrorSerializer,
+            429: LimitExceededSerializer,
+            500: SummaryInternalErrorSerializer,
+        }
+    )
     def post(self, request, *args, **kwargs):
         serializer = SummaryInputSerializer(data=request.data)
         if not serializer.is_valid():

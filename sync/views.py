@@ -1,8 +1,10 @@
+from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from core.api_schema import DetailErrorSerializer, LimitExceededSerializer, PlainFieldErrorsSerializer
 from plans.throttling import StructuredThrottleMixin
 
 from .models import Screenshot, live
@@ -11,7 +13,16 @@ from .serializers import (
     ChangesQuerySerializer,
     CommitSerializer,
     ContentQuerySerializer,
+    PushResponseSerializer,
     PushSerializer,
+    ScreenshotCommitResponseSerializer,
+    ScreenshotImageURLResponseSerializer,
+    ScreenshotUploadURLResponseSerializer,
+    SyncBadRequestSerializer,
+    SyncChangesResponseSerializer,
+    SyncContentResponseSerializer,
+    SyncErrorSerializer,
+    SyncStatusResponseSerializer,
     UploadRequestSerializer,
 )
 from .services import (
@@ -37,6 +48,13 @@ class SyncStatusView(StructuredThrottleMixin, APIView):
     permission_classes = [IsAuthenticated]
     throttle_scope = "sync_read"
 
+    @extend_schema(
+        responses={
+            200: SyncStatusResponseSerializer,
+            401: DetailErrorSerializer,
+            429: LimitExceededSerializer,
+        }
+    )
     def get(self, request):
         return Response(status_payload(request.user), status=status.HTTP_200_OK)
 
@@ -47,6 +65,15 @@ class ChangesView(StructuredThrottleMixin, APIView):
     permission_classes = [IsAuthenticated]
     throttle_scope = "sync_read"
 
+    @extend_schema(
+        responses={
+            200: SyncChangesResponseSerializer,
+            400: SyncBadRequestSerializer,
+            401: DetailErrorSerializer,
+            410: SyncErrorSerializer,
+            429: LimitExceededSerializer,
+        }
+    )
     def get(self, request):
         require_mode(request.user, write=False)
         query = ChangesQuerySerializer(data=request.query_params)
@@ -61,6 +88,14 @@ class ContentItemsView(StructuredThrottleMixin, APIView):
     permission_classes = [IsAuthenticated]
     throttle_scope = "sync_read"
 
+    @extend_schema(
+        responses={
+            200: SyncContentResponseSerializer,
+            400: PlainFieldErrorsSerializer,
+            401: DetailErrorSerializer,
+            429: LimitExceededSerializer,
+        }
+    )
     def get(self, request):
         require_mode(request.user, write=False)
         query = ContentQuerySerializer(data=request.query_params)
@@ -75,6 +110,14 @@ class PushView(StructuredThrottleMixin, APIView):
     permission_classes = [IsAuthenticated]
     throttle_scope = "sync_push"
 
+    @extend_schema(
+        responses={
+            200: PushResponseSerializer,
+            400: PlainFieldErrorsSerializer,
+            401: DetailErrorSerializer,
+            429: LimitExceededSerializer,
+        }
+    )
     def post(self, request):
         plan, mode = require_mode(request.user, write=False)
         batch = PushSerializer(data=request.data)
@@ -117,6 +160,15 @@ class ScreenshotUploadURLView(StructuredThrottleMixin, APIView):
     permission_classes = [IsAuthenticated]
     throttle_scope = "sync_upload"
 
+    @extend_schema(
+        responses={
+            200: ScreenshotUploadURLResponseSerializer,
+            400: PlainFieldErrorsSerializer,
+            401: DetailErrorSerializer,
+            409: SyncErrorSerializer,
+            429: LimitExceededSerializer,
+        }
+    )
     def post(self, request):
         serializer = UploadRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -133,6 +185,17 @@ class ScreenshotCommitView(StructuredThrottleMixin, APIView):
     permission_classes = [IsAuthenticated]
     throttle_scope = "sync_commit"
 
+    @extend_schema(
+        responses={
+            200: ScreenshotCommitResponseSerializer,
+            400: PlainFieldErrorsSerializer,
+            401: DetailErrorSerializer,
+            404: SyncErrorSerializer,
+            409: SyncErrorSerializer,
+            422: SyncErrorSerializer,
+            429: LimitExceededSerializer,
+        }
+    )
     def post(self, request):
         serializer = CommitSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -148,6 +211,14 @@ class ScreenshotImageURLView(StructuredThrottleMixin, APIView):
     permission_classes = [IsAuthenticated]
     throttle_scope = "sync_read"
 
+    @extend_schema(
+        responses={
+            200: ScreenshotImageURLResponseSerializer,
+            401: DetailErrorSerializer,
+            404: SyncErrorSerializer,
+            429: LimitExceededSerializer,
+        }
+    )
     def get(self, request, client_id):
         require_mode(request.user, write=False)
         screenshot = live(Screenshot.objects.filter(user=request.user, client_id=client_id)).first()
