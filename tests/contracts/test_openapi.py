@@ -21,7 +21,7 @@ import warnings
 from pathlib import Path
 
 import pytest
-from django.urls import URLPattern, URLResolver, get_resolver
+from django.urls import URLPattern, URLResolver, get_resolver, path, re_path
 from openapi_schema_validator import OAS30ReadValidator
 from rest_framework.test import APIClient
 
@@ -74,7 +74,7 @@ def test_generation_is_deterministic(schema):
 # 2. Coverage
 
 
-def _django_api_operations() -> set[str]:
+def _django_api_operations(patterns=None) -> set[str]:
     """Every (method, path) Django routes under /api/, independent of drf-spectacular.
 
     A non-DRF view under /api/ would be invisible to drf-spectacular, so it fails here.
@@ -88,7 +88,8 @@ def _django_api_operations() -> set[str]:
                 walk(pattern.url_patterns, prefix + str(pattern.pattern))
             elif isinstance(pattern, URLPattern):
                 route = prefix + str(pattern.pattern)
-                if not route.startswith("api/"):
+                # re_path() patterns keep their regex anchors (`^api/...$`).
+                if not route.replace("^", "").startswith("api/"):
                     continue
                 view = getattr(pattern.callback, "cls", None)
                 if view is None:
@@ -99,7 +100,7 @@ def _django_api_operations() -> set[str]:
                     if hasattr(view, method):
                         found.add(f"{method.upper()} {path}")
 
-    walk(get_resolver().url_patterns, "")
+    walk(get_resolver().url_patterns if patterns is None else patterns, "")
     assert unrecognized == [], f"/api/ routes that are not DRF views, so cannot be documented: {unrecognized}"
     return found
 
@@ -110,6 +111,16 @@ def test_schema_documents_every_routed_api_operation(schema):
     assert routed, "found no /api/ routes; the route walk is broken"
     assert sorted(routed - documented) == [], "routed but missing from the OpenAPI document"
     assert sorted(documented - routed) == [], "documented but not routed"
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [path("api/example/", lambda request: None), re_path(r"^api/example/$", lambda request: None)],
+    ids=["path", "re_path"],
+)
+def test_route_walk_rejects_non_drf_api_views(pattern):
+    with pytest.raises(AssertionError, match="not DRF views"):
+        _django_api_operations([pattern])
 
 
 def test_every_operation_is_modeled_or_explicitly_pending(schema):
