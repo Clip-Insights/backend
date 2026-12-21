@@ -24,6 +24,7 @@ from unittest.mock import patch
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase, override_settings
 from django.urls import Resolver404, resolve
 from rest_framework import status
@@ -33,7 +34,7 @@ from rest_framework.throttling import SimpleRateThrottle
 from account.views import get_tokens_for_user
 from billing.models import PaddlePlanMap
 from files.models import File, Folder
-from integrations.registry import get_private_storage
+from integrations.registry import get_private_storage, get_storage
 from plans.models import Plan, UsageEvent, UserPlan
 from sync.services import FEED_SETTLE, ZERO_UUID, encode_cursor
 
@@ -213,6 +214,14 @@ class HttpContractManifestTests(SimpleTestCase):
                 self.assertIsInstance(sample["status"], int, f"{where}.{section}")
                 self.assertIn("body", sample, f"{where}.{section}")
                 self.assertTrue(sample["semantics"], f"{where}.{section} needs expected semantics")
+            response_kind = candidate.get("response_kind", "standard")
+            if response_kind == "error_envelope":
+                self.assertTrue(candidate["id"].endswith("_refusal"), where)
+                ref = candidate.get("success_contract_ref")
+                self.assertTrue(ref and (Path(settings.BASE_DIR) / ref).is_file(), f"{where} needs success_contract_ref")
+            else:
+                self.assertEqual(response_kind, "standard", where)
+                self.assertTrue(200 <= candidate["success"]["status"] < 300, f"{where}.success must be 2xx")
             self.assertTrue(candidate["error"], f"{where} needs at least one error sample")
             for case, sample in candidate["error"].items():
                 if not sample.get("partial_error"):  # a per-item rejection inside a 200 batch
@@ -246,7 +255,7 @@ class HttpContractManifestTests(SimpleTestCase):
             self.assertEqual(project(extra["body"], success["body"]), success["body"], candidate["id"])
             self.assertNotEqual(extra["body"], success["body"], candidate["id"])
 
-    def test_invalid_type_samples_violate_exactly_the_declared_predicates(self):
+    def test_invalid_type_samples_violate_their_declared_predicates(self):
         for name, candidate in all_operations():
             success = candidate["success"]["body"]
             for case, sample in candidate["invalid_type"].items():
@@ -264,8 +273,9 @@ class HttpContractManifestTests(SimpleTestCase):
 # Shared helpers for the real-view tests
 # --------------------------------------------------------------------------- #
 def make_user(plan: str = Plan.FREE, *, email: str = EMAIL, name: str = NAME, user_id: str = USER_ID,
-              active: bool = True):
-    user = User(id=user_id, email=email, name=name, is_active=active, is_verified=active)
+              active: bool = True, verified: bool | None = None):
+    is_verified = active if verified is None else verified
+    user = User(id=user_id, email=email, name=name, is_active=active, is_verified=is_verified)
     user.set_password(PASSWORD)
     user.save()
     UserPlan.objects.filter(user=user).update(plan=Plan.objects.get(slug=plan))
@@ -386,6 +396,13 @@ class EmailLoginContractTests(ContractCase):
         self.assertSample(response, sample)
         self.assertEqual(response.json()["errors"]["non_field_errors"],
                          ["Please verify your email before logging in."])
+
+    @override_settings(ENVIRONMENT="production")
+    def test_active_but_unverified_user_also_gets_403_with_verification_instruction(self):
+        make_user(active=True, verified=False)
+        sample = self.op["error"]["verification_required"]
+        response = self.post(sample["request"])
+        self.assertSample(response, sample)
 
     @override_settings(ENVIRONMENT="production")
     def test_bad_password_and_unknown_email_share_one_distinct_401(self):
@@ -533,8 +550,17 @@ class MyPlanContractTests(ContractCase):
         self.assertSample(APIClient().get(self.url), self.op["error"]["unauthenticated"])
 
 
+class _StubSummaryLLM:
+    def __init__(self, summary: str, keypoints: list[str]):
+        self._summary = summary
+        self._keypoints = keypoints
+
+    def structured(self, prompt, response_model, *, temperature=None):
+        return response_model(summary=self._summary, keypoints=list(self._keypoints))
+
+
 class QuotaContractTests(ContractCase):
-    """Plan limits answer 429 with a structured body; throttling is a different 429."""
+    """Summary 200 responses, plan-limit 429 refusals, and throttling 429s."""
 
     def exhaust(self, user, kind, count, hour=9):
         set_event_times(user, kind, [datetime(2026, 1, 15, hour, 0, tzinfo=UTC)] * count)
@@ -550,29 +576,55 @@ class QuotaContractTests(ContractCase):
             self.assertNotIn("Retry-After", response, "a plan limit is not a throttle")
         self.assertEqual(UsageEvent.objects.filter(user=user, kind=kind).count(), count, "a refusal records no usage")
 
+    def test_summary_create_renders_200_on_canonical_and_legacy_routes(self):
+        op = operation("my_plan_and_quota.json", "summary_create")
+        sample = op["success"]
+        user = make_user(Plan.FREE)
+        client = self.authed(user)
+        llm = _StubSummaryLLM(sample["body"]["summary"], sample["body"]["keypoints"])
+        with patch("videos.services.summarize.get_llm", return_value=llm):
+            for route in (op["routes"]["canonical"], *op["routes"]["legacy_aliases"]):
+                response = client.post(route, sample["request"], format="json")
+                self.assertSample(response, sample)
+        self.assertEqual(UsageEvent.objects.filter(user=user, kind=UsageEvent.KIND_SUMMARY).count(), 2)
+
+    def test_summary_create_empty_keypoints_and_validation_error(self):
+        op = operation("my_plan_and_quota.json", "summary_create")
+        client = self.authed(make_user(Plan.FREE))
+        null_sample = op["null"]
+        llm = _StubSummaryLLM(null_sample["body"]["summary"], null_sample["body"]["keypoints"])
+        with patch("videos.services.summarize.get_llm", return_value=llm):
+            response = client.post(op["routes"]["canonical"], null_sample["request"], format="json")
+            self.assertSample(response, null_sample)
+        missing = op["error"]["missing_transcription"]
+        self.assertSample(client.post(op["routes"]["canonical"], missing["request"], format="json"), missing)
+
     def test_daily_chat_limit_on_the_canonical_and_legacy_routes(self):
-        op = operation("my_plan_and_quota.json", "chat_quota")
+        op = operation("my_plan_and_quota.json", "chat_limit_refusal")
         self.check_limit(op, Plan.FREE, UsageEvent.KIND_CHAT, 15, op["success"])
 
     def test_daily_summary_limit_on_the_canonical_and_legacy_routes(self):
-        op = operation("my_plan_and_quota.json", "summary_quota")
-        self.check_limit(op, Plan.FREE, UsageEvent.KIND_SUMMARY, 5, op["success"])
+        op = operation("my_plan_and_quota.json", "summary_create")
+        self.check_limit(op, Plan.FREE, UsageEvent.KIND_SUMMARY, 5, op["error"]["daily_limit_exceeded"])
 
     def test_premium_has_nothing_to_upgrade_to_so_the_cta_is_wait(self):
-        op = operation("my_plan_and_quota.json", "chat_quota")
+        op = operation("my_plan_and_quota.json", "chat_limit_refusal")
         self.check_limit(op, Plan.PREMIUM, UsageEvent.KIND_CHAT, 200, op["variants"]["premium_wait"])
 
     def test_zero_limit_plan_omits_resets_at_instead_of_sending_null(self):
         client = self.authed(make_user(Plan.GUEST))
-        for op_id in ("chat_quota", "summary_quota"):
-            op = operation("my_plan_and_quota.json", op_id)
-            sample = op["null"]
+        cases = (
+            (operation("my_plan_and_quota.json", "chat_limit_refusal"), "null"),
+            (operation("my_plan_and_quota.json", "summary_create"), "feature_not_available"),
+        )
+        for op, key in cases:
+            sample = op["null"] if key == "null" else op["error"][key]
             response = client.post(op["routes"]["canonical"], sample["request"], format="json")
             self.assertSample(response, sample)
             self.assertNotIn("resets_at", response.json())
 
     def test_unauthenticated_requests_never_reach_quota_enforcement(self):
-        for op_id in ("chat_quota", "summary_quota"):
+        for op_id in ("chat_limit_refusal", "summary_create"):
             op = operation("my_plan_and_quota.json", op_id)
             sample = op["error"]["unauthenticated"]
             self.assertSample(APIClient().post(op["routes"]["canonical"], sample["request"], format="json"), sample)
@@ -581,15 +633,18 @@ class QuotaContractTests(ContractCase):
         user = make_user(Plan.FREE)
         self.exhaust(user, UsageEvent.KIND_CHAT, 15)
         client = self.authed(user)
-        refusal = client.post("/api/videos/chat/", operation("my_plan_and_quota.json", "chat_quota")["success"]["request"],
-                              format="json").json()
+        refusal = client.post(
+            "/api/videos/chat/",
+            operation("my_plan_and_quota.json", "chat_limit_refusal")["success"]["request"],
+            format="json",
+        ).json()
         me = client.get("/api/plans/me/").json()["usage"]["chat"]
         self.assertEqual(refusal["resets_at"], me["resets_at"])
         self.assertEqual((me["used"], me["limit"], me["remaining"]), (15, 15, 0))
 
     def test_throttling_has_the_same_envelope_but_a_different_reason_and_cta(self):
         throttle = operation("files_and_sync.json", "sync_status")["error"]["rate_limited"]
-        quota = operation("my_plan_and_quota.json", "chat_quota")["success"]
+        quota = operation("my_plan_and_quota.json", "chat_limit_refusal")["success"]
         self.assertEqual(set(throttle["body"]), set(quota["body"]))
         self.assertEqual(throttle["body"]["code"], quota["body"]["code"])
         self.assertEqual((throttle["body"]["reason"], throttle["body"]["cta"]), ("rate_limited", "wait"))
@@ -603,7 +658,15 @@ class FilesContractTests(ContractCase):
     def setUp(self):
         super().setUp()
         self.files_op = operation("files_and_sync.json", "files_list")
+        self.files_upload_op = operation("files_and_sync.json", "files_upload")
+        self.files_update_op = operation("files_and_sync.json", "files_update")
+        self.files_delete_op = operation("files_and_sync.json", "files_delete")
         self.folders_op = operation("files_and_sync.json", "folders_list")
+        self.folders_create_op = operation("files_and_sync.json", "folders_create")
+        self.folders_update_op = operation("files_and_sync.json", "folders_update")
+        self.folders_delete_op = operation("files_and_sync.json", "folders_delete")
+        self.storage = get_storage()
+        self.storage.clear()
         self.user = make_user(Plan.FREE)
         self.client = self.authed(self.user)
 
@@ -666,14 +729,178 @@ class FilesContractTests(ContractCase):
         for op in (self.files_op, self.folders_op):
             for route in (op["routes"]["canonical"], *op["routes"]["legacy_aliases"]):
                 self.assertSample(APIClient().get(route), op["error"]["unauthenticated"])
+        for op in (self.files_upload_op, self.folders_create_op):
+            for route in (op["routes"]["canonical"], *op["routes"]["legacy_aliases"]):
+                self.assertSample(APIClient().post(route, {}, format="json"), op["error"]["unauthenticated"])
+        for op in (self.files_update_op, self.folders_update_op):
+            for route in (op["routes"]["canonical"], *op["routes"]["legacy_aliases"]):
+                self.assertSample(APIClient().patch(route, {}, format="json"), op["error"]["unauthenticated"])
+        for op in (self.files_delete_op, self.folders_delete_op):
+            for route in (op["routes"]["canonical"], *op["routes"]["legacy_aliases"]):
+                self.assertSample(APIClient().delete(route, {}, format="json"), op["error"]["unauthenticated"])
+
+    def _normalize_uploaded_file(self, response) -> dict:
+        body = copy.deepcopy(response.json())
+        file_data = body["file"]
+        self.assertTrue(PREDICATES["uuid-string"](file_data["id"]))
+        expected_id = self.files_upload_op["success"]["body"]["file"]["id"]
+        file_data["id"] = expected_id
+        prefix = f"memory://bucket.com/userspace/{USER_ID}/"
+        self.assertTrue(file_data["path"].startswith(prefix) and file_data["path"].endswith(".pdf"))
+        key_uuid = file_data["path"][len(prefix) : -len(".pdf")]
+        self.assertTrue(PREDICATES["uuid-string"](key_uuid))
+        file_data["path"] = f"{prefix}{expected_id}.pdf"
+        return body
+
+    def test_files_upload_success_and_validation_errors_on_canonical_and_legacy_routes(self):
+        op = self.files_upload_op
+        sample = op["success"]
+        with patch("files.views.now", return_value=FIXED_NOW):
+            for route in (op["routes"]["canonical"], *op["routes"]["legacy_aliases"]):
+                File.objects.filter(user_id=USER_ID).delete()
+                pdf = SimpleUploadedFile("upload.pdf", b"%PDF-1.4\nabc", content_type="application/pdf")
+                response = self.client.post(route, {"file": pdf}, format="multipart")
+                self.assertSample(response, sample, body=self._normalize_uploaded_file(response))
+        self.assertSample(self.client.post(op["routes"]["canonical"], {}, format="multipart"), op["error"]["missing_file"])
+        self.assertSample(self.client.post(op["routes"]["canonical"], {}, format="multipart"), op["null"])
+        txt = SimpleUploadedFile("notes.txt", b"hello world!", content_type="text/plain")
+        self.assertSample(
+            self.client.post(op["routes"]["canonical"], {"file": txt}, format="multipart"),
+            op["error"]["non_pdf_file"],
+        )
+
+    def test_files_upload_429_max_file_size_and_storage_limit(self):
+        op = self.files_upload_op
+        oversized = SimpleUploadedFile(
+            "too-large.pdf", b"%PDF-1.4\n" + b"0" * (10 * 1024 * 1024), content_type="application/pdf"
+        )
+        for route in (op["routes"]["canonical"], *op["routes"]["legacy_aliases"]):
+            oversized.seek(0)
+            response = self.client.post(route, {"file": oversized}, format="multipart")
+            self.assertSample(response, op["error"]["max_file_size"])
+            self.assertNotIn("resets_at", response.json())
+
+        # Fill the 100 MB free storage quota in DB metadata, then try uploading a small PDF.
+        File.objects.create(
+            user_id=USER_ID,
+            name="full.pdf",
+            path=f"memory://bucket.com/userspace/{USER_ID}/full.pdf",
+            size=100 * 1024 * 1024,
+        )
+        small = SimpleUploadedFile("small.pdf", b"%PDF-1.4\nabc", content_type="application/pdf")
+        for route in (op["routes"]["canonical"], *op["routes"]["legacy_aliases"]):
+            small.seek(0)
+            response = self.client.post(route, {"file": small}, format="multipart")
+            self.assertSample(response, op["error"]["storage_limit"])
+            self.assertNotIn("resets_at", response.json())
+
+    def test_files_update_rename_move_and_errors_on_both_routes(self):
+        op = self.files_update_op
+        for route in (op["routes"]["canonical"], *op["routes"]["legacy_aliases"]):
+            File.objects.filter(user_id=USER_ID).delete()
+            self.seed_files(self.files_op["success"]["body"]["files"][:1])
+            self.assertSample(self.client.patch(route, op["success"]["request"], format="json"), op["success"])
+            # Reset and verify moving back to unfiled (nil UUID) preserves name.
+            File.objects.filter(user_id=USER_ID).delete()
+            self.seed_files(self.files_op["success"]["body"]["files"][:1])
+            self.assertSample(self.client.patch(route, op["null"]["request"], format="json"), op["null"])
+        self.assertSample(
+            self.client.patch(op["routes"]["canonical"], op["error"]["missing_file_id"]["request"], format="json"),
+            op["error"]["missing_file_id"],
+        )
+        self.assertSample(
+            self.client.patch(op["routes"]["canonical"], op["error"]["not_found"]["request"], format="json"),
+            op["error"]["not_found"],
+        )
+
+    def test_files_delete_and_errors_on_both_routes(self):
+        op = self.files_delete_op
+        file_id = op["success"]["request"]["file_id"]
+        for route in (op["routes"]["canonical"], *op["routes"]["legacy_aliases"]):
+            File.objects.filter(user_id=USER_ID).delete()
+            key = f"userspace/{USER_ID}/{file_id}.pdf"
+            stored_path = self.storage.upload(key, b"%PDF-1.4\nabc", "application/pdf")
+            File.objects.create(id=file_id, user_id=USER_ID, name="lecture-notes.pdf", path=stored_path, size=12.0)
+            self.assertSample(self.client.delete(route, op["success"]["request"], format="json"), op["success"])
+            self.assertFalse(File.objects.filter(id=file_id).exists())
+            self.assertFalse(self.storage.exists(key))
+        self.assertSample(
+            self.client.delete(op["routes"]["canonical"], op["null"]["request"], format="json"),
+            op["null"],
+        )
+        self.assertSample(
+            self.client.delete(op["routes"]["canonical"], op["error"]["not_found"]["request"], format="json"),
+            op["error"]["not_found"],
+        )
+
+    def test_folders_create_update_delete_on_canonical_and_legacy_routes(self):
+        create_op = self.folders_create_op
+        for route in (create_op["routes"]["canonical"], *create_op["routes"]["legacy_aliases"]):
+            Folder.objects.filter(user_id=USER_ID).delete()
+            response = self.client.post(route, create_op["success"]["request"], format="json")
+            body = copy.deepcopy(response.json())
+            self.assertTrue(PREDICATES["uuid-string"](body["id"]))
+            self.assertTrue(PREDICATES["iso-datetime-string"](body["created_date"]))
+            self.assertTrue(body["created_date"].endswith("Z"))
+            body["id"] = create_op["success"]["body"]["id"]
+            body["created_date"] = create_op["success"]["body"]["created_date"]
+            self.assertSample(response, create_op["success"], body=body)
+        self.assertSample(
+            self.client.post(create_op["routes"]["canonical"], create_op["error"]["missing_name"]["request"], format="json"),
+            create_op["error"]["missing_name"],
+        )
+        self.assertSample(
+            self.client.post(create_op["routes"]["canonical"], create_op["null"]["request"], format="json"),
+            create_op["null"],
+        )
+
+        update_op = self.folders_update_op
+        for route in (update_op["routes"]["canonical"], *update_op["routes"]["legacy_aliases"]):
+            Folder.objects.filter(user_id=USER_ID).delete()
+            self.seed_folders()
+            self.assertSample(self.client.patch(route, update_op["success"]["request"], format="json"), update_op["success"])
+        self.assertSample(
+            self.client.patch(update_op["routes"]["canonical"], update_op["null"]["request"], format="json"),
+            update_op["null"],
+        )
+        self.assertSample(
+            self.client.patch(update_op["routes"]["canonical"], update_op["error"]["not_found"]["request"], format="json"),
+            update_op["error"]["not_found"],
+        )
+
+        delete_op = self.folders_delete_op
+        folder_id = delete_op["success"]["request"]["folder_id"]
+        file_id = self.files_op["success"]["body"]["files"][0]["id"]
+        for route in (delete_op["routes"]["canonical"], *delete_op["routes"]["legacy_aliases"]):
+            Folder.objects.filter(user_id=USER_ID).delete()
+            File.objects.filter(user_id=USER_ID).delete()
+            self.seed_folders()
+            key = f"userspace/{USER_ID}/{file_id}.pdf"
+            stored_path = self.storage.upload(key, b"%PDF-1.4\nabc", "application/pdf")
+            File.objects.create(
+                id=file_id,
+                user_id=USER_ID,
+                folder_id=uuid.UUID(folder_id),
+                name="lecture-notes.pdf",
+                path=stored_path,
+                size=12.0,
+            )
+            self.assertSample(self.client.delete(route, delete_op["success"]["request"], format="json"), delete_op["success"])
+            self.assertFalse(Folder.objects.filter(id=folder_id).exists())
+            self.assertFalse(self.storage.exists(key))
+        self.assertSample(
+            self.client.delete(delete_op["routes"]["canonical"], delete_op["null"]["request"], format="json"),
+            delete_op["null"],
+        )
+        self.assertSample(
+            self.client.delete(delete_op["routes"]["canonical"], delete_op["error"]["not_found"]["request"], format="json"),
+            delete_op["error"]["not_found"],
+        )
 
 
 # --------------------------------------------------------------------------- #
 # Cloud sync
 # --------------------------------------------------------------------------- #
-THROTTLE_RATE_KEYS = ("sync_read", "sync_push", "sync_upload", "sync_commit")
-
-
 class SyncContractCase(ContractCase):
     plan = Plan.PRO
 
@@ -838,6 +1065,28 @@ class SyncScreenshotContractTests(SyncContractCase):
         free = self.authed(make_user(Plan.FREE, email="free@example.test", user_id="00000000-0000-4000-8000-0000000000b4"))
         self.assertSample(self.send("sync_screenshot_upload_url", sample, free), sample)
 
+    def test_screenshot_image_url_returns_fresh_presigned_url_and_404_for_tombstone_or_pending(self):
+        op = self.ops["sync_screenshot_image_url"]
+        # Pending (uncommitted) screenshot has no live downloadable URL -> 404.
+        self.send("sync_screenshot_upload_url", self.ops["sync_screenshot_upload_url"]["success"])
+        self.assertSample(self.client.get(op["routes"]["canonical"]), op["null"])
+
+        # After commit, returns exact presigned URL and TTL.
+        key = f"sync/{USER_ID}/screenshots/{self.ops['sync_screenshot_upload_url']['success']['request']['client_id']}"
+        self.storage.put(key, b"x" * self.ops["sync_screenshot_upload_url"]["success"]["request"]["size_bytes"], "image/jpeg")
+        self.send("sync_screenshot_commit", self.ops["sync_screenshot_commit"]["success"])
+        self.assertSample(self.client.get(op["routes"]["canonical"]), op["success"])
+
+        # Deleted tombstone -> 404 null sample; unknown id -> 404 not_found.
+        self.push(self.ops["sync_push"]["variants"]["screenshot_tombstone"])
+        self.assertSample(self.client.get(op["null"]["route"]), op["null"])
+        self.assertSample(self.client.get(op["error"]["not_found"]["route"]), op["error"]["not_found"])
+
+        # Auth and plan gate.
+        self.assertSample(APIClient().get(op["routes"]["canonical"]), op["error"]["unauthenticated"])
+        free = self.authed(make_user(Plan.FREE, email="free@example.test", user_id="00000000-0000-4000-8000-0000000000b4"))
+        self.assertSample(free.get(op["routes"]["canonical"]), op["error"]["sync_not_available"])
+
 
 class SyncPullContractTests(SyncContractCase):
     def seed_feed(self):
@@ -900,3 +1149,18 @@ class SyncPullContractTests(SyncContractCase):
         free = self.authed(make_user(Plan.FREE, email="free@example.test", user_id="00000000-0000-4000-8000-0000000000b4"))
         self.assertSample(self.send("sync_changes", gated, free), gated)
         self.assertSample(self.send("sync_changes", op["success"], APIClient()), op["error"]["unauthenticated"])
+
+    def test_sync_content_returns_only_live_items_and_handles_empty_validation_and_gates(self):
+        op = self.ops["sync_content"]
+        self.seed_feed()
+        response = self.send("sync_content", op["success"])
+        body = copy.deepcopy(response.json())
+        body["items"] = sorted(body["items"], key=lambda item: (item["type"], item["client_id"] or ""))
+        self.assertSample(response, op["success"], body=body)
+        self.assertTrue(all(not item["deleted"] for item in body["items"]))
+
+        self.assertSample(self.send("sync_content", op["null"]), op["null"])
+        self.assertSample(self.send("sync_content", op["error"]["missing_content_id"]), op["error"]["missing_content_id"])
+        self.assertSample(self.send("sync_content", op["success"], APIClient()), op["error"]["unauthenticated"])
+        free = self.authed(make_user(Plan.FREE, email="free@example.test", user_id="00000000-0000-4000-8000-0000000000b4"))
+        self.assertSample(self.send("sync_content", op["error"]["sync_not_available"], free), op["error"]["sync_not_available"])

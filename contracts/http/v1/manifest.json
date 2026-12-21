@@ -11,27 +11,35 @@
       ]
     },
     "files_and_sync.json": {
-      "bytes": 74771,
-      "sha256": "374e5937f9cadf460e241c75cd6de2cfffb718bf28cc6ef797782d4b3e174c69",
-      "description": "Files, folders and the cloud-sync API (status, pull, push, screenshot upload).",
+      "bytes": 111311,
+      "sha256": "cac50935070338b3d749028c1d875033e4e83d8771ff59cdb8d242de3a9d41d2",
+      "description": "Files, folders (CRUD + quota 429s) and the cloud-sync API (status, pull, content, push, screenshot upload/image-url).",
       "operations": [
         "sync_status",
         "sync_changes",
+        "sync_content",
         "sync_push",
         "sync_screenshot_upload_url",
         "sync_screenshot_commit",
+        "sync_screenshot_image_url",
         "files_list",
-        "folders_list"
+        "files_upload",
+        "files_update",
+        "files_delete",
+        "folders_list",
+        "folders_create",
+        "folders_update",
+        "folders_delete"
       ]
     },
     "my_plan_and_quota.json": {
-      "bytes": 22988,
-      "sha256": "dc2db5ca4a0569e43e8df91e68fc22be3d53a3f1d6186c23d5001b1bd2750bd5",
-      "description": "Signed-in plan, usage counters and structured quota 429s (plan limits versus throttling).",
+      "bytes": 25574,
+      "sha256": "8b24df271319481271d8020f18952dd1734efb276230b8d237492e9aec06bcc3",
+      "description": "Signed-in plan, usage counters, summary generation, and structured quota 429 refusals.",
       "operations": [
         "plans_me",
-        "chat_quota",
-        "summary_quota"
+        "summary_create",
+        "chat_limit_refusal"
       ]
     },
     "profile.json": {

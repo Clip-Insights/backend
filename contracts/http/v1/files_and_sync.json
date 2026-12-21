@@ -1,7 +1,7 @@
 {
   "contract": "http",
   "version": "v1",
-  "description": "Files, folders and the cloud-sync API (status, pull, push, screenshot upload).",
+  "description": "Files, folders (CRUD + quota 429s) and the cloud-sync API (status, pull, content, push, screenshot upload/image-url).",
   "operations": [
     {
       "id": "sync_status",
@@ -690,6 +690,281 @@
               "path": "items",
               "expected": "array",
               "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "sync_content",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "GET",
+      "routes": {
+        "canonical": "/api/sync/content/",
+        "legacy_aliases": []
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>"
+      },
+      "success": {
+        "status": 200,
+        "request": {
+          "query": {
+            "platform": "youtube",
+            "content_id": "https://www.youtube.com/watch?v=contractv1"
+          }
+        },
+        "body": {
+          "items": [
+            {
+              "type": "keypoints",
+              "client_id": null,
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474802000,
+              "deleted": false,
+              "text": "- Point one"
+            },
+            {
+              "type": "note",
+              "client_id": "00000000-0000-4000-8000-0000000000c1",
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474800000,
+              "deleted": false,
+              "text": "Key idea at 12.5s",
+              "video_timestamp": 12.5,
+              "created_at": 1768474800000
+            },
+            {
+              "type": "screenshot",
+              "client_id": "00000000-0000-4000-8000-0000000000d1",
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474803000,
+              "deleted": false,
+              "video_timestamp": 3.0,
+              "width": 640,
+              "height": 360,
+              "created_at": 1768474803000,
+              "content_type": "image/jpeg",
+              "size_bytes": 1000,
+              "status": "committed",
+              "image_url": "memory://bucket/sync/00000000-0000-4000-8000-0000000000a1/screenshots/00000000-0000-4000-8000-0000000000d1?method=GET&expires_in=900"
+            },
+            {
+              "type": "summary",
+              "client_id": null,
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474801000,
+              "deleted": false,
+              "text": "Short summary."
+            }
+          ]
+        },
+        "semantics": [
+          "Returns only live (non-deleted, committed) items for the requested (platform, content_id); tombstones and pending uploads are excluded.",
+          "Fixture items are sorted by (type, client_id) for determinism."
+        ]
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        },
+        "sync_not_available": {
+          "status": 429,
+          "body": {
+            "code": "limit_exceeded",
+            "reason": "sync_not_available",
+            "message": "Cloud sync is included with paid plans. Upgrade to keep your notes and screenshots across devices.",
+            "cta": "upgrade"
+          },
+          "semantics": [
+            "A plan gate: the free plan without retained data cannot sync. `resets_at` is omitted."
+          ],
+          "plan": "free",
+          "request": {
+            "query": {
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1"
+            }
+          }
+        },
+        "missing_content_id": {
+          "status": 400,
+          "request": {
+            "query": {
+              "platform": "youtube"
+            }
+          },
+          "body": {
+            "content_id": [
+              "This field is required."
+            ]
+          },
+          "semantics": [
+            "Missing required query parameter returns a DRF field validation error."
+          ]
+        }
+      },
+      "null": {
+        "status": 200,
+        "request": {
+          "query": {
+            "platform": "youtube",
+            "content_id": "https://www.youtube.com/watch?v=empty"
+          }
+        },
+        "body": {
+          "items": []
+        },
+        "semantics": [
+          "Content with no synced items returns an empty `items` array."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "request": {
+          "query": {
+            "platform": "youtube",
+            "content_id": "https://www.youtube.com/watch?v=contractv1"
+          }
+        },
+        "body": {
+          "items": [
+            {
+              "type": "keypoints",
+              "client_id": null,
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474802000,
+              "deleted": false,
+              "text": "- Point one"
+            },
+            {
+              "type": "note",
+              "client_id": "00000000-0000-4000-8000-0000000000c1",
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474800000,
+              "deleted": false,
+              "text": "Key idea at 12.5s",
+              "video_timestamp": 12.5,
+              "created_at": 1768474800000
+            },
+            {
+              "type": "screenshot",
+              "client_id": "00000000-0000-4000-8000-0000000000d1",
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474803000,
+              "deleted": false,
+              "video_timestamp": 3.0,
+              "width": 640,
+              "height": 360,
+              "created_at": 1768474803000,
+              "content_type": "image/jpeg",
+              "size_bytes": 1000,
+              "status": "committed",
+              "image_url": "memory://bucket/sync/00000000-0000-4000-8000-0000000000a1/screenshots/00000000-0000-4000-8000-0000000000d1?method=GET&expires_in=900"
+            },
+            {
+              "type": "summary",
+              "client_id": null,
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474801000,
+              "deleted": false,
+              "text": "Short summary."
+            }
+          ],
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown top-level and per-item fields."
+        ]
+      },
+      "invalid_type": {
+        "items_as_null": {
+          "status": 200,
+          "body": {
+            "items": null
+          },
+          "violations": [
+            {
+              "path": "items",
+              "expected": "array",
+              "actual": "null"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "updated_at_as_iso_string": {
+          "status": 200,
+          "body": {
+            "items": [
+              {
+                "type": "keypoints",
+                "client_id": null,
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "updated_at": "2026-01-15T11:00:02Z",
+                "deleted": false,
+                "text": "- Point one"
+              },
+              {
+                "type": "note",
+                "client_id": "00000000-0000-4000-8000-0000000000c1",
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "updated_at": 1768474800000,
+                "deleted": false,
+                "text": "Key idea at 12.5s",
+                "video_timestamp": 12.5,
+                "created_at": 1768474800000
+              },
+              {
+                "type": "screenshot",
+                "client_id": "00000000-0000-4000-8000-0000000000d1",
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "updated_at": 1768474803000,
+                "deleted": false,
+                "video_timestamp": 3.0,
+                "width": 640,
+                "height": 360,
+                "created_at": 1768474803000,
+                "content_type": "image/jpeg",
+                "size_bytes": 1000,
+                "status": "committed",
+                "image_url": "memory://bucket/sync/00000000-0000-4000-8000-0000000000a1/screenshots/00000000-0000-4000-8000-0000000000d1?method=GET&expires_in=900"
+              },
+              {
+                "type": "summary",
+                "client_id": null,
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "updated_at": 1768474801000,
+                "deleted": false,
+                "text": "Short summary."
+              }
+            ]
+          },
+          "violations": [
+            {
+              "path": "items[0].updated_at",
+              "expected": "epoch-millis",
+              "actual": "string"
             }
           ],
           "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
@@ -1787,6 +2062,122 @@
       }
     },
     {
+      "id": "sync_screenshot_image_url",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "GET",
+      "routes": {
+        "canonical": "/api/sync/screenshots/00000000-0000-4000-8000-0000000000d1/image-url/",
+        "legacy_aliases": [],
+        "route_template": "/api/sync/screenshots/<uuid:client_id>/image-url/"
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>"
+      },
+      "success": {
+        "status": 200,
+        "body": {
+          "image_url": "memory://bucket/sync/00000000-0000-4000-8000-0000000000a1/screenshots/00000000-0000-4000-8000-0000000000d1?method=GET&expires_in=900",
+          "expires_in": 900
+        },
+        "semantics": [
+          "Returns a fresh presigned GET `image_url` and its TTL `expires_in` in whole seconds for a live committed screenshot."
+        ]
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        },
+        "sync_not_available": {
+          "status": 429,
+          "body": {
+            "code": "limit_exceeded",
+            "reason": "sync_not_available",
+            "message": "Cloud sync is included with paid plans. Upgrade to keep your notes and screenshots across devices.",
+            "cta": "upgrade"
+          },
+          "semantics": [
+            "A plan gate: the free plan without retained data cannot sync. `resets_at` is omitted."
+          ],
+          "plan": "free"
+        },
+        "not_found": {
+          "status": 404,
+          "route": "/api/sync/screenshots/00000000-0000-4000-8000-0000000000d9/image-url/",
+          "body": {
+            "code": "sync_error",
+            "reason": "not_found",
+            "message": "Screenshot not found."
+          },
+          "semantics": [
+            "An unknown or other-user screenshot id returns structured 404 `sync_error`."
+          ]
+        }
+      },
+      "null": {
+        "status": 404,
+        "route": "/api/sync/screenshots/00000000-0000-4000-8000-0000000000d2/image-url/",
+        "body": {
+          "code": "sync_error",
+          "reason": "not_found",
+          "message": "Screenshot not found."
+        },
+        "semantics": [
+          "A deleted (tombstone) or uncommitted screenshot has no downloadable image URL and returns 404 `not_found` rather than a null URL."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "image_url": "memory://bucket/sync/00000000-0000-4000-8000-0000000000a1/screenshots/00000000-0000-4000-8000-0000000000d1?method=GET&expires_in=900",
+          "expires_in": 900,
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown top-level fields."
+        ]
+      },
+      "invalid_type": {
+        "image_url_as_null": {
+          "status": 200,
+          "body": {
+            "image_url": null,
+            "expires_in": 900
+          },
+          "violations": [
+            {
+              "path": "image_url",
+              "expected": "string",
+              "actual": "null"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "expires_in_as_string": {
+          "status": 200,
+          "body": {
+            "image_url": "memory://bucket/sync/00000000-0000-4000-8000-0000000000a1/screenshots/00000000-0000-4000-8000-0000000000d1?method=GET&expires_in=900",
+            "expires_in": "900"
+          },
+          "violations": [
+            {
+              "path": "expires_in",
+              "expected": "non-negative-integer",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
       "id": "files_list",
       "supported_versions": [
         "v1"
@@ -2009,6 +2400,425 @@
       }
     },
     {
+      "id": "files_upload",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "POST",
+      "routes": {
+        "canonical": "/api/files/files/",
+        "legacy_aliases": [
+          "/api/userspace/files/"
+        ]
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>",
+        "Content-Type": "multipart/form-data"
+      },
+      "success": {
+        "status": 200,
+        "request": {
+          "multipart": {
+            "field": "file",
+            "filename": "upload.pdf",
+            "content_type": "application/pdf",
+            "size_bytes": 12
+          }
+        },
+        "body": {
+          "status": "file uploaded",
+          "file": {
+            "id": "00000000-0000-4000-8000-0000000000e3",
+            "name": "upload.pdf",
+            "path": "memory://bucket.com/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e3.pdf",
+            "created_date": "2026-01-15T12:00:00Z",
+            "size": 12.0,
+            "folder_id": "0"
+          }
+        },
+        "semantics": [
+          "Returns HTTP 200 with `status: \"file uploaded\"` and the serialized `file` object.",
+          "Server-generated `file.id` and the UUID segment of `file.path` are normalized in tests to the synthetic UUID 00000000-0000-4000-8000-0000000000e3.",
+          "Current backend quirk: `File.folder_id` uses `default=0` and the POST view serializes the unrefreshed model instance, so upload renders `folder_id: \"0\"` whereas subsequent `GET /api/files/files/` reads render the nil UUID `00000000-0000-0000-0000-000000000000`.",
+          "The legacy alias /api/userspace/files/ renders the identical body."
+        ],
+        "clock": "2026-01-15T12:00:00+00:00"
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        },
+        "missing_file": {
+          "status": 400,
+          "body": {
+            "error": "No file provided"
+          },
+          "semantics": [
+            "Omitting the `file` multipart field returns 400 `{\"error\": ...}`."
+          ]
+        },
+        "non_pdf_file": {
+          "status": 400,
+          "request": {
+            "multipart": {
+              "field": "file",
+              "filename": "notes.txt",
+              "content_type": "text/plain",
+              "size_bytes": 12
+            }
+          },
+          "body": {
+            "error": "Only PDF files are allowed"
+          },
+          "semantics": [
+            "Non-PDF MIME types are rejected with HTTP 400."
+          ]
+        },
+        "max_file_size": {
+          "status": 429,
+          "body": {
+            "code": "limit_exceeded",
+            "reason": "max_file_size",
+            "message": "This file exceeds your plan's 10 MB per-file limit.",
+            "cta": "upgrade"
+          },
+          "semantics": [
+            "Structured 429 LimitExceeded when a single upload exceeds the plan's `max_file_size_mb`. `resets_at` is omitted because waiting does not help."
+          ],
+          "plan": "free"
+        },
+        "storage_limit": {
+          "status": 429,
+          "body": {
+            "code": "limit_exceeded",
+            "reason": "storage_limit",
+            "message": "You have used your 100 MB of storage. Delete some files or upgrade your plan.",
+            "cta": "upgrade"
+          },
+          "semantics": [
+            "Structured 429 LimitExceeded when remaining combined storage (files + screenshots) cannot fit the upload. `resets_at` is omitted."
+          ],
+          "plan": "free"
+        }
+      },
+      "null": {
+        "status": 400,
+        "body": {
+          "error": "No file provided"
+        },
+        "semantics": [
+          "An empty upload with no `file` part is rejected with HTTP 400."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "status": "file uploaded",
+          "file": {
+            "id": "00000000-0000-4000-8000-0000000000e3",
+            "name": "upload.pdf",
+            "path": "memory://bucket.com/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e3.pdf",
+            "created_date": "2026-01-15T12:00:00Z",
+            "size": 12.0,
+            "folder_id": "0",
+            "page_count": 1
+          },
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown top-level and `file` fields."
+        ]
+      },
+      "invalid_type": {
+        "file_id_numeric": {
+          "status": 200,
+          "body": {
+            "status": "file uploaded",
+            "file": {
+              "id": 99,
+              "name": "upload.pdf",
+              "path": "memory://bucket.com/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e3.pdf",
+              "created_date": "2026-01-15T12:00:00Z",
+              "size": 12.0,
+              "folder_id": "0"
+            }
+          },
+          "violations": [
+            {
+              "path": "file.id",
+              "expected": "uuid-string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "size_as_string": {
+          "status": 200,
+          "body": {
+            "status": "file uploaded",
+            "file": {
+              "id": "00000000-0000-4000-8000-0000000000e3",
+              "name": "upload.pdf",
+              "path": "memory://bucket.com/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e3.pdf",
+              "created_date": "2026-01-15T12:00:00Z",
+              "size": "12",
+              "folder_id": "0"
+            }
+          },
+          "violations": [
+            {
+              "path": "file.size",
+              "expected": "number",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_file_object": {
+          "status": 200,
+          "body": {
+            "status": "file uploaded"
+          },
+          "violations": [
+            {
+              "path": "file",
+              "expected": "object",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "files_update",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "PATCH",
+      "routes": {
+        "canonical": "/api/files/files/",
+        "legacy_aliases": [
+          "/api/userspace/files/"
+        ]
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>",
+        "Content-Type": "application/json"
+      },
+      "success": {
+        "status": 200,
+        "request": {
+          "file_id": "00000000-0000-4000-8000-0000000000e1",
+          "new_name": "renamed-notes.pdf",
+          "folder_id": "00000000-0000-4000-8000-0000000000f2"
+        },
+        "body": {
+          "message": "File updated successfully",
+          "new_name": "renamed-notes.pdf",
+          "folder_id": "00000000-0000-4000-8000-0000000000f2"
+        },
+        "semantics": [
+          "Renames and/or moves a file owned by the signed-in user and returns the resulting `new_name` and `folder_id`.",
+          "The legacy alias /api/userspace/files/ renders the identical body."
+        ]
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        },
+        "missing_file_id": {
+          "status": 400,
+          "request": {
+            "new_name": "renamed-notes.pdf"
+          },
+          "body": {
+            "error": "File ID is required"
+          },
+          "semantics": [
+            "Omitting `file_id` returns HTTP 400."
+          ]
+        },
+        "not_found": {
+          "status": 404,
+          "request": {
+            "file_id": "00000000-0000-4000-8000-0000000000e9",
+            "new_name": "renamed-notes.pdf"
+          },
+          "body": {
+            "error": "File not found"
+          },
+          "semantics": [
+            "Unknown or other-user `file_id` returns HTTP 404."
+          ]
+        }
+      },
+      "null": {
+        "status": 200,
+        "request": {
+          "file_id": "00000000-0000-4000-8000-0000000000e1",
+          "folder_id": "00000000-0000-0000-0000-000000000000"
+        },
+        "body": {
+          "message": "File updated successfully",
+          "new_name": "lecture-notes.pdf",
+          "folder_id": "00000000-0000-0000-0000-000000000000"
+        },
+        "semantics": [
+          "Moving a file out of a folder sets `folder_id` to the nil UUID (never null) while preserving its existing name."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "message": "File updated successfully",
+          "new_name": "renamed-notes.pdf",
+          "folder_id": "00000000-0000-4000-8000-0000000000f2",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown top-level fields."
+        ]
+      },
+      "invalid_type": {
+        "folder_id_as_null": {
+          "status": 200,
+          "body": {
+            "message": "File updated successfully",
+            "new_name": "renamed-notes.pdf",
+            "folder_id": null
+          },
+          "violations": [
+            {
+              "path": "folder_id",
+              "expected": "uuid-string",
+              "actual": "null"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "new_name_as_number": {
+          "status": 200,
+          "body": {
+            "message": "File updated successfully",
+            "new_name": 42,
+            "folder_id": "00000000-0000-4000-8000-0000000000f2"
+          },
+          "violations": [
+            {
+              "path": "new_name",
+              "expected": "string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "files_delete",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "DELETE",
+      "routes": {
+        "canonical": "/api/files/files/",
+        "legacy_aliases": [
+          "/api/userspace/files/"
+        ]
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>",
+        "Content-Type": "application/json"
+      },
+      "success": {
+        "status": 200,
+        "request": {
+          "file_id": "00000000-0000-4000-8000-0000000000e1"
+        },
+        "body": {
+          "message": "File deleted successfully"
+        },
+        "semantics": [
+          "Deletes the object from storage and removes the database row, returning HTTP 200.",
+          "The legacy alias /api/userspace/files/ renders the identical body."
+        ]
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        },
+        "not_found": {
+          "status": 404,
+          "request": {
+            "file_id": "00000000-0000-4000-8000-0000000000e9"
+          },
+          "body": {
+            "error": "File not found"
+          },
+          "semantics": [
+            "Unknown or other-user `file_id` returns HTTP 404."
+          ]
+        }
+      },
+      "null": {
+        "status": 400,
+        "request": {
+          "file_id": null
+        },
+        "body": {
+          "error": "File ID is required"
+        },
+        "semantics": [
+          "A null or missing `file_id` is rejected with HTTP 400."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "message": "File deleted successfully",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown top-level fields."
+        ]
+      },
+      "invalid_type": {
+        "message_as_number": {
+          "status": 200,
+          "body": {
+            "message": 200
+          },
+          "violations": [
+            {
+              "path": "message",
+              "expected": "string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
       "id": "folders_list",
       "supported_versions": [
         "v1"
@@ -2172,6 +2982,351 @@
             }
           ],
           "consumer_expectation": "The list is a bare array; a wrapped object is a different contract."
+        }
+      }
+    },
+    {
+      "id": "folders_create",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "POST",
+      "routes": {
+        "canonical": "/api/files/folders/",
+        "legacy_aliases": [
+          "/api/userspace/folders/"
+        ]
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>",
+        "Content-Type": "application/json"
+      },
+      "success": {
+        "status": 201,
+        "request": {
+          "name": "Study Notes"
+        },
+        "body": {
+          "id": "00000000-0000-4000-8000-0000000000f3",
+          "name": "Study Notes",
+          "items": 0,
+          "size": 0,
+          "created_date": "2026-01-15T12:00:00Z"
+        },
+        "semantics": [
+          "Creates a folder for the signed-in user and returns HTTP 201 with the serialized folder (`items: 0`, `size: 0`, `user_id` omitted).",
+          "Server-generated `id` and `created_date` are checked as valid UUID / UTC ISO datetime and normalized in tests.",
+          "The legacy alias /api/userspace/folders/ renders the identical body."
+        ]
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        },
+        "missing_name": {
+          "status": 400,
+          "request": {},
+          "body": {
+            "error": "Folder name is required"
+          },
+          "semantics": [
+            "Omitting `name` returns HTTP 400."
+          ]
+        }
+      },
+      "null": {
+        "status": 400,
+        "request": {
+          "name": null
+        },
+        "body": {
+          "error": "Folder name is required"
+        },
+        "semantics": [
+          "A null folder `name` is rejected with HTTP 400."
+        ]
+      },
+      "extra_field": {
+        "status": 201,
+        "body": {
+          "id": "00000000-0000-4000-8000-0000000000f3",
+          "name": "Study Notes",
+          "items": 0,
+          "size": 0,
+          "created_date": "2026-01-15T12:00:00Z",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown top-level fields."
+        ]
+      },
+      "invalid_type": {
+        "id_as_number": {
+          "status": 201,
+          "body": {
+            "id": 3,
+            "name": "Study Notes",
+            "items": 0,
+            "size": 0,
+            "created_date": "2026-01-15T12:00:00Z"
+          },
+          "violations": [
+            {
+              "path": "id",
+              "expected": "uuid-string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "items_as_string": {
+          "status": 201,
+          "body": {
+            "id": "00000000-0000-4000-8000-0000000000f3",
+            "name": "Study Notes",
+            "items": "0",
+            "size": 0,
+            "created_date": "2026-01-15T12:00:00Z"
+          },
+          "violations": [
+            {
+              "path": "items",
+              "expected": "non-negative-integer",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "folders_update",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "PATCH",
+      "routes": {
+        "canonical": "/api/files/folders/",
+        "legacy_aliases": [
+          "/api/userspace/folders/"
+        ]
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>",
+        "Content-Type": "application/json"
+      },
+      "success": {
+        "status": 200,
+        "request": {
+          "folder_id": "00000000-0000-4000-8000-0000000000f1",
+          "new_name": "Renamed Lectures"
+        },
+        "body": {
+          "success": true,
+          "message": "Folder renamed successfully to Renamed Lectures",
+          "new_folder_name": "Renamed Lectures"
+        },
+        "semantics": [
+          "Renames a folder owned by the signed-in user and returns `success: true` with `new_folder_name`.",
+          "The legacy alias /api/userspace/folders/ renders the identical body."
+        ]
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        },
+        "not_found": {
+          "status": 404,
+          "request": {
+            "folder_id": "00000000-0000-4000-8000-0000000000f9",
+            "new_name": "Renamed Lectures"
+          },
+          "body": {
+            "error": "Folder not found or unauthorized"
+          },
+          "semantics": [
+            "Unknown or other-user `folder_id` returns HTTP 404."
+          ]
+        }
+      },
+      "null": {
+        "status": 400,
+        "request": {
+          "folder_id": "00000000-0000-4000-8000-0000000000f1",
+          "new_name": null
+        },
+        "body": {
+          "error": "folder_id and new_name are required"
+        },
+        "semantics": [
+          "A null or missing `folder_id` or `new_name` is rejected with HTTP 400."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "message": "Folder renamed successfully to Renamed Lectures",
+          "new_folder_name": "Renamed Lectures",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown top-level fields."
+        ]
+      },
+      "invalid_type": {
+        "success_as_string": {
+          "status": 200,
+          "body": {
+            "success": "true",
+            "message": "Folder renamed successfully to Renamed Lectures",
+            "new_folder_name": "Renamed Lectures"
+          },
+          "violations": [
+            {
+              "path": "success",
+              "expected": "boolean",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "new_folder_name_as_number": {
+          "status": 200,
+          "body": {
+            "success": true,
+            "message": "Folder renamed successfully to Renamed Lectures",
+            "new_folder_name": 123
+          },
+          "violations": [
+            {
+              "path": "new_folder_name",
+              "expected": "string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "folders_delete",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "DELETE",
+      "routes": {
+        "canonical": "/api/files/folders/",
+        "legacy_aliases": [
+          "/api/userspace/folders/"
+        ]
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>",
+        "Content-Type": "application/json"
+      },
+      "success": {
+        "status": 200,
+        "request": {
+          "folder_id": "00000000-0000-4000-8000-0000000000f1"
+        },
+        "body": {
+          "message": "Folder and all associated files deleted successfully",
+          "success": true
+        },
+        "semantics": [
+          "Deletes the folder and its files from storage and the database, returning HTTP 200 with `success: true`.",
+          "The legacy alias /api/userspace/folders/ renders the identical body."
+        ]
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        },
+        "not_found": {
+          "status": 404,
+          "request": {
+            "folder_id": "00000000-0000-4000-8000-0000000000f9"
+          },
+          "body": {
+            "error": "Folder not found or access denied"
+          },
+          "semantics": [
+            "Unknown or other-user `folder_id` returns HTTP 404."
+          ]
+        }
+      },
+      "null": {
+        "status": 400,
+        "request": {
+          "folder_id": null
+        },
+        "body": {
+          "error": "folder_id is required"
+        },
+        "semantics": [
+          "A null or missing `folder_id` is rejected with HTTP 400."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "message": "Folder and all associated files deleted successfully",
+          "success": true,
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown top-level fields."
+        ]
+      },
+      "invalid_type": {
+        "success_as_string": {
+          "status": 200,
+          "body": {
+            "message": "Folder and all associated files deleted successfully",
+            "success": "true"
+          },
+          "violations": [
+            {
+              "path": "success",
+              "expected": "boolean",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "message_as_null": {
+          "status": 200,
+          "body": {
+            "message": null,
+            "success": true
+          },
+          "violations": [
+            {
+              "path": "message",
+              "expected": "string",
+              "actual": "null"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
         }
       }
     }
