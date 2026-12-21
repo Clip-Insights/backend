@@ -22,7 +22,7 @@ class GeminiEmbeddings:
         self.model_id = f"{self.model}@{self.dimensions}"
 
     def _client(self) -> GoogleGenerativeAIEmbeddings:
-        return GoogleGenerativeAIEmbeddings(
+        return GoogleGenerativeAIEmbeddings(  # type: ignore[call-arg]  # Pydantic field name; alias is api_key
             model=self.model, google_api_key=self._key_manager.get_next_key()
         )
 

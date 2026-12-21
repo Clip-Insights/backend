@@ -68,7 +68,7 @@ class GeminiLLM:
         system: str | None = None,
         temperature: float | None = None,
     ):
-        lc_messages = []
+        lc_messages: list[SystemMessage | HumanMessage | AIMessage] = []
         if system:
             lc_messages.append(SystemMessage(content=system))
         for message in messages:

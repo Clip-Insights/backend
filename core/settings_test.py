@@ -32,6 +32,14 @@ DATABASES = {
     }
 }
 
+# OAuth and transcription have no offline provider. Register refusing doubles under
+# "unconfigured" here, not in conftest.py, so `manage.py check` (which validates the
+# configured provider names) sees them too. They never enter the production registry.
+from integrations import registry  # noqa: E402
+
+registry._PROVIDERS["oauth"]["unconfigured"] = "core.doubles.UnconfiguredOAuth"
+registry._PROVIDERS["transcription"]["unconfigured"] = "core.doubles.UnconfiguredTranscription"
+
 # Deterministic and fast: no real mail, cheap password hashing.
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]

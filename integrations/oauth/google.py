@@ -6,6 +6,8 @@ from google.auth.exceptions import TransportError
 from google.auth.transport import requests
 from google.oauth2 import id_token
 
+from integrations.oauth.base import OAuthTransportError
+
 
 def _google_client_ids() -> list[str]:
     ids: list[str] = []
@@ -48,9 +50,9 @@ class GoogleOAuthVerifier:
                         # (account deletion re-authentication).
                         "issued_at": idinfo.get("iat"),
                     }
-                except TransportError:
+                except TransportError as exc:
                     if attempt == max_retries - 1:
-                        raise
+                        raise OAuthTransportError(str(exc)) from exc
                     time.sleep(retry_delay)
                     retry_delay *= 2
                 except ValueError as exc:

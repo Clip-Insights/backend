@@ -26,7 +26,7 @@ builtin_hooks() (
 )
 run_group() {
   case $1 in
-    fast) builtin_hooks && uv run --locked ruff check ;;
+    fast) builtin_hooks && uv run --locked ruff check && uv run --locked mypy ;;
     test) ./scripts/test-backend --verify ;;
   esac
 }
