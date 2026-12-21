@@ -1,0 +1,71 @@
+name: Scheduled checks
+
+# External signals, kept out of the pull request gate (plan L2). A failure here
+# goes to the owner named in scripts/release/policy.json; it never blocks a merge.
+# Private and paid checks (model evaluation, billing sandbox, authenticated smoke)
+# stay disabled in policy.json until controlled accounts and budgets exist.
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scheduled-checks
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Check owners and status
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: List scheduled checks
+        env:
+          CLIP_LIVE_API_ORIGIN: ${{ vars.CLIP_LIVE_API_ORIGIN }}
+        run: |
+          {
+            echo "### Scheduled checks"
+            python3 -B scripts/release/scheduled.py describe --trigger scheduled | sed 's/^/- /'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  dependency-advisories:
+    name: Dependency advisories (advisory)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: .tool-versions
+      - name: Audit locked production dependencies
+        run: |
+          python3 -B scripts/release/scheduled.py require dependency-advisories
+          uv export --frozen --no-dev --no-hashes --no-emit-project --no-header > "$RUNNER_TEMP/requirements.txt"
+          uvx --from 'pip-audit==2.9.0' pip-audit --strict --disable-pip --no-deps \
+            -r "$RUNNER_TEMP/requirements.txt" || {
+            echo "Advisories found. Owner: @$(jq -r '.checks[] | select(.id=="dependency-advisories") | .owner' scripts/release/policy.json)" >&2
+            exit 1
+          }
+
+  live-health:
+    name: Live health (advisory)
+    if: vars.CLIP_LIVE_API_ORIGIN != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: GET /health/ on the approved origin
+        env:
+          ORIGIN: ${{ vars.CLIP_LIVE_API_ORIGIN }}
+        run: python3 -B scripts/release/scheduled.py health --origin "$ORIGIN"

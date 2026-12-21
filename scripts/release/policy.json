@@ -1,0 +1,129 @@
+{
+  "schema_version": 1,
+  "repository": "Clip-Insights/backend",
+  "default_branch": "main",
+  "release_approvers": [
+    "anaswaleedtahir",
+    "zubayr-ahmad"
+  ],
+  "verification_contact": "zubayr-ahmad",
+  "live_qualification_policy": "existing_approved_test_accounts_where_configured_no_paid_calls",
+  "target": {
+    "kind": "cloud-run",
+    "service": "clipinsights",
+    "region": "europe-west1",
+    "live_origins": [
+      "https://clipinsights-159611886407.europe-west1.run.app"
+    ]
+  },
+  "required_checks": [
+    {
+      "name": "backend-verify",
+      "app": "github-actions"
+    }
+  ],
+  "previous_release_record": "tests/upgrades/baseline.json",
+  "checks": [
+    {
+      "id": "local-verify",
+      "trigger": "commit-push",
+      "kind": "deterministic",
+      "owner": "zubayr-ahmad",
+      "command": "./scripts/verify",
+      "on_failure": "Explain the rule and how to reproduce it."
+    },
+    {
+      "id": "backend-verify",
+      "trigger": "pull-request",
+      "kind": "deterministic",
+      "owner": "zubayr-ahmad",
+      "command": "./scripts/verify",
+      "on_failure": "Block merge."
+    },
+    {
+      "id": "release-gate",
+      "trigger": "default-branch",
+      "kind": "deterministic",
+      "owner": "zubayr-ahmad",
+      "command": "python3 -B scripts/release/gate.py gate",
+      "on_failure": "Hold promotion."
+    },
+    {
+      "id": "image-qualification",
+      "trigger": "release",
+      "kind": "deterministic",
+      "owner": "zubayr-ahmad",
+      "command": "python3 -B scripts/release/qualify_image.py",
+      "on_failure": "Hold the release until verified or explicitly resolved by the release owner."
+    },
+    {
+      "id": "dependency-advisories",
+      "trigger": "scheduled",
+      "kind": "external-feed",
+      "owner": "zubayr-ahmad",
+      "enabled": true,
+      "timeout_minutes": 10,
+      "on_failure": "Open one issue per advisory cause. Triage separately from code regressions."
+    },
+    {
+      "id": "randomized-order",
+      "trigger": "scheduled",
+      "kind": "deterministic",
+      "owner": "zubayr-ahmad",
+      "enabled": false,
+      "timeout_minutes": 30,
+      "on_failure": "Reproduce with the recorded seed. Give the intermittent test an owner and an expiry.",
+      "disabled_reason": "Needs an approved order-randomizing pytest plugin (for example pytest-randomly) in the dev dependencies; the project avoids new dependencies without review."
+    },
+    {
+      "id": "live-health",
+      "trigger": "scheduled",
+      "kind": "live-public",
+      "owner": "zubayr-ahmad",
+      "enabled": true,
+      "requires_variables": [
+        "CLIP_LIVE_API_ORIGIN"
+      ],
+      "timeout_minutes": 2,
+      "budget": "3 GET requests to /health/, 10 s each",
+      "on_failure": "Check Cloud Run status and provider incidents before treating it as a code regression."
+    },
+    {
+      "id": "live-model-eval",
+      "trigger": "scheduled",
+      "kind": "live-paid",
+      "owner": "anaswaleedtahir",
+      "enabled": false,
+      "disabled_reason": "Disabled by release policy: no paid calls in scheduled qualification.",
+      "requires_variables": [
+        "CLIP_EVAL_PROVIDER_ACCOUNT",
+        "CLIP_EVAL_BUDGET_USD"
+      ],
+      "on_failure": "Keep subjective answer quality out of required checks."
+    },
+    {
+      "id": "live-billing-sandbox",
+      "trigger": "scheduled",
+      "kind": "live-private",
+      "owner": "abdullahdotnet",
+      "enabled": false,
+      "disabled_reason": "Approved only for an existing configured Paddle sandbox test account with no paid calls; currently unconfigured in GitHub Actions.",
+      "requires_variables": [
+        "CLIP_PADDLE_SANDBOX_ACCOUNT"
+      ],
+      "on_failure": "Hold billing changes. Triage Paddle incidents separately."
+    },
+    {
+      "id": "live-authenticated-smoke",
+      "trigger": "release",
+      "kind": "live-private",
+      "owner": "zubayr-ahmad",
+      "enabled": false,
+      "disabled_reason": "Approved for existing configured read-only test accounts with no paid calls; currently unconfigured in GitHub Actions.",
+      "requires_variables": [
+        "CLIP_SMOKE_ACCOUNT"
+      ],
+      "on_failure": "Hold traffic migration to the new revision."
+    }
+  ]
+}

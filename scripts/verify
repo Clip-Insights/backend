@@ -26,7 +26,8 @@ builtin_hooks() (
 )
 run_group() {
   case $1 in
-    fast) builtin_hooks && uv run --locked ruff check && uv run --locked mypy ;;
+    fast) builtin_hooks && uv run --locked ruff check && uv run --locked mypy &&
+      python3 -B -m unittest discover -s scripts/release -p 'test_*.py' ;;
     test) ./scripts/test-backend --verify ;;
   esac
 }

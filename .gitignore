@@ -51,6 +51,7 @@ client_secrets.json
 *.sqlite3
 chroma_db/
 *.dockerignore
+!/.dockerignore
 *static
 
 # Service-account keys never go in Git. Mount them at runtime instead.
