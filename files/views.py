@@ -20,6 +20,8 @@ from .utils import storage_key_from_path as _storage_key_from_path
 
 logger = logging.getLogger(__name__)
 NIL_UUID = uuid.UUID(int=0)
+# Storage and database errors stay in the logs; clients get no internal details.
+UPLOAD_FAILED_MESSAGE = "Upload failed. Please try again."
 
 
 def _user_id(request) -> str:
@@ -88,8 +90,9 @@ class FileAPIView(APIView):
         s3_key = f"userspace/{user_id}/{uuid.uuid4()}.pdf"
         try:
             s3_url = get_storage().upload(s3_key, file.read(), "application/pdf")
-        except Exception as e:
-            return Response({"error": f"S3 upload failed: {str(e)}"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        except Exception:
+            logger.exception("PDF upload to storage failed for %s", s3_key)
+            return Response({"error": UPLOAD_FAILED_MESSAGE}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         def _commit_file():
             lock_user_storage(request.user)
@@ -107,9 +110,10 @@ class FileAPIView(APIView):
 
         try:
             file_obj = run_in_atomic_with_retry(_commit_file)
-        except Exception as e:
+        except Exception:
+            logger.exception("Could not record uploaded PDF %s", s3_key)
             _cleanup_rejected_pdf(s3_key)
-            return Response({"error": f"S3 upload failed: {str(e)}"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return Response({"error": UPLOAD_FAILED_MESSAGE}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         if file_obj is None:
             _cleanup_rejected_pdf(s3_key)

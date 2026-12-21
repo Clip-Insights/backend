@@ -6,12 +6,13 @@ NEVER delete unrelated objects in either public document storage or private
 screenshot storage.
 """
 import uuid
-from io import StringIO
+from io import BytesIO, StringIO
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.management import call_command
+from django.db import DatabaseError
 from django.test import override_settings
 from django.urls import reverse
 from django.utils.timezone import now
@@ -425,5 +426,37 @@ class PartialFolderAndFileDeletionRetryTests(APITestCase):
         self.assertEqual(counts["objects_deleted"], 1)
         self.assertEqual(counts["object_errors"], 0)
         self.assertFalse(self.documents.exists(orphan_key))
+        self.assertFalse(ObjectDeletion.objects.exists())
+        self._assert_unrelated_data_intact()
+
+    def _post_pdf(self, name: str):
+        upload = BytesIO(b"%PDF-1.4\n" + b"x" * 64)
+        upload.name = name
+        upload.content_type = "application/pdf"
+        return self.client_a.post(reverse("files"), {"file": upload}, format="multipart")
+
+    def test_storage_upload_failure_hides_internal_error_from_client(self):
+        secret = "bucket clipinsights-private-prod denied for AKIA-internal"
+        with patch.object(self.documents, "upload", side_effect=RuntimeError(secret)):
+            resp = self._post_pdf("storage-fails.pdf")
+
+        self.assertEqual(resp.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        self.assertEqual(resp.json(), {"error": "Upload failed. Please try again."})
+        self.assertNotIn(secret, resp.content.decode())
+        self.assertFalse(File.objects.filter(name="storage-fails.pdf").exists())
+        self._assert_unrelated_data_intact()
+
+    def test_database_commit_failure_hides_internal_error_and_removes_object(self):
+        secret = 'relation "files_file" violates constraint files_file_internal_idx'
+        before = set(self.documents.objects)
+        with patch.object(File.objects, "create", side_effect=DatabaseError(secret)):
+            resp = self._post_pdf("db-fails.pdf")
+
+        self.assertEqual(resp.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        self.assertEqual(resp.json(), {"error": "Upload failed. Please try again."})
+        self.assertNotIn(secret, resp.content.decode())
+        self.assertFalse(File.objects.filter(name="db-fails.pdf").exists())
+        # The uploaded object was removed again, not left orphaned or queued.
+        self.assertEqual(set(self.documents.objects), before)
         self.assertFalse(ObjectDeletion.objects.exists())
         self._assert_unrelated_data_intact()
