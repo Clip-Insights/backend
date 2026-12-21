@@ -4,20 +4,33 @@ Setup, configuration, build, and verification instructions for the backend.
 
 ## Prerequisites
 
-- **Python 3.13** (see `.python-version`)
-- **[uv](https://docs.astral.sh/uv/)** for dependency management
-- A **CockroachDB** (or Postgres) database. CockroachDB **v25.1+** is required for the pgvector-backed chat retrieval; older versions still work but chat falls back to a transcript slice.
+| Tool | Version | Where it is pinned |
+| --- | --- | --- |
+| Python | 3.13.18 | [.python-version](../.python-version) |
+| uv | 0.13.15 | [.tool-versions](../.tool-versions) |
+| prek | 0.6.1 | [.tool-versions](../.tool-versions), [prek.toml](../prek.toml) |
+| Docker, OrbStack or Podman | any current release | Runs the isolated tests. The CockroachDB test image is pinned by digest in [.cockroach-image](../.cockroach-image). |
+| Git | any current release | Hooks and the review tooling |
+| python3 | 3.11 or later on `PATH` | Runs the offline release and factory tooling, which use only the standard library |
+
+`scripts/toolchain` compares each version exactly and exits 2 on a mismatch, so select the pinned versions before anything else.
+
+**macOS.** Install uv with the [official installer](https://docs.astral.sh/uv/getting-started/installation/) and then pin it: `uv self update 0.13.15`. Install the interpreter with `uv python install 3.13.18`, and prek with `uv tool install prek==0.6.1`. Use Docker Desktop or OrbStack. Both provide the `docker` command that `./scripts/test-backend` calls. On Apple silicon the test image runs natively as arm64.
+
+**Linux.** Install the same uv, Python and prek versions with the same commands. Use Docker Engine with your user in the `docker` group, or rootless Podman with `export CONTAINER_ENGINE=podman`. CI runs on `ubuntu-24.04` with Docker.
+
+A database is only needed to run the server locally: CockroachDB **v25.1+** (pgvector-backed chat retrieval; older versions fall back to a transcript slice) or Postgres. Tests never use it. They start their own throwaway CockroachDB inside the container.
 
 ## Setup
 
 ```bash
-# 1. Install dependencies into a local virtualenv
-uv sync
+# 1. Install locked dependencies, build the test image and register Git hooks
+./scripts/bootstrap            # add --no-hooks to leave Git hooks alone
 
 # 2. Create your environment file (see the table below)
-#    Set the keys in .env — there is no committed example file.
+#    Set the keys in .env. There is no committed example file.
 
-# 3. Apply migrations
+# 3. Check that DATABASE_HOST in .env is local, then apply migrations
 uv run python manage.py migrate
 
 # 4. Run the dev server
@@ -56,12 +69,34 @@ Provider names map to concrete classes in `integrations/registry.py`; env key co
 ## Testing
 
 ```bash
-./scripts/test-backend --prepare   # once, and after uv.lock changes
+./scripts/test-backend --prepare   # once, and after uv.lock or a pin changes (bootstrap does this)
 ./scripts/test-backend             # whole suite, in an isolated container
-./scripts/verify                   # every check CI runs
+./scripts/test-backend videos -k chat   # any pytest arguments
+./scripts/verify --fast            # hygiene hooks, Ruff, mypy, release and factory tests; no container
+./scripts/verify                   # every check CI runs; the pre-push hook
 ```
 
-Plain `pytest` and `manage.py test` refuse to run outside that container. `core/settings_test.py` forces safe providers (`LLM_PROVIDER=noop`, `EMBEDDING_PROVIDER=noop`, `VECTORSTORE_PROVIDER=memory`, and in-memory object storage via `STORAGE_PROVIDER=memory` / `PRIVATE_STORAGE_PROVIDER=memory`) so the suite — including the full RAG retrieval path — runs offline with no external calls. Per the testing rule in [AGENTS.md](../AGENTS.md), new functionality must keep existing tests green and add its own.
+Plain `pytest` and `manage.py test` refuse to run outside that container. `core/settings_test.py` forces safe providers (`LLM_PROVIDER=noop`, `EMBEDDING_PROVIDER=noop`, `VECTORSTORE_PROVIDER=memory`, and in-memory object storage via `STORAGE_PROVIDER=memory` / `PRIVATE_STORAGE_PROVIDER=memory`) so the suite, including the full RAG retrieval path, runs offline with no external calls. Per the testing rule in [AGENTS.md](../AGENTS.md), new functionality must keep existing tests green and add its own. [VALIDATION.md](VALIDATION.md) explains every guard and verification group.
+
+## Common failures
+
+| Symptom | Cause | Reproduce and recover |
+| --- | --- | --- |
+| `Expected … found …. Select the pinned tools and rerun ./scripts/bootstrap.` (or `Expected Python 3.13.18, found nothing`) and exit 2 | A tool version differs from the pins | `uv self update 0.13.15`, `uv tool install --force prek==0.6.1` or `uv python install 3.13.18`, then `./scripts/bootstrap` |
+| `Missing or outdated dependencies. Run ./scripts/bootstrap.` and exit 2 | `.venv` is missing or no longer matches `uv.lock` | `./scripts/bootstrap` |
+| `Refusing to configure a test database: … Run the backend tests with …` | Plain `pytest`, `manage.py test`, an IDE runner, or an exported `DJANGO_SETTINGS_MODULE` | Use `./scripts/test-backend <path> -k <name>`. Unset `DJANGO_SETTINGS_MODULE` and `PYTEST_ADDOPTS` |
+| `Install Docker or set CONTAINER_ENGINE=podman.` and exit 2 | No container engine on `PATH` | Start Docker Desktop or OrbStack, or `export CONTAINER_ENGINE=podman` |
+| `Run ./scripts/test-backend --prepare first.` and exit 2 | The test image for the current lock and pins was never built | `./scripts/test-backend --prepare` |
+| `makemigrations failed` | A model changed without a migration | Write the migration and review it. Do not run `makemigrations` on the host unless `DATABASE_HOST` is local |
+| The OpenAPI test reports a stale document | Serializers or views changed | `./scripts/test-backend --export-openapi`, then review the diff |
+| A chat or HTTP contract test fails after a fixture edit | The manifest digest no longer matches | Restore the fixture, or add a new versioned fixture and update `manifest.json` in a reviewed contract change. Then update the client pins |
+| `governance.json` errors from `./scripts/verify --fast` | An exception expired or a runbook link broke | `python3 -B scripts/factory/metrics.py validate` lists each problem. See [OPERATIONS.md](OPERATIONS.md) |
+
+Every failing `./scripts/verify` group prints `Reproduce with ./scripts/verify --only <group>`.
+
+## Ownership
+
+[.github/CODEOWNERS](../.github/CODEOWNERS) assigns reviewers for the verification mechanism, test isolation, contracts and runbooks. Release approvers: `@anaswaleedtahir` and `@zubayr-ahmad` (confirmed 21 December 2026). Verification contact: `@zubayr-ahmad`. Scheduled live qualification makes no paid calls. [RELEASE.md](RELEASE.md) covers releases and recovery, and [OPERATIONS.md](OPERATIONS.md) the weekly review, exceptions and incidents.
 
 ## Deployment
 
@@ -75,7 +110,7 @@ docker run -p 8080:8080 --env-file .env clip-insights-be
 ## Project layout
 
 ```
-clip-insights-be/
+./  (repository root)
   core/           # settings, root URLs, ASGI/WSGI, health check
   account/        # custom User, auth, JWT, Google OAuth, email
   videos/         # AI features: chat (RAG), summary, key points, transcribe
@@ -86,8 +121,10 @@ clip-insights-be/
   analytics/      # GA4 ingest + admin dashboard
   integrations/   # provider registry + one subpackage per external service
   utils/          # shared utilities (logger)
-  scripts/        # smoke tests and ad-hoc scripts
-  docs/           # design specs and implementation plans
+  contracts/      # versioned chat, HTTP and OpenAPI contracts
+  tests/          # cross-app invariants, contracts, architecture rules, upgrade rehearsal
+  scripts/        # bootstrap, verify, test-backend, release and factory tooling
+  docs/           # runbooks, invariants and design notes
   manage.py, Dockerfile, entrypoint.sh, pyproject.toml, uv.lock
 ```
 

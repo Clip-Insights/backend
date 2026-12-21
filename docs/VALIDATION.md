@@ -16,7 +16,7 @@ GitHub listed `anaswaleedtahir` and `zubayr-ahmad` as repository admins and `abd
 
 ## Set up a clone
 
-Install Python 3.13.18 from [.python-version](../.python-version), uv 0.13.15 and prek 0.6.1 from [.tool-versions](../.tool-versions), and Docker or Podman. Then run `./scripts/bootstrap` (with `CONTAINER_ENGINE=podman` for Podman, or with `--no-hooks` to leave Git hooks alone). It installs the locked dependencies, including Ruff, builds the test image and registers the prek hooks. Commit hooks cover conflict markers, private keys, added files above 1 MB and staged Python lint. The pre-push hook runs `./scripts/verify`.
+Install Python 3.13.18 from [.python-version](../.python-version), uv 0.13.15 and prek 0.6.1 from [.tool-versions](../.tool-versions), and Docker, OrbStack or Podman. The [development guide](DEVELOPMENT.md#prerequisites) has the macOS and Linux steps. No production credential is needed. Then run `./scripts/bootstrap` (with `CONTAINER_ENGINE=podman` for Podman, or with `--no-hooks` to leave Git hooks alone). It installs the locked dependencies, including Ruff, builds the test image and registers the prek hooks. Commit hooks cover conflict markers, private keys, added files above 1 MB and staged Python lint. The pre-push hook runs `./scripts/verify`.
 
 ## Run the test suite in isolation (B1)
 
@@ -53,7 +53,7 @@ Evidence from 17 December 2026:
 
 ```sh
 ./scripts/verify              # fast, then test. This is the pre-push hook
-./scripts/verify --fast       # hygiene hooks and Ruff, no container
+./scripts/verify --fast       # hygiene hooks, Ruff, mypy, release and factory tests; no container
 ./scripts/verify --only test  # Django checks, migration drift and pytest
 ./scripts/test-backend --verify --ignore=integrations/tests.py  # the test group with pytest arguments
 ```
@@ -73,6 +73,9 @@ Set `CLIP_TEST_REPORT_DIR` to a directory outside the repository to keep the JUn
 | `django check failed` | Fix the reported error or warning |
 | `makemigrations failed` | Write and review the migration for the model change. Do not run `makemigrations` on the host, because it connects to the database in `.env` |
 | `pytest failed` | Narrow it down with `./scripts/test-backend <path> -k <name>` |
+| Governance errors in the `fast` group | Run `python3 -B scripts/factory/metrics.py validate` and follow [OPERATIONS.md](OPERATIONS.md) |
+
+[DEVELOPMENT.md](DEVELOPMENT.md#common-failures) lists more failures with their exact messages.
 
 **Restored embeddings package.** `.gitignore` (`*embeddings*`) kept `integrations/embeddings/` out of Git, and `.gcloudignore` (`embeddings/`, added on 11 July 2026) kept it out of `gcloud --source` uploads. Chat catches retrieval errors, so it silently answered from the first 4,000 transcript characters. The production table holds vectors under one key, `models/gemini-embedding-001@768`, last written on 9 July 2026. The package was rebuilt so that the Gemini defaults produce exactly that key. It provides Gemini (768 dimensions, `LLM_API_KEYS`), Fireworks (`nomic-ai/nomic-embed-text-v1.5` with Nomic task prefixes) and a deterministic offline provider. `EMBEDDING_MODEL` and `EMBEDDING_DIMENSIONS` override the defaults, as [DEVELOPMENT.md](DEVELOPMENT.md) lists. Both ignore files now let the package through. Check `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL` and `EMBEDDING_DIMENSIONS` in Cloud Run before deploying. With different values, every video is re-embedded under a new key.
 
@@ -112,4 +115,8 @@ Before release, the operator should map the serving revision and image digest to
 
 ## Pull request review
 
-The [factory review guide](../scripts/factory/README.md) explains the acceptance criteria, risk report and optional AI review. Keep the repository verifier and manual review in place.
+The [factory review guide](../scripts/factory/README.md) explains the acceptance criteria, risk report and optional AI review. The [PR template](../.github/pull_request_template.md) adds a review checklist for changed behavior, contracts, migrations, user-facing states and recovery. Keep the repository verifier and manual review in place.
+
+## Maintaining the checks (L3)
+
+[OPERATIONS.md](OPERATIONS.md) describes the weekly metrics review, the exception and intermittent test policy, dependency and Actions updates, and escaped incident response. [scripts/factory/governance.json](../scripts/factory/governance.json) records critical scenarios, exceptions and incidents. `./scripts/verify --fast` runs `python3 -B -m unittest discover -s scripts/factory -p 'test_*.py'`, the same factory tests as CI, which also validate that record and the links in these runbooks.

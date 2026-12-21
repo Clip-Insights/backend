@@ -43,3 +43,7 @@ Enabling this sends the repository name, PR title, numbered criteria with eviden
 Only trusted default-branch code runs in the [pull_request_target](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) job. Do not check out the candidate, install its dependencies, read its artifacts or execute generated output there. Forks, drafts, missing configuration, more than 60 files, inputs over 48,000 bytes, missing patches, stale revisions, refusals and invalid outputs require manual review. Raw patches and API responses stay out of the reports.
 
 Keep this directory, the template and AI workflow in sync across the four repositories when changing shared behavior. Each repository owns its policy, verifier and tests. No sibling checkout is required.
+
+## Governance and weekly metrics
+
+[governance.json](governance.json) records the critical scenarios and their tests, active exceptions, intermittent tests, escaped incidents and the runbooks whose links must resolve. [metrics.py](metrics.py) validates it (`python3 -B scripts/factory/metrics.py validate`) and turns `gh api` workflow runs into the weekly review (`summarize`). Both are offline and use only the standard library. [test_metrics.py](test_metrics.py) runs with the other factory tests in `./scripts/verify` and in CI. See [docs/OPERATIONS.md](../../docs/OPERATIONS.md).

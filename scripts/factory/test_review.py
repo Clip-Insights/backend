@@ -6,10 +6,23 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import chdir
 from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
+
+try:
+    from contextlib import chdir
+except ImportError:
+    from contextlib import contextmanager
+
+    @contextmanager
+    def chdir(path):
+        previous = os.getcwd()
+        os.chdir(path)
+        try:
+            yield
+        finally:
+            os.chdir(previous)
 
 import ai_review as ai
 import review

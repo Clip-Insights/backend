@@ -8,6 +8,10 @@
 /.cockroach-image         @zubayr-ahmad
 /docs/VALIDATION.md       @zubayr-ahmad
 /docs/RELEASE.md          @zubayr-ahmad @anaswaleedtahir
+# Runbooks and L3 governance: release approvers review them.
+/AGENTS.md                @zubayr-ahmad @anaswaleedtahir
+/docs/OPERATIONS.md       @zubayr-ahmad @anaswaleedtahir
+/scripts/factory/governance.json @zubayr-ahmad @anaswaleedtahir
 /Dockerfile               @zubayr-ahmad
 # These keep tests away from the production database.
 /conftest.py              @zubayr-ahmad @anaswaleedtahir

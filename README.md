@@ -35,37 +35,44 @@ Language-model providers are configurable, including Fireworks AI and Google Gem
 
 ## Run locally
 
-See the [validation baseline](docs/VALIDATION.md) for exact tool versions, safe checks, review ownership and deployment evidence.
-
-Use Python 3.13.18 and uv 0.13.15. Follow the [development guide](./docs/DEVELOPMENT.md) and verify that the database target is local before applying migrations.
+You need Python 3.13.18, uv 0.13.15, prek 0.6.1 and Docker, OrbStack or Podman on macOS or Linux. The [development guide](./docs/DEVELOPMENT.md#prerequisites) shows how to select those versions. No production credentials are needed to build, verify or test.
 
 ```bash
-uv sync --locked
+uv tool install prek==0.6.1   # once per machine
+./scripts/bootstrap           # once per clone: locked dependencies, test image, Git hooks
+./scripts/verify              # every check CI runs
+```
+
+[`./scripts/bootstrap`](./scripts/bootstrap) installs the locked dependencies, builds the isolated test image and registers the hooks. [`./scripts/verify`](./scripts/verify) gives the same verdict as the `backend-verify` job in CI. [`./scripts/test-backend`](./scripts/test-backend) runs pytest in a container with no network against a throwaway database. **Never run plain `pytest`**: it and `manage.py test` refuse to start, because `.env` may point at the hosted cluster.
+
+To run the server, create `.env` as the [development guide](./docs/DEVELOPMENT.md) describes, confirm that `DATABASE_HOST` is local, then:
+
+```bash
 uv run python manage.py migrate
 uv run python manage.py runserver
 ```
-
-Run the tests with `./scripts/test-backend`, never plain `pytest`. It runs them in a container with no network against a throwaway database. Plain `pytest` and `manage.py test` refuse to start, because `.env` may point at the hosted cluster. See [docs/VALIDATION.md](docs/VALIDATION.md).
 
 ## Local checks
 
 `./scripts/verify` runs every check. Git hooks run it on your machine through [prek](https://prek.j178.dev), and GitHub Actions runs it on every pull request.
 
-```bash
-uv tool install prek==0.6.1   # once per machine
-./scripts/bootstrap           # once per clone: dependencies, test image, hooks
-```
-
 | When | What runs |
 | --- | --- |
-| On commit | Ruff on staged files (syntax errors and undefined names only) |
-| On push | `./scripts/verify`: Ruff, Django system checks, migration drift and the whole test suite in the isolated container |
+| On commit | Private keys, conflict markers, files over 1 MB, then Ruff and mypy when Python files are staged |
+| On push | `./scripts/verify`: hygiene hooks, Ruff, mypy, the release and factory tests, then Django system checks, migration drift and the whole test suite in the isolated container |
 
-Every commit is also checked for private keys, merge conflict markers and files over 1 MB. To run everything by hand, use `prek run --all-files` and `prek run --all-files --stage pre-push`.
+To run everything by hand, use `prek run --all-files` and `prek run --all-files --stage pre-push`. [docs/VALIDATION.md](docs/VALIDATION.md) explains each check and its recovery, and [the common failures table](./docs/DEVELOPMENT.md#common-failures) lists exact messages and fixes.
 
+## Releases and operations
+
+- [Release evidence and recovery](./docs/RELEASE.md): which checks run where, release evidence and the Cloud Run rollback drill.
+- [Operating the checks](./docs/OPERATIONS.md): weekly metrics review, exceptions, intermittent tests, dependency updates and escaped incidents.
+- Contracts shared with the clients: [chat stream](./contracts/chat/v1/README.md), [HTTP examples](./contracts/http/v1/README.md) and [OpenAPI](./contracts/openapi/README.md).
+
+Release approvers are `@anaswaleedtahir` and `@zubayr-ahmad` (confirmed 21 December 2026), and the verification contact is `@zubayr-ahmad`. [CODEOWNERS](./.github/CODEOWNERS) lists the reviewers for verification, contracts and runbooks. Scheduled live checks make no paid calls.
 
 ## Explore further
 
-[Detailed architecture](./ARCHITECTURE.md) · [Configuration and verification](./docs/DEVELOPMENT.md) · [Contributing](./AGENTS.md)
+[Detailed architecture](./ARCHITECTURE.md) · [Configuration and verification](./docs/DEVELOPMENT.md) · [Validation](./docs/VALIDATION.md) · [Contributing](./AGENTS.md)
 
 Part of [Clip Insights](https://github.com/Clip-Insights): [Chrome extension](https://github.com/Clip-Insights/chrome-extension) · [web app](https://github.com/Clip-Insights/web-app) · [public website](https://github.com/Clip-Insights/main-site).
