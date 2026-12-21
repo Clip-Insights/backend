@@ -33,6 +33,7 @@ Requires `backend/.env` (see `.env` keys in `core/settings.py` and `integrations
 - **Django ORM DB is fixed** (CockroachDB/Postgres). Only the **vector store** layer is swappable.
 - **Minimal diff** — no plugin frameworks, no new dependencies unless necessary. Reuse existing patterns.
 - **App labels preserved** — `files` uses `label="userspace"`, `videos` uses `label="textutils"` for migration history.
+- **Schema migrations must be backwards-compatible (I3)** — never edit or delete applied migrations; add new columns nullable or with `db_default`, and drop or rename columns via expand/contract (`SeparateDatabaseAndState` first, drop in a later change). Verified against the base revision (`origin/main` merge base, or `CLIP_CONTRACT_BASE` in CI) by `./scripts/verify` (see `docs/VALIDATION.md`).
 
 ## Key entry points
 
