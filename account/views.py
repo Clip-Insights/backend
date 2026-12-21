@@ -6,7 +6,12 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from rest_framework.permissions import IsAuthenticated
 from rest_framework_simplejwt.tokens import RefreshToken, TokenError
-from core.api_schema import FieldErrorsSerializer, WrappedDetailErrorSerializer
+from core.api_schema import (
+    LoginBadRequestSerializer,
+    LoginUnauthorizedSerializer,
+    NonFieldErrorsSerializer,
+    WrappedDetailErrorSerializer,
+)
 from .renderers import UserRenderer
 from .serializers import (
     LoginResponseSerializer,
@@ -93,12 +98,13 @@ class UserLoginView(APIView):
         request=UserLoginSerializer,
         responses={
             200: LoginResponseSerializer,
-            400: FieldErrorsSerializer,
-            401: FieldErrorsSerializer,
-            403: FieldErrorsSerializer,
+            400: LoginBadRequestSerializer,
+            401: LoginUnauthorizedSerializer,
+            403: NonFieldErrorsSerializer,
         },
-        description="401: wrong email or password. 403: the email is not verified yet "
-        "(production only). Both carry the message in `errors.non_field_errors[0]`.",
+        description="400: invalid fields (`errors.<field>`) or an unparseable body (`errors.detail`). "
+        "401: wrong email or password (`errors.non_field_errors[0]`), or a rejected Authorization "
+        "header (`errors.detail`). 403: the email is not verified yet (production only).",
     )
     def post(self, request, format=None):
         serializer = UserLoginSerializer(data=request.data)

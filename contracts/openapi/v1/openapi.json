@@ -77,6 +77,16 @@
         ],
         "type": "object"
       },
+      "LoginBadRequest": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/FieldErrors"
+          },
+          {
+            "$ref": "#/components/schemas/WrappedDetailError"
+          }
+        ]
+      },
       "LoginResponse": {
         "properties": {
           "msg": {
@@ -91,6 +101,16 @@
           "token"
         ],
         "type": "object"
+      },
+      "LoginUnauthorized": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/NonFieldErrors"
+          },
+          {
+            "$ref": "#/components/schemas/WrappedDetailError"
+          }
+        ]
       },
       "MyPlanResponse": {
         "properties": {
@@ -107,7 +127,35 @@
         ],
         "type": "object"
       },
+      "NonFieldErrorList": {
+        "properties": {
+          "non_field_errors": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "non_field_errors"
+        ],
+        "type": "object"
+      },
+      "NonFieldErrors": {
+        "description": "A request-level refusal on account routes: {\"errors\": {\"non_field_errors\": [\"message\", ...]}}.",
+        "properties": {
+          "errors": {
+            "$ref": "#/components/schemas/NonFieldErrorList"
+          }
+        },
+        "required": [
+          "errors"
+        ],
+        "type": "object"
+      },
       "Plan": {
+        "description": "Output only. Every field is always emitted, so mark each one required: the OpenAPI\ndocument would otherwise inherit the model defaults as optional fields.",
         "properties": {
           "cloud_sync": {
             "description": "Sync extension notes, screenshots, summaries and key points to the server",
@@ -187,9 +235,20 @@
           }
         },
         "required": [
+          "cloud_sync",
+          "daily_chat_messages",
+          "daily_summaries",
+          "description",
+          "max_chat_query_chars",
+          "max_file_size_mb",
+          "max_note_chars",
+          "max_notes_per_video",
+          "max_screenshots_per_video",
           "monthly_price_usd",
           "name",
-          "slug"
+          "slug",
+          "storage_limit_mb",
+          "transcript_token_budget"
         ],
         "type": "object"
       },
@@ -468,7 +527,7 @@
     },
     "/api/account/login/": {
       "post": {
-        "description": "401: wrong email or password. 403: the email is not verified yet (production only). Both carry the message in `errors.non_field_errors[0]`.",
+        "description": "400: invalid fields (`errors.<field>`) or an unparseable body (`errors.detail`). 401: wrong email or password (`errors.non_field_errors[0]`), or a rejected Authorization header (`errors.detail`). 403: the email is not verified yet (production only).",
         "operationId": "account_login_create",
         "requestBody": {
           "content": {
@@ -505,7 +564,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FieldErrors"
+                  "$ref": "#/components/schemas/LoginBadRequest"
                 }
               }
             },
@@ -515,7 +574,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FieldErrors"
+                  "$ref": "#/components/schemas/LoginUnauthorized"
                 }
               }
             },
@@ -525,7 +584,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FieldErrors"
+                  "$ref": "#/components/schemas/NonFieldErrors"
                 }
               }
             },

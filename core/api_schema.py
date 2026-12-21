@@ -6,6 +6,7 @@ so documenting a body cannot change it. tests/contracts/test_openapi.py checks
 the recorded K1 bodies (contracts/http/v1/) against the generated schema, which
 keeps these descriptions honest.
 """
+from drf_spectacular.utils import PolymorphicProxySerializer
 from rest_framework import serializers
 
 
@@ -25,6 +26,16 @@ class WrappedDetailErrorSerializer(serializers.Serializer):
     errors = WrappedDetailSerializer()
 
 
+class NonFieldErrorListSerializer(serializers.Serializer):
+    non_field_errors = serializers.ListField(child=serializers.CharField(), min_length=1)
+
+
+class NonFieldErrorsSerializer(serializers.Serializer):
+    """A request-level refusal on account routes: {"errors": {"non_field_errors": ["message", ...]}}."""
+
+    errors = NonFieldErrorListSerializer()
+
+
 class FieldErrorsSerializer(serializers.Serializer):
     """Validation and login errors on account routes.
 
@@ -33,3 +44,19 @@ class FieldErrorsSerializer(serializers.Serializer):
     """
 
     errors = serializers.DictField(child=serializers.ListField(child=serializers.CharField()))
+
+
+# Login errors come in more than one shape. UserRenderer wraps any DRF error, so a
+# malformed body (400) or a rejected Authorization header (401, checked before the
+# view runs) arrives as {"errors": {"detail": ..., ...}}, while the view's own
+# refusals carry field or non-field messages.
+LoginBadRequestSerializer = PolymorphicProxySerializer(
+    component_name="LoginBadRequest",
+    serializers=[FieldErrorsSerializer, WrappedDetailErrorSerializer],
+    resource_type_field_name=None,
+)
+LoginUnauthorizedSerializer = PolymorphicProxySerializer(
+    component_name="LoginUnauthorized",
+    serializers=[NonFieldErrorsSerializer, WrappedDetailErrorSerializer],
+    resource_type_field_name=None,
+)

@@ -18,11 +18,15 @@ LIMIT_FIELDS = [
 
 
 class PlanSerializer(serializers.ModelSerializer):
+    """Output only. Every field is always emitted, so mark each one required: the OpenAPI
+    document would otherwise inherit the model defaults as optional fields."""
+
     monthly_price_usd = serializers.FloatField()
 
     class Meta:
         model = Plan
         fields = ["slug", "name", "description", "monthly_price_usd", *LIMIT_FIELDS]
+        extra_kwargs = {field: {"required": True} for field in fields}
 
 
 # Response envelopes for the OpenAPI document. The views build these bodies by hand

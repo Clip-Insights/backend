@@ -22,7 +22,8 @@ from pathlib import Path
 
 import pytest
 from django.urls import URLPattern, URLResolver, get_resolver
-from openapi_schema_validator import OAS30Validator
+from openapi_schema_validator import OAS30ReadValidator
+from rest_framework.test import APIClient
 
 from core.openapi import SCHEMA_PATH, build_schema, render
 
@@ -74,8 +75,12 @@ def test_generation_is_deterministic(schema):
 
 
 def _django_api_operations() -> set[str]:
-    """Every (method, path) Django routes under /api/, independent of drf-spectacular."""
+    """Every (method, path) Django routes under /api/, independent of drf-spectacular.
+
+    A non-DRF view under /api/ would be invisible to drf-spectacular, so it fails here.
+    """
     found: set[str] = set()
+    unrecognized: list[str] = []
 
     def walk(patterns, prefix):
         for pattern in patterns:
@@ -83,8 +88,11 @@ def _django_api_operations() -> set[str]:
                 walk(pattern.url_patterns, prefix + str(pattern.pattern))
             elif isinstance(pattern, URLPattern):
                 route = prefix + str(pattern.pattern)
+                if not route.startswith("api/"):
+                    continue
                 view = getattr(pattern.callback, "cls", None)
-                if view is None or not route.startswith("api/"):
+                if view is None:
+                    unrecognized.append(route)
                     continue
                 path = "/" + re.sub(r"<(?:\w+:)?(\w+)>", r"{\1}", route)
                 for method in ("get", "put", "post", "patch", "delete"):
@@ -92,6 +100,7 @@ def _django_api_operations() -> set[str]:
                         found.add(f"{method.upper()} {path}")
 
     walk(get_resolver().url_patterns, "")
+    assert unrecognized == [], f"/api/ routes that are not DRF views, so cannot be documented: {unrecognized}"
     return found
 
 
@@ -160,7 +169,8 @@ def _validator(schema, operation_key, status):
         return None
     body_schema = response["content"]["application/json"]["schema"]
     document = {**body_schema, "components": schema["components"]}
-    return OAS30Validator(document, format_checker=OAS30Validator.FORMAT_CHECKER)
+    # Read validator: response bodies must carry their required readOnly fields too.
+    return OAS30ReadValidator(document, format_checker=OAS30ReadValidator.FORMAT_CHECKER)
 
 
 def _modeled_k1():
@@ -201,6 +211,76 @@ def test_every_invalid_type_sample_is_rejected(schema):
             )
             checked += 1
     assert checked >= 15, f"only {checked} invalid samples were checked"
+
+
+def _key_paths(body, prefix=()):
+    """Paths to every object key in a body, descending into the first list item."""
+    if isinstance(body, dict):
+        for key, value in body.items():
+            yield (*prefix, key)
+            yield from _key_paths(value, (*prefix, key))
+    elif isinstance(body, list) and body:
+        yield from _key_paths(body[0], (*prefix, 0))
+
+
+def _without(body, path):
+    trimmed = copy.deepcopy(body)
+    parent = trimmed
+    for step in path[:-1]:
+        parent = parent[step]
+    del parent[path[-1]]
+    return trimmed
+
+
+def test_every_key_the_server_sends_is_required(schema):
+    """Removing any key from a recorded success body must break the schema: the views
+    always emit every documented field, so none may be optional."""
+    checked = 0
+    for key, operation in _modeled_k1():
+        success = operation["success"]
+        validator = _validator(schema, key, success["status"])
+        for path in _key_paths(success["body"]):
+            assert not validator.is_valid(_without(success["body"], path)), (
+                f"{operation['id']}: `{'.'.join(map(str, path))}` is optional in the schema"
+            )
+            checked += 1
+    assert checked >= 40, f"only {checked} keys were checked"
+
+
+def _login_validator(schema, status):
+    return _validator(schema, "POST /api/account/login/", status)
+
+
+def test_real_login_error_shapes_match_the_schema(schema):
+    """Errors raised before or around the view, which K1 does not record."""
+    client = APIClient()
+    url = "/api/account/login/"
+    malformed = client.post(url, data="{", content_type="application/json")
+    bad_token = client.post(
+        url,
+        {"email": "contract.user@example.test", "password": "x"},
+        format="json",
+        HTTP_AUTHORIZATION="Bearer not-a-token",
+    )
+    profile = APIClient().get("/api/account/profile/", HTTP_AUTHORIZATION="Bearer not-a-token")
+    cases = [
+        ("malformed JSON", malformed, 400, _login_validator(schema, 400)),
+        ("rejected bearer token", bad_token, 401, _login_validator(schema, 401)),
+        ("profile with a rejected token", profile, 401, _validator(schema, "GET /api/account/profile/", 401)),
+    ]
+    for name, response, status, validator in cases:
+        assert response.status_code == status, (name, response.status_code, response.content)
+        body = json.loads(response.content)
+        errors = [error.message for error in validator.iter_errors(body)]
+        assert errors == [], f"{name}: {body} -> {errors}"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"errors": {}}, {"errors": {"non_field_errors": []}}, {"errors": {"email": ["Enter a valid email address."]}}],
+)
+def test_login_refusal_must_carry_a_non_field_message(schema, body):
+    assert not _login_validator(schema, 403).is_valid(body)
 
 
 # 4. Compatibility with supported releases
@@ -257,6 +337,9 @@ def test_candidate_is_compatible_with_every_supported_release(schema, tmp_path):
 def test_release_manifest_in_this_change_is_consistent():
     """Baselines a change adds must be well-formed; they take effect once merged."""
     releases = json.loads((RELEASES / "manifest.json").read_text(encoding="utf-8"))["releases"]
+    # Once merged, this manifest becomes the base of every later change; an empty one
+    # would fail them all, including a change that restores it.
+    assert releases, "releases/manifest.json must list at least one supported release"
     assert len({release["id"] for release in releases}) == len(releases)
     for release in releases:
         assert _sha256(RELEASES / release["schema"]) == release["sha256"], release["id"]
