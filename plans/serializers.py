@@ -23,3 +23,32 @@ class PlanSerializer(serializers.ModelSerializer):
     class Meta:
         model = Plan
         fields = ["slug", "name", "description", "monthly_price_usd", *LIMIT_FIELDS]
+
+
+# Response envelopes for the OpenAPI document. The views build these bodies by hand
+# (usage counters keep Python's `+00:00` timestamps), so these never render one.
+
+
+class PlanListResponseSerializer(serializers.Serializer):
+    plans = PlanSerializer(many=True)
+
+
+class UsageCounterSerializer(serializers.Serializer):
+    used = serializers.IntegerField(min_value=0)
+    limit = serializers.IntegerField(min_value=0)
+    remaining = serializers.IntegerField(min_value=0, help_text="max(0, limit - used)")
+    resets_at = serializers.DateTimeField(
+        allow_null=True,
+        help_text="UTC ISO-8601 (`+00:00`) moment the oldest counted use leaves the rolling "
+        "24-hour window; null when nothing is counted.",
+    )
+
+
+class UsageSerializer(serializers.Serializer):
+    summary = UsageCounterSerializer()
+    chat = UsageCounterSerializer()
+
+
+class MyPlanResponseSerializer(serializers.Serializer):
+    plan = PlanSerializer()
+    usage = UsageSerializer()

@@ -1,3 +1,4 @@
+from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -5,8 +6,10 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from rest_framework.permissions import IsAuthenticated
 from rest_framework_simplejwt.tokens import RefreshToken, TokenError
+from core.api_schema import FieldErrorsSerializer, WrappedDetailErrorSerializer
 from .renderers import UserRenderer
 from .serializers import (
+    LoginResponseSerializer,
     UserLoginSerializer,
     UserProfileSerializer,
     UserProfileUpdateSerializer,
@@ -85,6 +88,18 @@ class UserRegistrationView(APIView):
 class UserLoginView(APIView):
     renderer_classes = [UserRenderer]
 
+    @extend_schema(
+        auth=[],
+        request=UserLoginSerializer,
+        responses={
+            200: LoginResponseSerializer,
+            400: FieldErrorsSerializer,
+            401: FieldErrorsSerializer,
+            403: FieldErrorsSerializer,
+        },
+        description="401: wrong email or password. 403: the email is not verified yet "
+        "(production only). Both carry the message in `errors.non_field_errors[0]`.",
+    )
     def post(self, request, format=None):
         serializer = UserLoginSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -133,6 +148,7 @@ class UserProfileView(APIView):
     renderer_classes = [UserRenderer]
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(responses={200: UserProfileSerializer, 401: WrappedDetailErrorSerializer})
     def get(self, request, format=None):
         serializer = UserProfileSerializer(request.user)
         return Response(serializer.data, status=status.HTTP_200_OK)

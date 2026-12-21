@@ -66,6 +66,7 @@ INSTALLED_APPS = [
     "rest_framework",
     "rest_framework_simplejwt",
     "rest_framework_simplejwt.token_blacklist",
+    "drf_spectacular",
     "core.apps.CoreConfig",
     "files.apps.FilesConfig",
     "videos.apps.VideosConfig",
@@ -234,6 +235,21 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
         "rest_framework_simplejwt.authentication.JWTAuthentication",
     ),
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+}
+
+# OpenAPI document checked in at contracts/openapi/ (see core/openapi.py). It is
+# generated offline by the test suite; no schema URL is served.
+SPECTACULAR_SETTINGS = {
+    "TITLE": "Clip Insights API",
+    "VERSION": "1",
+    "SERVE_INCLUDE_SCHEMA": False,
+    # Separate request and response components, so read-only fields are required in
+    # responses without being demanded from callers.
+    "COMPONENT_SPLIT_REQUEST": True,
+    "SCHEMA_PATH_PREFIX": r"/api/",
+    "SORT_OPERATIONS": True,
+    "SORT_OPERATION_PARAMETERS": True,
 }
 
 # Per-user request rates for throttled views (plans/throttling.py). Format

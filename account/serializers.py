@@ -141,3 +141,17 @@ class UserPasswordResetSerializer(serializers.Serializer):
         except DjangoUnicodeDecodeError as identifier:
             PasswordResetTokenGenerator().check_token(user, token)
             raise serializers.ValidationError("Token is not Valid or Expired")
+
+
+
+# Response envelopes for the OpenAPI document; the login view builds its body by hand.
+
+
+class TokenPairSerializer(serializers.Serializer):
+    refresh = serializers.CharField()
+    access = serializers.CharField()
+
+
+class LoginResponseSerializer(serializers.Serializer):
+    token = TokenPairSerializer()
+    msg = serializers.CharField()

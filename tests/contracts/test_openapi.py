@@ -1,0 +1,320 @@
+"""K2: the OpenAPI document, its coverage, and compatibility with supported releases.
+
+1. The tracked document equals a fresh generation (no stale snapshot).
+2. Every API operation Django routes is either modeled or explicitly pending.
+3. Recorded K1 bodies (contracts/http/v1/, which the K1 tests tie to real
+   responses) validate against the schema of every modeled operation, and every
+   synthetic `invalid_type` body is rejected.
+4. The schema generated from the code under test has no breaking change against
+   each supported release baseline. Baselines come from the base revision
+   (copied in by ./scripts/test-backend), never from the files under test, so a
+   change that edits a serializer and the snapshot together still fails.
+5. The oasdiff rule set catches a removed required property, a changed type and
+   a response field that became nullable, and accepts an additive field.
+"""
+import copy
+import hashlib
+import json
+import re
+import subprocess
+import warnings
+from pathlib import Path
+
+import pytest
+from django.urls import URLPattern, URLResolver, get_resolver
+from openapi_schema_validator import OAS30Validator
+
+from core.openapi import SCHEMA_PATH, build_schema, render
+
+ROOT = Path(__file__).resolve().parents[2]
+CONTRACTS = ROOT / "contracts"
+COVERAGE = CONTRACTS / "openapi" / "v1" / "coverage.json"
+RELEASES = CONTRACTS / "openapi" / "releases"
+BASE = ROOT / ".contract-base"
+K1 = CONTRACTS / "http" / "v1"
+OASDIFF = "oasdiff"
+
+# Recorded K1 statuses that the schema leaves undocumented on purpose: DRF's
+# generic 405 body is the same on every route and no client parses it.
+UNDOCUMENTED_STATUSES = {("plans_list", 405), ("billing_catalog", 405)}
+
+
+@pytest.fixture(scope="module")
+def schema():
+    return build_schema()
+
+
+def _operations(schema):
+    for path, item in schema["paths"].items():
+        for method, operation in item.items():
+            if method in {"get", "put", "post", "patch", "delete"}:
+                yield f"{method.upper()} {path}", operation
+
+
+def _coverage():
+    return json.loads(COVERAGE.read_text(encoding="utf-8"))
+
+
+# 1. Snapshot
+
+
+def test_tracked_document_matches_generated_schema(schema):
+    tracked = (ROOT / SCHEMA_PATH).read_text(encoding="utf-8")
+    assert tracked == render(schema), (
+        f"{SCHEMA_PATH} is stale. Regenerate it with ./scripts/test-backend --export-openapi "
+        "and review the diff."
+    )
+
+
+def test_generation_is_deterministic(schema):
+    assert render(build_schema()) == render(schema)
+
+
+# 2. Coverage
+
+
+def _django_api_operations() -> set[str]:
+    """Every (method, path) Django routes under /api/, independent of drf-spectacular."""
+    found: set[str] = set()
+
+    def walk(patterns, prefix):
+        for pattern in patterns:
+            if isinstance(pattern, URLResolver):
+                walk(pattern.url_patterns, prefix + str(pattern.pattern))
+            elif isinstance(pattern, URLPattern):
+                route = prefix + str(pattern.pattern)
+                view = getattr(pattern.callback, "cls", None)
+                if view is None or not route.startswith("api/"):
+                    continue
+                path = "/" + re.sub(r"<(?:\w+:)?(\w+)>", r"{\1}", route)
+                for method in ("get", "put", "post", "patch", "delete"):
+                    if hasattr(view, method):
+                        found.add(f"{method.upper()} {path}")
+
+    walk(get_resolver().url_patterns, "")
+    return found
+
+
+def test_schema_documents_every_routed_api_operation(schema):
+    documented = {key for key, _ in _operations(schema)}
+    routed = _django_api_operations()
+    assert routed, "found no /api/ routes; the route walk is broken"
+    assert sorted(routed - documented) == [], "routed but missing from the OpenAPI document"
+    assert sorted(documented - routed) == [], "documented but not routed"
+
+
+def test_every_operation_is_modeled_or_explicitly_pending(schema):
+    coverage = _coverage()
+    modeled, pending = set(coverage["modeled"]), set(coverage["pending"])
+    documented = {key for key, _ in _operations(schema)}
+    assert sorted(modeled & pending) == [], "an operation cannot be both modeled and pending"
+    assert sorted(documented - modeled - pending) == [], (
+        "new operation: model it, or add it to `pending` in coverage.json with a reason"
+    )
+    assert sorted((modeled | pending) - documented) == [], "coverage.json lists an unknown operation"
+    assert all(reason.strip() for reason in coverage["pending"].values())
+
+
+def test_modeled_operations_document_every_response_body(schema):
+    operations = dict(_operations(schema))
+    for key in _coverage()["modeled"]:
+        for status, response in operations[key]["responses"].items():
+            content = response.get("content", {}).get("application/json", {})
+            assert content.get("schema"), f"{key} {status} has no response schema"
+
+
+def test_k1_legacy_aliases_stay_documented(schema):
+    documented = {key for key, _ in _operations(schema)}
+    for operation in _k1_operations():
+        for alias in operation["routes"]["legacy_aliases"]:
+            assert f"{operation['method']} {alias}" in documented, (
+                f"{operation['id']}: legacy route {alias} is gone; installed clients still call it"
+            )
+
+
+# 3. Recorded bodies against the schema
+
+
+def _k1_operations():
+    for path in sorted(K1.glob("*.json")):
+        if path.name != "manifest.json":
+            yield from json.loads(path.read_text(encoding="utf-8"))["operations"]
+
+
+def _samples(operation):
+    """(label, status, body) for every recorded body the server can produce."""
+    for section in ("success", "null", "extra_field"):
+        sample = operation.get(section)
+        if sample and "body" in sample:
+            yield section, sample["status"], sample["body"]
+    for group in ("error", "variants"):
+        for name, sample in (operation.get(group) or {}).items():
+            if "body" in sample:
+                yield f"{group}.{name}", sample["status"], sample["body"]
+
+
+def _validator(schema, operation_key, status):
+    operation = dict(_operations(schema))[operation_key]
+    response = operation["responses"].get(str(status))
+    if response is None:
+        return None
+    body_schema = response["content"]["application/json"]["schema"]
+    document = {**body_schema, "components": schema["components"]}
+    return OAS30Validator(document, format_checker=OAS30Validator.FORMAT_CHECKER)
+
+
+def _modeled_k1():
+    by_id = {operation["id"]: operation for operation in _k1_operations()}
+    for key, k1_id in sorted(_coverage()["modeled"].items()):
+        yield key, by_id[k1_id]
+
+
+def test_modeled_operations_match_their_k1_routes():
+    for key, operation in _modeled_k1():
+        assert key == f"{operation['method']} {operation['routes']['canonical']}"
+
+
+def test_recorded_bodies_validate_against_the_schema(schema):
+    checked = 0
+    for key, operation in _modeled_k1():
+        for label, status, body in _samples(operation):
+            validator = _validator(schema, key, status)
+            if validator is None:
+                assert (operation["id"], status) in UNDOCUMENTED_STATUSES, (
+                    f"{operation['id']} {label}: status {status} is not documented"
+                )
+                continue
+            errors = [error.message for error in validator.iter_errors(body)]
+            assert errors == [], f"{operation['id']} {label} ({status}): {errors}"
+            checked += 1
+    assert checked >= 20, f"only {checked} recorded bodies were checked"
+
+
+def test_every_invalid_type_sample_is_rejected(schema):
+    checked = 0
+    for key, operation in _modeled_k1():
+        for name, sample in operation["invalid_type"].items():
+            validator = _validator(schema, key, sample["status"])
+            assert validator is not None, f"{operation['id']} {name}: undocumented status"
+            assert not validator.is_valid(sample["body"]), (
+                f"{operation['id']} invalid_type.{name} passed the schema: {sample['violations']}"
+            )
+            checked += 1
+    assert checked >= 15, f"only {checked} invalid samples were checked"
+
+
+# 4. Compatibility with supported releases
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def breaking_changes(baseline: Path, candidate: Path) -> subprocess.CompletedProcess:
+    """oasdiff's breaking-change check; a non-zero exit means at least one error-level change."""
+    return subprocess.run(
+        [OASDIFF, "breaking", str(baseline), str(candidate), "--fail-on", "ERR", "--format", "text"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+
+def _release_source() -> tuple[Path, str]:
+    revision = BASE / "REVISION"
+    assert revision.is_file(), (
+        "No base revision for the API compatibility check. Run `git fetch origin main` "
+        "(the base is the merge base with origin/main) or set CLIP_CONTRACT_BASE."
+    )
+    sha = revision.read_text().strip()
+    if (BASE / "contracts" / "openapi").is_dir():
+        return BASE / "contracts" / "openapi" / "releases", f"base revision {sha[:12]}"
+    # Only the change that introduces contracts/openapi/ has no baselines to inherit.
+    warnings.warn(f"Base {sha[:12]} predates contracts/openapi/; checking this change's own baselines.")
+    return RELEASES, "this change (bootstrap)"
+
+
+def test_candidate_is_compatible_with_every_supported_release(schema, tmp_path):
+    releases_dir, source = _release_source()
+    manifest = releases_dir / "manifest.json"
+    assert manifest.is_file(), f"{source} has contracts/openapi/ but no releases/manifest.json"
+    releases = json.loads(manifest.read_text(encoding="utf-8"))["releases"]
+    assert releases, f"{source} lists no supported releases"
+
+    candidate = tmp_path / "candidate.json"
+    candidate.write_text(render(schema), encoding="utf-8")
+    failures = []
+    for release in releases:
+        baseline = releases_dir / release["schema"]
+        assert baseline.is_file(), f"release {release['id']}: baseline {release['schema']} is missing"
+        assert _sha256(baseline) == release["sha256"], f"release {release['id']}: baseline digest mismatch"
+        result = breaking_changes(baseline, candidate)
+        if result.returncode != 0:
+            failures.append(f"release {release['id']} ({source}):\n{result.stdout}{result.stderr}")
+    assert failures == [], "\n\n".join(failures)
+
+
+def test_release_manifest_in_this_change_is_consistent():
+    """Baselines a change adds must be well-formed; they take effect once merged."""
+    releases = json.loads((RELEASES / "manifest.json").read_text(encoding="utf-8"))["releases"]
+    assert len({release["id"] for release in releases}) == len(releases)
+    for release in releases:
+        assert _sha256(RELEASES / release["schema"]) == release["sha256"], release["id"]
+
+
+# 5. The rule set itself
+
+
+def _component(document, name):
+    return document["components"]["schemas"][name]
+
+
+def _mutations():
+    def remove_required_property(document):
+        counter = _component(document, "UsageCounter")
+        del counter["properties"]["remaining"]
+        counter["required"].remove("remaining")
+
+    def wrong_primitive(document):
+        _component(document, "UsageCounter")["properties"]["used"] = {"type": "string"}
+
+    def became_nullable(document):
+        _component(document, "Plan")["properties"]["slug"]["nullable"] = True
+
+    # name -> (mutation, the oasdiff rule that must report it)
+    return {
+        "removed required property": (remove_required_property, "response-required-property-removed"),
+        "wrong primitive": (wrong_primitive, "response-property-type-changed"),
+        "changed nullability": (became_nullable, "response-property-became-nullable"),
+    }
+
+
+@pytest.mark.parametrize("name", sorted(_mutations()))
+def test_breaking_mutations_fail_even_with_an_updated_snapshot(schema, tmp_path, name):
+    baseline = tmp_path / "release.json"
+    baseline.write_text(render(schema), encoding="utf-8")
+    mutate, rule = _mutations()[name]
+    mutated = copy.deepcopy(schema)
+    mutate(mutated)
+    # The change ships the edited serializer and a regenerated snapshot together:
+    # the snapshot check is satisfied, so only the release comparison can catch it.
+    snapshot = tmp_path / "snapshot.json"
+    snapshot.write_text(render(mutated), encoding="utf-8")
+    assert snapshot.read_text(encoding="utf-8") == render(mutated)
+    result = breaking_changes(baseline, snapshot)
+    assert result.returncode != 0, f"oasdiff accepted: {name}\n{result.stdout}"
+    assert f"error\t[{rule}]" in result.stdout, result.stdout
+
+
+def test_additive_response_field_is_compatible(schema, tmp_path):
+    baseline = tmp_path / "release.json"
+    baseline.write_text(render(schema), encoding="utf-8")
+    extended = copy.deepcopy(schema)
+    counter = _component(extended, "UsageCounter")
+    counter["properties"]["available"] = {"type": "integer", "minimum": 0}
+    counter["required"].append("available")
+    candidate = tmp_path / "candidate.json"
+    candidate.write_text(render(extended), encoding="utf-8")
+    result = breaking_changes(baseline, candidate)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "No breaking changes" in result.stdout, result.stdout

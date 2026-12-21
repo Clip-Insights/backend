@@ -14,6 +14,11 @@ for arg in "$@"; do
   esac
 done
 report_dir=''
+export_tmp=''
+if [[ ${1:-} == --export-openapi && $# -ne 1 ]]; then
+  echo 'Usage: ./scripts/test-backend --export-openapi' >&2
+  exit 2
+fi
 if [[ ${1:-} == --verify && -n ${CLIP_TEST_REPORT_DIR:-} ]]; then
   report_dir=$(realpath -m -- "$CLIP_TEST_REPORT_DIR")
   if [[ $report_dir/ == "$(pwd -P)"/* ]]; then
@@ -27,7 +32,7 @@ report_tmp=''
 cleanup() {
   "$engine" rm -f "$name" >/dev/null 2>&1 || true
   local dir
-  for dir in "$tmp" ${report_tmp:+"$report_tmp"}; do
+  for dir in "$tmp" ${report_tmp:+"$report_tmp"} ${export_tmp:+"$export_tmp"}; do
     rm -rf "$dir" 2>/dev/null && continue
     # A rootful engine (Docker in CI) leaves root-owned bytecode, logs and reports
     # in the mounted copy. Empty it from inside a container, then remove it.
@@ -51,7 +56,23 @@ fi
 # Exclude local settings, analytics keys and Git metadata.
 git ls-files --cached --others --exclude-standard -z -- '*.py' '*.html' pyproject.toml contracts |
   tar --null -T - -cf - | tar -xf - -C "$tmp"
+# API compatibility baselines (tests/contracts/test_openapi.py) come from the base
+# revision, never from the files under test, so a PR cannot rewrite the release it
+# is checked against. CI sets CLIP_CONTRACT_BASE; locally it is the merge base with
+# origin/main. Without a base, the compatibility test fails and says why.
+base=${CLIP_CONTRACT_BASE:-$(git merge-base HEAD origin/main 2>/dev/null || true)}
+mkdir -p "$tmp/.contract-base"
+if [[ -n $base ]] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+  git rev-parse "$base^{commit}" > "$tmp/.contract-base/REVISION"
+  if git cat-file -e "$base:contracts/openapi" 2>/dev/null; then
+    git archive "$base" contracts/openapi | tar -xf - -C "$tmp/.contract-base"
+  fi
+fi
 mounts=(-v "$tmp:/suite:Z")
+if [[ ${1:-} == --export-openapi ]]; then
+  export_tmp=$(mktemp -d)
+  mounts+=(-v "$export_tmp:/export:Z")
+fi
 if [[ -n $report_dir ]]; then
   # A directory of our own is mounted, so the caller's directory is never relabelled.
   report_tmp=$(mktemp -d)
@@ -65,5 +86,10 @@ if [[ -n $report_dir && -f $report_tmp/junit.xml ]]; then
     echo "Could not copy the JUnit report to $report_dir" >&2
     (( status )) || status=1
   }
+fi
+if [[ -n $export_tmp ]] && (( ! status )); then
+  mkdir -p contracts/openapi/v1
+  cp "$export_tmp/openapi.json" contracts/openapi/v1/openapi.json
+  echo 'Updated contracts/openapi/v1/openapi.json'
 fi
 exit "$status"

@@ -1,13 +1,14 @@
 import json
 import logging
 
+from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from billing.models import PaddlePlanMap, Subscription
-from billing.serializers import CheckoutInputSerializer
+from billing.serializers import BillingCatalogResponseSerializer, CheckoutInputSerializer
 from integrations.registry import get_payment
 from plans.models import Plan
 
@@ -20,6 +21,7 @@ class BillingCatalogView(APIView):
 
     permission_classes = [AllowAny]
 
+    @extend_schema(auth=[], responses={200: BillingCatalogResponseSerializer})
     def get(self, request):
         catalog = [
             {
