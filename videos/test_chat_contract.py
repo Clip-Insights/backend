@@ -45,7 +45,11 @@ def _load_manifest() -> dict:
 
 def _read_fixture(manifest: dict, fixture_id: str) -> bytes:
     entry = manifest["fixtures"][fixture_id]
-    return (CONTRACT_DIR / entry["file"]).read_bytes()
+    name = entry["file"]
+    path = CONTRACT_DIR / name
+    if name != f"{fixture_id}.sse" or path.name != name or path.is_symlink():
+        raise ValueError(f"Unexpected chat fixture path for {fixture_id}")
+    return path.read_bytes()
 
 
 class RecordingStreamLLM:
@@ -157,6 +161,13 @@ class ChatStreamContractViewTests(APITestCase):
                 with self.subTest(route=route, fixture=fixture_id):
                     entry = self.manifest["fixtures"][fixture_id]
                     expected_backend = entry["expected_backend"]
+                    # Candidate metadata cannot redefine success or charging.
+                    self.assertEqual(expected_backend, {
+                        "http_status": 200,
+                        "usage_delta": int(error is None),
+                        "provider_calls": 1,
+                        "has_done_marker": error is None,
+                    })
                     expected_bytes = _read_fixture(self.manifest, fixture_id)
                     llm = RecordingStreamLLM(tokens=tokens, error=error)
 
@@ -168,6 +179,8 @@ class ChatStreamContractViewTests(APITestCase):
                         f"Unexpected Content-Type: {response['Content-Type']!r}",
                     )
                     self.assertEqual(body, expected_bytes)
+                    if error is not None:
+                        self.assertTrue(body.endswith(b"data: Error: Something went wrong\n\n"))
                     self.assertEqual(body.count(DONE_MARKER), 1 if expected_backend["has_done_marker"] else 0)
                     self.assertEqual(usage_delta, expected_backend["usage_delta"])
                     self.assertEqual(llm.calls, expected_backend["provider_calls"])
@@ -236,7 +249,11 @@ class ChatStreamContractViewTests(APITestCase):
                     response, body, usage_delta = self._post_and_consume(route, llm)
                 self.assertEqual(response.status_code, status.HTTP_200_OK)
                 self.assertEqual(body, expected_bytes)
-                self.assertNotIn(DONE_MARKER, body)
-                self.assertEqual(mock_record_usage.call_count, 1)
+                self.assertEqual(body, (
+                    b'data: "Hi"\n\n'
+                    b'data: "\\nworld"\n\n'
+                    b'data: Error: Could not record usage\n\n'
+                ))
+                mock_record_usage.assert_called_once_with(self.user, UsageEvent.KIND_CHAT)
                 self.assertEqual(usage_delta, 0)
                 self.assertEqual(llm.calls, 1)

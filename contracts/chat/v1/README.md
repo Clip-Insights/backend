@@ -28,3 +28,31 @@ Each event is a `data: <payload>\n\n` frame:
 ## Integrity
 
 `manifest.json` records the exact byte size and SHA-256 digest of every `.sse` fixture. `videos/test_chat_contract.py` verifies all digests and asserts that every `emitted_current` fixture matches the actual bytes yielded by `ChatView`.
+
+## Cross-repository replay
+
+[Phase 2](https://github.com/Clip-Insights/backend/issues/72) adds two advisory
+jobs for PRs touching chat, its dependencies or the compatibility workflow.
+The ordinary required verifier still runs. The producer test covers both
+routes in the isolated container. The consumer job checks out only the
+candidate contract and runs [the extension harness](https://github.com/Clip-Insights/chrome-extension/pull/25)
+at the exact revision in the workflow. The candidate supplies data only.
+
+Reproduce from a clean backend checkout and a sibling extension clone with
+full history at the pinned revision. Use each repository's pinned toolchain.
+
+```sh
+./scripts/test-backend videos/test_chat_contract.py
+cd ../chrome-extension
+npm ci --ignore-scripts --no-audit --no-fund
+node scripts/chat-matrix.mjs run ../backend /tmp/chat-report.json
+node scripts/chat-matrix.mjs check ../backend /tmp/chat-report.json
+```
+
+Read the producer result and the **Extension chat replay** summary together.
+Check the PR head, test merge, manifest digest, client revisions and run attempt
+in the 14-day JSON artifact. Missing, stale, incomplete and failed results need
+investigation. Compare only reports from the current run. A reproducible
+legacy text loss is a release warning even on a green run. Confirm which
+clients are installed before a release decision. Review the extension changes
+and its exact commit before moving the pin, including when a PR is squashed.

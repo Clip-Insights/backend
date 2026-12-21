@@ -1,0 +1,82 @@
+name: Chat compatibility
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - contracts/chat/**
+      - videos/**
+      - plans/**
+      - integrations/**
+      - core/**
+      - account/**
+      - scripts/test-backend
+      - scripts/isolation/**
+      - .github/workflows/chat-compatibility.yml
+      - pyproject.toml
+      - uv.lock
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chat-compatibility-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  producer:
+    name: Chat producer · both routes (advisory)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./scripts/test-backend --prepare
+      - run: ./scripts/test-backend videos/test_chat_contract.py
+
+  consumer:
+    name: Extension chat replay (advisory)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CHAT_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      HARNESS: 28b464f8e61201b34e842bdf342233c5a6a29767 # Clip-Insights/chrome-extension#25
+    steps:
+      # Keep candidate data outside the trusted checkout and its module search path.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: candidate
+          persist-credentials: false
+          sparse-checkout: contracts/chat/v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Clip-Insights/chrome-extension
+          ref: ${{ env.HARNESS }}
+          fetch-depth: 0 # The reviewed harness also extracts two pinned release commits.
+          path: extension
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: extension/.nvmrc
+          package-manager-cache: false
+      - name: Install only the pinned extension dependencies
+        working-directory: extension
+        run: |
+          test "$(git rev-parse HEAD)" = "$HARNESS"
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Replay current and older clients
+        working-directory: extension
+        run: node scripts/chat-matrix.mjs run ../candidate "$RUNNER_TEMP/chat-report.json"
+      - name: Require complete results for this revision and run
+        if: ${{ !cancelled() }}
+        working-directory: extension
+        run: node scripts/chat-matrix.mjs check ../candidate "$RUNNER_TEMP/chat-report.json"
+      - name: Retain failures and release warnings
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chat-compatibility-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/chat-report.json
+          if-no-files-found: error
+          retention-days: 14
