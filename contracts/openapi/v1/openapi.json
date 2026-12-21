@@ -266,6 +266,18 @@
         ],
         "type": "object"
       },
+      "ReleaseCheckoutInputRequest": {
+        "properties": {
+          "checkout_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "checkout_id"
+        ],
+        "type": "object"
+      },
       "TokenObtainPair": {
         "properties": {
           "access": {
@@ -924,6 +936,44 @@
         "operationId": "billing_checkout_create",
         "responses": {
           "200": {
+            "description": "No response body"
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/billing/checkout/release/": {
+      "post": {
+        "operationId": "billing_checkout_release_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseCheckoutInputRequest"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseCheckoutInputRequest"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseCheckoutInputRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
             "description": "No response body"
           }
         },

@@ -1,14 +1,17 @@
 import json
 import logging
 
+from django.utils.dateparse import parse_datetime
+from django.utils.timezone import is_naive
 from drf_spectacular.utils import extend_schema
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from billing.models import PaddlePlanMap, Subscription
+from billing.models import CheckoutLease, PaddlePlanMap, Subscription
 from billing.serializers import BillingCatalogResponseSerializer, CheckoutInputSerializer
+from billing.services import apply_subscription_event, reserve_checkout
 from integrations.registry import get_payment
 from plans.models import Plan
 
@@ -86,13 +89,34 @@ class CheckoutConfigView(APIView):
             )
 
         payment = get_payment()
+        checkout_id, conflict = reserve_checkout(request.user)
+        if conflict:
+            message = ("Manage your existing subscription before starting another."
+                       if conflict == "subscription_active" else "A checkout is already in progress.")
+            return Response({"code": conflict, "error": message}, status=status.HTTP_409_CONFLICT)
         return Response({
+            "checkout_id": str(checkout_id),
             "environment": payment.environment,
             "client_token": payment.client_token,
             "price_id": price_id,
             "email": request.user.email,
             "user_id": str(request.user.id),
         })
+
+
+class ReleaseCheckoutInput(serializers.Serializer):
+    checkout_id = serializers.UUIDField()
+
+
+class ReleaseCheckoutView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(request=ReleaseCheckoutInput, responses={204: None})
+    def post(self, request):
+        body = ReleaseCheckoutInput(data=request.data)
+        body.is_valid(raise_exception=True)
+        CheckoutLease.objects.filter(user=request.user, pk=body.validated_data["checkout_id"]).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class CancelSubscriptionView(APIView):
@@ -109,8 +133,10 @@ class CancelSubscriptionView(APIView):
         except Exception as e:
             logger.error("Paddle cancel failed for %s: %s", subscription.paddle_subscription_id, e)
             return Response({"error": "Cancellation failed. Try again."}, status=status.HTTP_502_BAD_GATEWAY)
-        subscription.cancel_at_period_end = True
-        subscription.save(update_fields=["cancel_at_period_end", "updated_at"])
+        Subscription.objects.filter(
+            pk=subscription.pk, paddle_subscription_id=subscription.paddle_subscription_id,
+            status__in=("active", "trialing"),
+        ).update(cancel_at_period_end=True)
         return Response({"msg": "Subscription will cancel at the end of the current period."})
 
 
@@ -132,10 +158,19 @@ class PaddleWebhookView(APIView):
         except json.JSONDecodeError:
             return Response({"error": "invalid payload"}, status=status.HTTP_400_BAD_REQUEST)
 
-        event_type = event.get("event_type", "")
+        if not isinstance(event, dict) or not isinstance(event.get("event_type"), str):
+            return Response({"error": "invalid payload"}, status=status.HTTP_400_BAD_REQUEST)
+        event_type = event["event_type"]
         if event_type.startswith("subscription."):
-            from billing.services import apply_subscription_event
-            apply_subscription_event(event_type, event.get("data") or {})
+            event_id = event.get("event_id")
+            try:
+                occurred_at = parse_datetime(event.get("occurred_at"))
+            except (TypeError, ValueError):
+                occurred_at = None
+            if (not isinstance(event_id, str) or not event_id.strip() or len(event_id) > 64
+                    or not isinstance(event.get("data"), dict) or not occurred_at or is_naive(occurred_at)):
+                return Response({"error": "invalid event metadata"}, status=status.HTTP_400_BAD_REQUEST)
+            apply_subscription_event(event_type, event.get("data") or {}, event_id=event_id, occurred_at=occurred_at)
         else:
             logger.info("Ignoring Paddle event %s", event_type)
         # Always 200 for processed/ignored events so Paddle doesn't retry forever.

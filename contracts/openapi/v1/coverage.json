@@ -21,6 +21,7 @@
     "POST /api/account/signup/": "Hand-built body behind UserRenderer; no K1 sample yet.",
     "GET /api/account/verify-email/{uid}/{token}/": "Hand-built body behind UserRenderer; no K1 sample yet.",
     "POST /api/billing/cancel/": "Hand-built body; no K1 sample yet.",
+    "POST /api/billing/checkout/release/": "Empty 204 response; no K1 sample yet.",
     "POST /api/billing/checkout/": "Hand-built body; no K1 sample yet.",
     "GET /api/billing/subscription/": "Hand-built body; no K1 sample yet.",
     "POST /api/billing/webhook/": "Hand-built body; no K1 sample yet.",

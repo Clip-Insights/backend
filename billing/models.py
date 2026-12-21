@@ -59,3 +59,24 @@ class Subscription(models.Model):
 
     def __str__(self):
         return f"{self.user} -> {self.plan.slug} ({self.status})"
+
+
+class CheckoutLease(models.Model):
+    """One pending overlay per user. A late close cannot release a newer lease."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    expires_at = models.DateTimeField()
+
+
+class SubscriptionEvent(models.Model):
+    """Only verified ordering metadata, never the payment payload."""
+
+    event_id = models.CharField(primary_key=True, max_length=64)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    subscription_id = models.CharField(max_length=64)
+    occurred_at = models.DateTimeField()
+    applied = models.BooleanField(default=False)
+
+    class Meta:
+        indexes = [models.Index(fields=["user", "applied", "-occurred_at"], name="billing_event_latest")]

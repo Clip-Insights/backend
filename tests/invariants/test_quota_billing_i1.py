@@ -4,10 +4,7 @@ Each test pins an explicit instant (no wall clock) and uses synthetic users and
 synthetic Paddle-shaped events delivered through the real webhook view with the
 offline payment provider. Nothing here contacts a paid service.
 
-Gaps where the current behavior contradicts a candidate invariant from the
-implementation plan live in `repro_quota_billing_i1.py`, which pytest does not
-collect by default. See docs/I1_QUOTA_BILLING_INVARIANTS.md for the mapping
-from each invariant to the test that covers it and the decisions still open.
+See docs/I1_QUOTA_BILLING_INVARIANTS.md for the related concurrency and ordering tests.
 """
 import json
 from contextlib import contextmanager
@@ -198,10 +195,7 @@ class RollingWindowCutoffTests(APITestCase):
         self.assertEqual(ctx.exception.detail["resets_at"], expected)
 
     def test_allowance_returns_one_microsecond_after_the_advertised_reset(self):
-        """Pins the current inclusive cutoff: blocked at `resets_at`, allowed just after.
-
-        The repro module asserts the candidate alternative (allowed at `resets_at`).
-        """
+        """Pins the current inclusive cutoff: blocked at `resets_at`, allowed just after."""
         plan = plan_with(Plan.FREE, daily_summaries=1)
         with frozen_clock(T0 + USAGE_WINDOW), self.assertRaises(LimitExceeded):
             enforce_daily_limit(self.user, plan, UsageEvent.KIND_SUMMARY)
@@ -443,7 +437,7 @@ class ActivationAndExpiryTests(_BillingCase):
             "checkout_status": checkout.status_code,
         }
 
-    def _expect(self, slug: str, sync_mode: str) -> dict:
+    def _expect(self, slug: str, sync_mode: str, checkout_status=409) -> dict:
         plan = Plan.objects.get(slug=slug)
         return {
             "effective": slug,
@@ -452,7 +446,7 @@ class ActivationAndExpiryTests(_BillingCase):
             "displayed_cloud_sync": plan.cloud_sync,
             "sync_mode": sync_mode,
             "sync_plan": slug,
-            "checkout_status": 200,  # current behavior: checkout is not gated on entitlement
+            "checkout_status": checkout_status,
         }
 
     def test_period_end_grace_boundary(self):
@@ -490,7 +484,7 @@ class ActivationAndExpiryTests(_BillingCase):
             deliver(self.client, subscription_event(
                 self.user, self.pro_price, event_type="subscription.canceled", status_="canceled",
                 ends_at=self.ends_at, occurred_at=self.ends_at, event_id="evt_i1_3"))
-        self.assertEqual(self._observe(self.ends_at + US), self._expect(Plan.FREE, "unavailable"))
+        self.assertEqual(self._observe(self.ends_at + US), self._expect(Plan.FREE, "unavailable", 200))
 
     def test_non_active_statuses_downgrade_immediately_and_trialing_grants(self):
         cases = [("trialing", Plan.PRO, "enabled"), ("past_due", Plan.FREE, "unavailable"),
@@ -500,5 +494,5 @@ class ActivationAndExpiryTests(_BillingCase):
                 with frozen_clock(T0):
                     deliver(self.client, subscription_event(
                         self.user, self.pro_price, event_type="subscription.updated", status_=status_,
-                        ends_at=self.ends_at, event_id=f"evt_i1_s{index}"))
-                self.assertEqual(self._observe(T0 + US), self._expect(slug, mode))
+                        occurred_at=T0 + index * US, ends_at=self.ends_at, event_id=f"evt_i1_s{index}"))
+                self.assertEqual(self._observe(T0 + (index+1) * US), self._expect(slug, mode, 200 if status_ == "canceled" else 409))
