@@ -8,7 +8,8 @@ require_version() {
 pinned() { awk -v tool="$1" '$1 == tool {print $2}' .tool-versions; }
 # `uv --version` appends the platform, so compare the first two words.
 require_version uv "uv $(pinned uv)" "$( (uv --version 2>/dev/null || true) | awk '{print $1, $2}')"
-require_version prek "prek $(pinned prek)" "$(prek --version 2>/dev/null || true)"
+# PyPI builds of prek append "(<commit> <date>)" to --version, so compare the first two words.
+require_version prek "prek $(pinned prek)" "$( (prek --version 2>/dev/null || true) | awk '{print $1, $2}')"
 # Look for the interpreter without letting uv download one or create .venv.
 python_path=$(UV_PYTHON_DOWNLOADS=never uv python find "$(cat .python-version)" 2>/dev/null || true)
 if [[ -z $python_path ]]; then
