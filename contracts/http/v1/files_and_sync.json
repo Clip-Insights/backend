@@ -1,0 +1,3334 @@
+{
+  "contract": "http",
+  "version": "v1",
+  "description": "Files, folders (CRUD + quota 429s) and the cloud-sync API (status, pull, content, push, screenshot upload/image-url).",
+  "operations": [
+    {
+      "id": "sync_status",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "GET",
+      "routes": {
+        "canonical": "/api/sync/status/",
+        "legacy_aliases": []
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>"
+      },
+      "success": {
+        "status": 200,
+        "body": {
+          "mode": "enabled",
+          "plan": "pro",
+          "read_only_since": null,
+          "delete_after": null,
+          "storage": {
+            "used_space": 0,
+            "screenshot_space": 0,
+            "allowed_space": 1073741824,
+            "remaining_space": 1073741824
+          },
+          "limits": {
+            "max_note_chars": 5000,
+            "max_notes_per_video": 300,
+            "max_screenshots_per_video": 100,
+            "max_screenshot_bytes": 5242880
+          }
+        },
+        "semantics": [
+          "`mode` is `enabled`, `read_only` or `unavailable`; only `enabled` accepts new writes.",
+          "`read_only_since` and `delete_after` are null unless the mode is `read_only`."
+        ],
+        "clock": "2026-01-15T12:00:00+00:00"
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        },
+        "rate_limited": {
+          "status": 429,
+          "body": {
+            "code": "limit_exceeded",
+            "reason": "rate_limited",
+            "message": "Too many requests. Try again in 60 seconds.",
+            "cta": "wait",
+            "resets_at": "2026-01-15T12:01:00+00:00"
+          },
+          "semantics": [
+            "A throttle, not a plan quota: `reason` is `rate_limited` and `cta` is `wait`; clients retry after `resets_at` and must not show an upgrade prompt.",
+            "The response carries a Retry-After header in whole seconds."
+          ],
+          "clock": "2026-01-15T12:00:00+00:00",
+          "throttle_rate": "1/min",
+          "response_headers": {
+            "Retry-After": "60"
+          }
+        }
+      },
+      "null": {
+        "status": 200,
+        "body": {
+          "mode": "unavailable",
+          "plan": "free",
+          "read_only_since": null,
+          "delete_after": null,
+          "storage": {
+            "used_space": 0,
+            "screenshot_space": 0,
+            "allowed_space": 104857600,
+            "remaining_space": 104857600
+          },
+          "limits": {
+            "max_note_chars": 1000,
+            "max_notes_per_video": 100,
+            "max_screenshots_per_video": 40,
+            "max_screenshot_bytes": 5242880
+          }
+        },
+        "semantics": [
+          "A free user with no retained data is `unavailable`; `read_only_since` and `delete_after` are JSON null."
+        ],
+        "clock": "2026-01-15T12:00:00+00:00"
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "mode": "enabled",
+          "plan": "pro",
+          "read_only_since": null,
+          "delete_after": null,
+          "storage": {
+            "used_space": 0,
+            "screenshot_space": 0,
+            "allowed_space": 1073741824,
+            "remaining_space": 1073741824
+          },
+          "limits": {
+            "max_note_chars": 5000,
+            "max_notes_per_video": 300,
+            "max_screenshots_per_video": 100,
+            "max_screenshot_bytes": 5242880,
+            "max_total_notes": 9999
+          },
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown fields."
+        ]
+      },
+      "invalid_type": {
+        "mode_as_number": {
+          "status": 200,
+          "body": {
+            "mode": 1,
+            "plan": "pro",
+            "read_only_since": null,
+            "delete_after": null,
+            "storage": {
+              "used_space": 0,
+              "screenshot_space": 0,
+              "allowed_space": 1073741824,
+              "remaining_space": 1073741824
+            },
+            "limits": {
+              "max_note_chars": 5000,
+              "max_notes_per_video": 300,
+              "max_screenshots_per_video": 100,
+              "max_screenshot_bytes": 5242880
+            }
+          },
+          "violations": [
+            {
+              "path": "mode",
+              "expected": "string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "storage_as_string": {
+          "status": 200,
+          "body": {
+            "mode": "enabled",
+            "plan": "pro",
+            "read_only_since": null,
+            "delete_after": null,
+            "storage": {
+              "used_space": 0,
+              "screenshot_space": 0,
+              "allowed_space": "1073741824",
+              "remaining_space": 1073741824
+            },
+            "limits": {
+              "max_note_chars": 5000,
+              "max_notes_per_video": 300,
+              "max_screenshots_per_video": 100,
+              "max_screenshot_bytes": 5242880
+            }
+          },
+          "violations": [
+            {
+              "path": "storage.allowed_space",
+              "expected": "non-negative-integer",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_limits": {
+          "status": 200,
+          "body": {
+            "mode": "enabled",
+            "plan": "pro",
+            "read_only_since": null,
+            "delete_after": null,
+            "storage": {
+              "used_space": 0,
+              "screenshot_space": 0,
+              "allowed_space": 1073741824,
+              "remaining_space": 1073741824
+            }
+          },
+          "violations": [
+            {
+              "path": "limits",
+              "expected": "object",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "sync_changes",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "GET",
+      "routes": {
+        "canonical": "/api/sync/changes/",
+        "legacy_aliases": []
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>"
+      },
+      "success": {
+        "status": 200,
+        "request": {
+          "query": {
+            "limit": 200
+          }
+        },
+        "body": {
+          "items": [
+            {
+              "type": "keypoints",
+              "client_id": null,
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474802000,
+              "deleted": false,
+              "text": "- Point one"
+            },
+            {
+              "type": "note",
+              "client_id": "00000000-0000-4000-8000-0000000000c1",
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474800000,
+              "deleted": false,
+              "text": "Key idea at 12.5s",
+              "video_timestamp": 12.5,
+              "created_at": 1768474800000
+            },
+            {
+              "type": "screenshot",
+              "client_id": "00000000-0000-4000-8000-0000000000d1",
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474803000,
+              "deleted": false,
+              "video_timestamp": 3.0,
+              "width": 640,
+              "height": 360,
+              "created_at": 1768474803000,
+              "content_type": "image/jpeg",
+              "size_bytes": 1000,
+              "status": "committed",
+              "image_url": "memory://bucket/sync/00000000-0000-4000-8000-0000000000a1/screenshots/00000000-0000-4000-8000-0000000000d1?method=GET&expires_in=900"
+            },
+            {
+              "type": "screenshot",
+              "client_id": "00000000-0000-4000-8000-0000000000d2",
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474804000,
+              "deleted": true,
+              "video_timestamp": 0.0,
+              "width": 0,
+              "height": 0,
+              "created_at": 1768474804000,
+              "content_type": "image/jpeg",
+              "size_bytes": 0,
+              "status": "committed",
+              "image_url": null
+            },
+            {
+              "type": "summary",
+              "client_id": null,
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474801000,
+              "deleted": false,
+              "text": "Short summary."
+            }
+          ],
+          "next_cursor": "<cursor>",
+          "has_more": false
+        },
+        "semantics": [
+          "`items` mixes note, screenshot, summary and keypoints variants; the fixture is sorted by type then client_id, the view returns server-update order.",
+          "Timestamps are integer epoch milliseconds, not ISO strings.",
+          "Summary and keypoints items have `client_id` null; they are keyed by (platform, content_id, type).",
+          "A deleted item is a tombstone: `deleted` true, no content (note `text` is empty; a screenshot has `image_url` null).",
+          "A committed live screenshot carries a short-lived presigned `image_url`; clients refetch from screenshots/<client_id>/image-url/ after expiry.",
+          "`next_cursor` is opaque (fixture placeholder `<cursor>`); it lags the newest row by the settle window so late concurrent writes are re-delivered idempotently."
+        ]
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        },
+        "sync_not_available": {
+          "status": 429,
+          "body": {
+            "code": "limit_exceeded",
+            "reason": "sync_not_available",
+            "message": "Cloud sync is included with paid plans. Upgrade to keep your notes and screenshots across devices.",
+            "cta": "upgrade"
+          },
+          "semantics": [
+            "A plan gate: the free plan without retained data cannot sync. `resets_at` is omitted."
+          ],
+          "plan": "free",
+          "request": {
+            "query": {
+              "limit": 200
+            }
+          }
+        },
+        "invalid_cursor": {
+          "status": 400,
+          "request": {
+            "query": {
+              "since": "not-a-cursor"
+            }
+          },
+          "body": {
+            "code": "sync_error",
+            "reason": "invalid_cursor",
+            "message": "The sync cursor is not valid."
+          },
+          "semantics": [
+            "`code` is `sync_error` for non-quota sync failures; clients branch on `reason`."
+          ]
+        }
+      },
+      "null": {
+        "status": 200,
+        "request": {
+          "query": {
+            "limit": 200
+          }
+        },
+        "body": {
+          "items": [],
+          "next_cursor": "<cursor>",
+          "has_more": false
+        },
+        "semantics": [
+          "An empty feed is an empty `items` list with a cursor to resume from; `has_more` is false."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "request": {
+          "query": {
+            "limit": 200
+          }
+        },
+        "body": {
+          "items": [
+            {
+              "type": "keypoints",
+              "client_id": null,
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474802000,
+              "deleted": false,
+              "text": "- Point one"
+            },
+            {
+              "type": "note",
+              "client_id": "00000000-0000-4000-8000-0000000000c1",
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474800000,
+              "deleted": false,
+              "text": "Key idea at 12.5s",
+              "video_timestamp": 12.5,
+              "created_at": 1768474800000,
+              "pinned": true
+            },
+            {
+              "type": "screenshot",
+              "client_id": "00000000-0000-4000-8000-0000000000d1",
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474803000,
+              "deleted": false,
+              "video_timestamp": 3.0,
+              "width": 640,
+              "height": 360,
+              "created_at": 1768474803000,
+              "content_type": "image/jpeg",
+              "size_bytes": 1000,
+              "status": "committed",
+              "image_url": "memory://bucket/sync/00000000-0000-4000-8000-0000000000a1/screenshots/00000000-0000-4000-8000-0000000000d1?method=GET&expires_in=900"
+            },
+            {
+              "type": "screenshot",
+              "client_id": "00000000-0000-4000-8000-0000000000d2",
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474804000,
+              "deleted": true,
+              "video_timestamp": 0.0,
+              "width": 0,
+              "height": 0,
+              "created_at": 1768474804000,
+              "content_type": "image/jpeg",
+              "size_bytes": 0,
+              "status": "committed",
+              "image_url": null
+            },
+            {
+              "type": "summary",
+              "client_id": null,
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474801000,
+              "deleted": false,
+              "text": "Short summary."
+            }
+          ],
+          "next_cursor": "<cursor>",
+          "has_more": false,
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown top-level and per-item fields."
+        ]
+      },
+      "invalid_type": {
+        "epoch_as_iso_string": {
+          "status": 200,
+          "body": {
+            "items": [
+              {
+                "type": "keypoints",
+                "client_id": null,
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "updated_at": 1768474802000,
+                "deleted": false,
+                "text": "- Point one"
+              },
+              {
+                "type": "note",
+                "client_id": "00000000-0000-4000-8000-0000000000c1",
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "updated_at": "2026-01-15T11:00:00Z",
+                "deleted": false,
+                "text": "Key idea at 12.5s",
+                "video_timestamp": 12.5,
+                "created_at": 1768474800000
+              },
+              {
+                "type": "screenshot",
+                "client_id": "00000000-0000-4000-8000-0000000000d1",
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "updated_at": 1768474803000,
+                "deleted": false,
+                "video_timestamp": 3.0,
+                "width": 640,
+                "height": 360,
+                "created_at": 1768474803000,
+                "content_type": "image/jpeg",
+                "size_bytes": 1000,
+                "status": "committed",
+                "image_url": "memory://bucket/sync/00000000-0000-4000-8000-0000000000a1/screenshots/00000000-0000-4000-8000-0000000000d1?method=GET&expires_in=900"
+              },
+              {
+                "type": "screenshot",
+                "client_id": "00000000-0000-4000-8000-0000000000d2",
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "updated_at": 1768474804000,
+                "deleted": true,
+                "video_timestamp": 0.0,
+                "width": 0,
+                "height": 0,
+                "created_at": 1768474804000,
+                "content_type": "image/jpeg",
+                "size_bytes": 0,
+                "status": "committed",
+                "image_url": null
+              },
+              {
+                "type": "summary",
+                "client_id": null,
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "updated_at": 1768474801000,
+                "deleted": false,
+                "text": "Short summary."
+              }
+            ],
+            "next_cursor": "<cursor>",
+            "has_more": false
+          },
+          "violations": [
+            {
+              "path": "items[1].updated_at",
+              "expected": "epoch-millis",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "has_more_as_string": {
+          "status": 200,
+          "body": {
+            "items": [
+              {
+                "type": "keypoints",
+                "client_id": null,
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "updated_at": 1768474802000,
+                "deleted": false,
+                "text": "- Point one"
+              },
+              {
+                "type": "note",
+                "client_id": "00000000-0000-4000-8000-0000000000c1",
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "updated_at": 1768474800000,
+                "deleted": false,
+                "text": "Key idea at 12.5s",
+                "video_timestamp": 12.5,
+                "created_at": 1768474800000
+              },
+              {
+                "type": "screenshot",
+                "client_id": "00000000-0000-4000-8000-0000000000d1",
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "updated_at": 1768474803000,
+                "deleted": false,
+                "video_timestamp": 3.0,
+                "width": 640,
+                "height": 360,
+                "created_at": 1768474803000,
+                "content_type": "image/jpeg",
+                "size_bytes": 1000,
+                "status": "committed",
+                "image_url": "memory://bucket/sync/00000000-0000-4000-8000-0000000000a1/screenshots/00000000-0000-4000-8000-0000000000d1?method=GET&expires_in=900"
+              },
+              {
+                "type": "screenshot",
+                "client_id": "00000000-0000-4000-8000-0000000000d2",
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "updated_at": 1768474804000,
+                "deleted": true,
+                "video_timestamp": 0.0,
+                "width": 0,
+                "height": 0,
+                "created_at": 1768474804000,
+                "content_type": "image/jpeg",
+                "size_bytes": 0,
+                "status": "committed",
+                "image_url": null
+              },
+              {
+                "type": "summary",
+                "client_id": null,
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "updated_at": 1768474801000,
+                "deleted": false,
+                "text": "Short summary."
+              }
+            ],
+            "next_cursor": "<cursor>",
+            "has_more": "false"
+          },
+          "violations": [
+            {
+              "path": "has_more",
+              "expected": "boolean",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "client_id_numeric": {
+          "status": 200,
+          "body": {
+            "items": [
+              {
+                "type": "keypoints",
+                "client_id": null,
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "updated_at": 1768474802000,
+                "deleted": false,
+                "text": "- Point one"
+              },
+              {
+                "type": "note",
+                "client_id": 5,
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "updated_at": 1768474800000,
+                "deleted": false,
+                "text": "Key idea at 12.5s",
+                "video_timestamp": 12.5,
+                "created_at": 1768474800000
+              },
+              {
+                "type": "screenshot",
+                "client_id": "00000000-0000-4000-8000-0000000000d1",
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "updated_at": 1768474803000,
+                "deleted": false,
+                "video_timestamp": 3.0,
+                "width": 640,
+                "height": 360,
+                "created_at": 1768474803000,
+                "content_type": "image/jpeg",
+                "size_bytes": 1000,
+                "status": "committed",
+                "image_url": "memory://bucket/sync/00000000-0000-4000-8000-0000000000a1/screenshots/00000000-0000-4000-8000-0000000000d1?method=GET&expires_in=900"
+              },
+              {
+                "type": "screenshot",
+                "client_id": "00000000-0000-4000-8000-0000000000d2",
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "updated_at": 1768474804000,
+                "deleted": true,
+                "video_timestamp": 0.0,
+                "width": 0,
+                "height": 0,
+                "created_at": 1768474804000,
+                "content_type": "image/jpeg",
+                "size_bytes": 0,
+                "status": "committed",
+                "image_url": null
+              },
+              {
+                "type": "summary",
+                "client_id": null,
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "updated_at": 1768474801000,
+                "deleted": false,
+                "text": "Short summary."
+              }
+            ],
+            "next_cursor": "<cursor>",
+            "has_more": false
+          },
+          "violations": [
+            {
+              "path": "items[1].client_id",
+              "expected": "uuid-string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_items": {
+          "status": 200,
+          "body": {
+            "next_cursor": "<cursor>",
+            "has_more": false
+          },
+          "violations": [
+            {
+              "path": "items",
+              "expected": "array",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "sync_content",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "GET",
+      "routes": {
+        "canonical": "/api/sync/content/",
+        "legacy_aliases": []
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>"
+      },
+      "success": {
+        "status": 200,
+        "request": {
+          "query": {
+            "platform": "youtube",
+            "content_id": "https://www.youtube.com/watch?v=contractv1"
+          }
+        },
+        "body": {
+          "items": [
+            {
+              "type": "keypoints",
+              "client_id": null,
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474802000,
+              "deleted": false,
+              "text": "- Point one"
+            },
+            {
+              "type": "note",
+              "client_id": "00000000-0000-4000-8000-0000000000c1",
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474800000,
+              "deleted": false,
+              "text": "Key idea at 12.5s",
+              "video_timestamp": 12.5,
+              "created_at": 1768474800000
+            },
+            {
+              "type": "screenshot",
+              "client_id": "00000000-0000-4000-8000-0000000000d1",
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474803000,
+              "deleted": false,
+              "video_timestamp": 3.0,
+              "width": 640,
+              "height": 360,
+              "created_at": 1768474803000,
+              "content_type": "image/jpeg",
+              "size_bytes": 1000,
+              "status": "committed",
+              "image_url": "memory://bucket/sync/00000000-0000-4000-8000-0000000000a1/screenshots/00000000-0000-4000-8000-0000000000d1?method=GET&expires_in=900"
+            },
+            {
+              "type": "summary",
+              "client_id": null,
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474801000,
+              "deleted": false,
+              "text": "Short summary."
+            }
+          ]
+        },
+        "semantics": [
+          "Returns only live (non-deleted, committed) items for the requested (platform, content_id); tombstones and pending uploads are excluded.",
+          "Fixture items are sorted by (type, client_id) for determinism."
+        ]
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        },
+        "sync_not_available": {
+          "status": 429,
+          "body": {
+            "code": "limit_exceeded",
+            "reason": "sync_not_available",
+            "message": "Cloud sync is included with paid plans. Upgrade to keep your notes and screenshots across devices.",
+            "cta": "upgrade"
+          },
+          "semantics": [
+            "A plan gate: the free plan without retained data cannot sync. `resets_at` is omitted."
+          ],
+          "plan": "free",
+          "request": {
+            "query": {
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1"
+            }
+          }
+        },
+        "missing_content_id": {
+          "status": 400,
+          "request": {
+            "query": {
+              "platform": "youtube"
+            }
+          },
+          "body": {
+            "content_id": [
+              "This field is required."
+            ]
+          },
+          "semantics": [
+            "Missing required query parameter returns a DRF field validation error."
+          ]
+        }
+      },
+      "null": {
+        "status": 200,
+        "request": {
+          "query": {
+            "platform": "youtube",
+            "content_id": "https://www.youtube.com/watch?v=empty"
+          }
+        },
+        "body": {
+          "items": []
+        },
+        "semantics": [
+          "Content with no synced items returns an empty `items` array."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "request": {
+          "query": {
+            "platform": "youtube",
+            "content_id": "https://www.youtube.com/watch?v=contractv1"
+          }
+        },
+        "body": {
+          "items": [
+            {
+              "type": "keypoints",
+              "client_id": null,
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474802000,
+              "deleted": false,
+              "text": "- Point one"
+            },
+            {
+              "type": "note",
+              "client_id": "00000000-0000-4000-8000-0000000000c1",
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474800000,
+              "deleted": false,
+              "text": "Key idea at 12.5s",
+              "video_timestamp": 12.5,
+              "created_at": 1768474800000
+            },
+            {
+              "type": "screenshot",
+              "client_id": "00000000-0000-4000-8000-0000000000d1",
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474803000,
+              "deleted": false,
+              "video_timestamp": 3.0,
+              "width": 640,
+              "height": 360,
+              "created_at": 1768474803000,
+              "content_type": "image/jpeg",
+              "size_bytes": 1000,
+              "status": "committed",
+              "image_url": "memory://bucket/sync/00000000-0000-4000-8000-0000000000a1/screenshots/00000000-0000-4000-8000-0000000000d1?method=GET&expires_in=900"
+            },
+            {
+              "type": "summary",
+              "client_id": null,
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474801000,
+              "deleted": false,
+              "text": "Short summary."
+            }
+          ],
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown top-level and per-item fields."
+        ]
+      },
+      "invalid_type": {
+        "items_as_null": {
+          "status": 200,
+          "body": {
+            "items": null
+          },
+          "violations": [
+            {
+              "path": "items",
+              "expected": "array",
+              "actual": "null"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "updated_at_as_iso_string": {
+          "status": 200,
+          "body": {
+            "items": [
+              {
+                "type": "keypoints",
+                "client_id": null,
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "updated_at": "2026-01-15T11:00:02Z",
+                "deleted": false,
+                "text": "- Point one"
+              },
+              {
+                "type": "note",
+                "client_id": "00000000-0000-4000-8000-0000000000c1",
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "updated_at": 1768474800000,
+                "deleted": false,
+                "text": "Key idea at 12.5s",
+                "video_timestamp": 12.5,
+                "created_at": 1768474800000
+              },
+              {
+                "type": "screenshot",
+                "client_id": "00000000-0000-4000-8000-0000000000d1",
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "updated_at": 1768474803000,
+                "deleted": false,
+                "video_timestamp": 3.0,
+                "width": 640,
+                "height": 360,
+                "created_at": 1768474803000,
+                "content_type": "image/jpeg",
+                "size_bytes": 1000,
+                "status": "committed",
+                "image_url": "memory://bucket/sync/00000000-0000-4000-8000-0000000000a1/screenshots/00000000-0000-4000-8000-0000000000d1?method=GET&expires_in=900"
+              },
+              {
+                "type": "summary",
+                "client_id": null,
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "updated_at": 1768474801000,
+                "deleted": false,
+                "text": "Short summary."
+              }
+            ]
+          },
+          "violations": [
+            {
+              "path": "items[0].updated_at",
+              "expected": "epoch-millis",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "sync_push",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "POST",
+      "routes": {
+        "canonical": "/api/sync/push/",
+        "legacy_aliases": []
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>",
+        "Content-Type": "application/json"
+      },
+      "success": {
+        "status": 200,
+        "request": {
+          "items": [
+            {
+              "type": "note",
+              "client_id": "00000000-0000-4000-8000-0000000000c1",
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "text": "Key idea at 12.5s",
+              "video_timestamp": 12.5,
+              "created_at": 1768474800000,
+              "updated_at": 1768474800000,
+              "deleted": false
+            }
+          ]
+        },
+        "body": {
+          "results": [
+            {
+              "type": "note",
+              "client_id": "00000000-0000-4000-8000-0000000000c1",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "status": "applied",
+              "item": {
+                "type": "note",
+                "client_id": "00000000-0000-4000-8000-0000000000c1",
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "updated_at": 1768474800000,
+                "deleted": false,
+                "text": "Key idea at 12.5s",
+                "video_timestamp": 12.5,
+                "created_at": 1768474800000
+              }
+            }
+          ]
+        },
+        "semantics": [
+          "Each item succeeds or fails on its own: the HTTP status is 200 and the outcome is `results[].status`.",
+          "`applied` means the write won last-write-wins (or created the row); `item` is the server's resulting state."
+        ]
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        },
+        "rejected_unknown_type": {
+          "status": 200,
+          "request": {
+            "items": [
+              {
+                "type": "bookmark",
+                "content_id": "https://www.youtube.com/watch?v=contractv1"
+              }
+            ]
+          },
+          "body": {
+            "results": [
+              {
+                "type": "bookmark",
+                "client_id": null,
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "status": "rejected",
+                "reason": "invalid",
+                "message": "Unknown item type."
+              }
+            ]
+          },
+          "semantics": [
+            "A per-item rejection is a 200 with `status` `rejected`, a machine-readable `reason` and a `message`; the rest of the batch continues."
+          ],
+          "partial_error": true
+        },
+        "empty_batch": {
+          "status": 400,
+          "request": {
+            "items": []
+          },
+          "body": {
+            "items": [
+              "This list may not be empty."
+            ]
+          },
+          "semantics": [
+            "Batch-level validation failures are plain DRF field errors."
+          ]
+        },
+        "sync_not_available": {
+          "status": 429,
+          "body": {
+            "code": "limit_exceeded",
+            "reason": "sync_not_available",
+            "message": "Cloud sync is included with paid plans. Upgrade to keep your notes and screenshots across devices.",
+            "cta": "upgrade"
+          },
+          "semantics": [
+            "A plan gate: the free plan without retained data cannot sync. `resets_at` is omitted."
+          ],
+          "plan": "free",
+          "request": {
+            "items": [
+              {
+                "type": "note",
+                "client_id": "00000000-0000-4000-8000-0000000000c1",
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "text": "Key idea at 12.5s",
+                "video_timestamp": 12.5,
+                "created_at": 1768474800000,
+                "updated_at": 1768474800000,
+                "deleted": false
+              }
+            ]
+          }
+        }
+      },
+      "null": {
+        "status": 200,
+        "request": {
+          "items": [
+            {
+              "type": "summary",
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "text": "Short summary.",
+              "updated_at": 1768474801000,
+              "deleted": false
+            }
+          ]
+        },
+        "body": {
+          "results": [
+            {
+              "type": "summary",
+              "client_id": null,
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "status": "applied",
+              "item": {
+                "type": "summary",
+                "client_id": null,
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "updated_at": 1768474801000,
+                "deleted": false,
+                "text": "Short summary."
+              }
+            }
+          ]
+        },
+        "semantics": [
+          "Summary and keypoints have no client id: `client_id` is null in both the result reference and the item."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "request": {
+          "items": [
+            {
+              "type": "note",
+              "client_id": "00000000-0000-4000-8000-0000000000c1",
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "text": "Key idea at 12.5s",
+              "video_timestamp": 12.5,
+              "created_at": 1768474800000,
+              "updated_at": 1768474800000,
+              "deleted": false
+            }
+          ]
+        },
+        "body": {
+          "results": [
+            {
+              "type": "note",
+              "client_id": "00000000-0000-4000-8000-0000000000c1",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "status": "applied",
+              "item": {
+                "type": "note",
+                "client_id": "00000000-0000-4000-8000-0000000000c1",
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "updated_at": 1768474800000,
+                "deleted": false,
+                "text": "Key idea at 12.5s",
+                "video_timestamp": 12.5,
+                "created_at": 1768474800000
+              },
+              "server_note": "ok"
+            }
+          ],
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown fields in results and items."
+        ]
+      },
+      "invalid_type": {
+        "status_as_number": {
+          "status": 200,
+          "body": {
+            "results": [
+              {
+                "type": "note",
+                "client_id": "00000000-0000-4000-8000-0000000000c1",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "status": 1,
+                "item": {
+                  "type": "note",
+                  "client_id": "00000000-0000-4000-8000-0000000000c1",
+                  "platform": "youtube",
+                  "content_id": "https://www.youtube.com/watch?v=contractv1",
+                  "updated_at": 1768474800000,
+                  "deleted": false,
+                  "text": "Key idea at 12.5s",
+                  "video_timestamp": 12.5,
+                  "created_at": 1768474800000
+                }
+              }
+            ]
+          },
+          "violations": [
+            {
+              "path": "results[0].status",
+              "expected": "string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "results_not_array": {
+          "status": 200,
+          "body": {
+            "results": {
+              "0": {}
+            }
+          },
+          "violations": [
+            {
+              "path": "results",
+              "expected": "array",
+              "actual": "object"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "item_updated_at_iso": {
+          "status": 200,
+          "body": {
+            "results": [
+              {
+                "type": "note",
+                "client_id": "00000000-0000-4000-8000-0000000000c1",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "status": "applied",
+                "item": {
+                  "type": "note",
+                  "client_id": "00000000-0000-4000-8000-0000000000c1",
+                  "platform": "youtube",
+                  "content_id": "https://www.youtube.com/watch?v=contractv1",
+                  "updated_at": "2026-01-15T11:00:00Z",
+                  "deleted": false,
+                  "text": "Key idea at 12.5s",
+                  "video_timestamp": 12.5,
+                  "created_at": 1768474800000
+                }
+              }
+            ]
+          },
+          "violations": [
+            {
+              "path": "results[0].item.updated_at",
+              "expected": "epoch-millis",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      },
+      "variants": {
+        "keypoints_created": {
+          "status": 200,
+          "request": {
+            "items": [
+              {
+                "type": "keypoints",
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "text": "- Point one",
+                "updated_at": 1768474802000,
+                "deleted": false
+              }
+            ]
+          },
+          "body": {
+            "results": [
+              {
+                "type": "keypoints",
+                "client_id": null,
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "status": "applied",
+                "item": {
+                  "type": "keypoints",
+                  "client_id": null,
+                  "platform": "youtube",
+                  "content_id": "https://www.youtube.com/watch?v=contractv1",
+                  "updated_at": 1768474802000,
+                  "deleted": false,
+                  "text": "- Point one"
+                }
+              }
+            ]
+          },
+          "semantics": [
+            "Keypoints sync exactly like a summary."
+          ],
+          "sequence": 2
+        },
+        "note_updated": {
+          "status": 200,
+          "request": {
+            "items": [
+              {
+                "type": "note",
+                "client_id": "00000000-0000-4000-8000-0000000000c1",
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "text": "Edited idea",
+                "video_timestamp": 12.5,
+                "created_at": 1768474800000,
+                "updated_at": 1768474810000,
+                "deleted": false
+              }
+            ]
+          },
+          "body": {
+            "results": [
+              {
+                "type": "note",
+                "client_id": "00000000-0000-4000-8000-0000000000c1",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "status": "applied",
+                "item": {
+                  "type": "note",
+                  "client_id": "00000000-0000-4000-8000-0000000000c1",
+                  "platform": "youtube",
+                  "content_id": "https://www.youtube.com/watch?v=contractv1",
+                  "updated_at": 1768474810000,
+                  "deleted": false,
+                  "text": "Edited idea",
+                  "video_timestamp": 12.5,
+                  "created_at": 1768474800000
+                }
+              }
+            ]
+          },
+          "semantics": [
+            "A newer `updated_at` wins and replaces the content; `created_at` keeps the original value."
+          ],
+          "sequence": 3
+        },
+        "conflict_stale": {
+          "status": 200,
+          "request": {
+            "items": [
+              {
+                "type": "note",
+                "client_id": "00000000-0000-4000-8000-0000000000c1",
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "text": "Older edit",
+                "video_timestamp": 12.5,
+                "created_at": 1768474800000,
+                "updated_at": 1768474805000,
+                "deleted": false
+              }
+            ]
+          },
+          "body": {
+            "results": [
+              {
+                "type": "note",
+                "client_id": "00000000-0000-4000-8000-0000000000c1",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "status": "stale",
+                "item": {
+                  "type": "note",
+                  "client_id": "00000000-0000-4000-8000-0000000000c1",
+                  "platform": "youtube",
+                  "content_id": "https://www.youtube.com/watch?v=contractv1",
+                  "updated_at": 1768474810000,
+                  "deleted": false,
+                  "text": "Edited idea",
+                  "video_timestamp": 12.5,
+                  "created_at": 1768474800000
+                }
+              }
+            ]
+          },
+          "semantics": [
+            "An older conflicting write is not applied: status `stale` and `item` is the winning server state the client must adopt.",
+            "Still HTTP 200; a stale outcome is a conflict result, not an error."
+          ],
+          "sequence": 4
+        },
+        "unchanged_replay": {
+          "status": 200,
+          "request": {
+            "items": [
+              {
+                "type": "note",
+                "client_id": "00000000-0000-4000-8000-0000000000c1",
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "text": "Edited idea",
+                "video_timestamp": 12.5,
+                "created_at": 1768474800000,
+                "updated_at": 1768474810000,
+                "deleted": false
+              }
+            ]
+          },
+          "body": {
+            "results": [
+              {
+                "type": "note",
+                "client_id": "00000000-0000-4000-8000-0000000000c1",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "status": "unchanged",
+                "item": {
+                  "type": "note",
+                  "client_id": "00000000-0000-4000-8000-0000000000c1",
+                  "platform": "youtube",
+                  "content_id": "https://www.youtube.com/watch?v=contractv1",
+                  "updated_at": 1768474810000,
+                  "deleted": false,
+                  "text": "Edited idea",
+                  "video_timestamp": 12.5,
+                  "created_at": 1768474800000
+                }
+              }
+            ]
+          },
+          "semantics": [
+            "Replaying an already applied write is idempotent: status `unchanged`."
+          ],
+          "sequence": 5
+        },
+        "note_tombstone": {
+          "status": 200,
+          "request": {
+            "items": [
+              {
+                "type": "note",
+                "client_id": "00000000-0000-4000-8000-0000000000c1",
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "text": "",
+                "video_timestamp": 12.5,
+                "created_at": 1768474800000,
+                "updated_at": 1768474820000,
+                "deleted": true
+              }
+            ]
+          },
+          "body": {
+            "results": [
+              {
+                "type": "note",
+                "client_id": "00000000-0000-4000-8000-0000000000c1",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "status": "applied",
+                "item": {
+                  "type": "note",
+                  "client_id": "00000000-0000-4000-8000-0000000000c1",
+                  "platform": "youtube",
+                  "content_id": "https://www.youtube.com/watch?v=contractv1",
+                  "updated_at": 1768474820000,
+                  "deleted": true,
+                  "text": "",
+                  "video_timestamp": 12.5,
+                  "created_at": 1768474800000
+                }
+              }
+            ]
+          },
+          "semantics": [
+            "A delete is a push with `deleted` true: the server keeps a tombstone with empty text."
+          ],
+          "sequence": 6
+        },
+        "screenshot_tombstone": {
+          "status": 200,
+          "request": {
+            "items": [
+              {
+                "type": "screenshot",
+                "client_id": "00000000-0000-4000-8000-0000000000d2",
+                "platform": "youtube",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "updated_at": 1768474804000,
+                "deleted": true
+              }
+            ]
+          },
+          "body": {
+            "results": [
+              {
+                "type": "screenshot",
+                "client_id": "00000000-0000-4000-8000-0000000000d2",
+                "content_id": "https://www.youtube.com/watch?v=contractv1",
+                "status": "applied",
+                "item": {
+                  "type": "screenshot",
+                  "client_id": "00000000-0000-4000-8000-0000000000d2",
+                  "platform": "youtube",
+                  "content_id": "https://www.youtube.com/watch?v=contractv1",
+                  "updated_at": 1768474804000,
+                  "deleted": true,
+                  "video_timestamp": 0.0,
+                  "width": 0,
+                  "height": 0,
+                  "created_at": 1768474804000,
+                  "content_type": "image/jpeg",
+                  "size_bytes": 0,
+                  "status": "committed",
+                  "image_url": null
+                }
+              }
+            ]
+          },
+          "semantics": [
+            "Screenshots are immutable: the only push for one is its delete, which leaves a committed tombstone with no image."
+          ],
+          "sequence": 7
+        }
+      }
+    },
+    {
+      "id": "sync_screenshot_upload_url",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "POST",
+      "routes": {
+        "canonical": "/api/sync/screenshots/upload-url/",
+        "legacy_aliases": []
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>",
+        "Content-Type": "application/json"
+      },
+      "success": {
+        "status": 200,
+        "request": {
+          "client_id": "00000000-0000-4000-8000-0000000000d1",
+          "platform": "youtube",
+          "content_id": "https://www.youtube.com/watch?v=contractv1",
+          "video_timestamp": 3.0,
+          "width": 640,
+          "height": 360,
+          "created_at": 1768474803000,
+          "size_bytes": 1000,
+          "content_type": "image/jpeg"
+        },
+        "body": {
+          "status": "upload_required",
+          "screenshot": {
+            "type": "screenshot",
+            "client_id": "00000000-0000-4000-8000-0000000000d1",
+            "platform": "youtube",
+            "content_id": "https://www.youtube.com/watch?v=contractv1",
+            "updated_at": 1768474803000,
+            "deleted": false,
+            "video_timestamp": 3.0,
+            "width": 640,
+            "height": 360,
+            "created_at": 1768474803000,
+            "content_type": "image/jpeg",
+            "size_bytes": 1000,
+            "status": "pending",
+            "image_url": null
+          },
+          "upload": {
+            "method": "PUT",
+            "url": "memory://bucket/sync/00000000-0000-4000-8000-0000000000a1/screenshots/00000000-0000-4000-8000-0000000000d1?method=PUT&content_type=image/jpeg&expires_in=600",
+            "headers": {
+              "Content-Type": "image/jpeg"
+            },
+            "expires_in": 600
+          }
+        },
+        "semantics": [
+          "Step 1 of 3: the server reserves quota and returns a presigned PUT; the client uploads the bytes straight to storage, then calls commit.",
+          "The pending screenshot has `status` `pending` and `image_url` null; it never appears in pull feeds until committed.",
+          "`upload.headers` must be sent verbatim on the PUT."
+        ]
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        },
+        "sync_not_available": {
+          "status": 429,
+          "body": {
+            "code": "limit_exceeded",
+            "reason": "sync_not_available",
+            "message": "Cloud sync is included with paid plans. Upgrade to keep your notes and screenshots across devices.",
+            "cta": "upgrade"
+          },
+          "semantics": [
+            "A plan gate: the free plan without retained data cannot sync. `resets_at` is omitted."
+          ],
+          "plan": "free",
+          "request": {
+            "client_id": "00000000-0000-4000-8000-0000000000d1",
+            "platform": "youtube",
+            "content_id": "https://www.youtube.com/watch?v=contractv1",
+            "video_timestamp": 3.0,
+            "width": 640,
+            "height": 360,
+            "created_at": 1768474803000,
+            "size_bytes": 1000,
+            "content_type": "image/jpeg"
+          }
+        },
+        "screenshot_deleted": {
+          "status": 409,
+          "request": {
+            "client_id": "00000000-0000-4000-8000-0000000000d1",
+            "platform": "youtube",
+            "content_id": "https://www.youtube.com/watch?v=contractv1",
+            "video_timestamp": 3.0,
+            "width": 640,
+            "height": 360,
+            "created_at": 1768474803000,
+            "size_bytes": 1000,
+            "content_type": "image/jpeg"
+          },
+          "body": {
+            "code": "sync_error",
+            "reason": "screenshot_deleted",
+            "message": "This screenshot was deleted."
+          },
+          "semantics": [
+            "A tombstoned screenshot cannot be uploaded again."
+          ]
+        }
+      },
+      "null": {
+        "status": 200,
+        "request": {
+          "client_id": "00000000-0000-4000-8000-0000000000d1",
+          "platform": "youtube",
+          "content_id": "https://www.youtube.com/watch?v=contractv1",
+          "video_timestamp": 3.0,
+          "width": 640,
+          "height": 360,
+          "created_at": 1768474803000,
+          "size_bytes": 1000,
+          "content_type": "image/jpeg"
+        },
+        "body": {
+          "status": "already_committed",
+          "screenshot": {
+            "type": "screenshot",
+            "client_id": "00000000-0000-4000-8000-0000000000d1",
+            "platform": "youtube",
+            "content_id": "https://www.youtube.com/watch?v=contractv1",
+            "updated_at": 1768474803000,
+            "deleted": false,
+            "video_timestamp": 3.0,
+            "width": 640,
+            "height": 360,
+            "created_at": 1768474803000,
+            "content_type": "image/jpeg",
+            "size_bytes": 1000,
+            "status": "committed",
+            "image_url": "memory://bucket/sync/00000000-0000-4000-8000-0000000000a1/screenshots/00000000-0000-4000-8000-0000000000d1?method=GET&expires_in=900"
+          },
+          "upload": null
+        },
+        "semantics": [
+          "Requesting an upload for an already committed screenshot is idempotent: `upload` is JSON null and no PUT is needed."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "request": {
+          "client_id": "00000000-0000-4000-8000-0000000000d1",
+          "platform": "youtube",
+          "content_id": "https://www.youtube.com/watch?v=contractv1",
+          "video_timestamp": 3.0,
+          "width": 640,
+          "height": 360,
+          "created_at": 1768474803000,
+          "size_bytes": 1000,
+          "content_type": "image/jpeg"
+        },
+        "body": {
+          "status": "upload_required",
+          "screenshot": {
+            "type": "screenshot",
+            "client_id": "00000000-0000-4000-8000-0000000000d1",
+            "platform": "youtube",
+            "content_id": "https://www.youtube.com/watch?v=contractv1",
+            "updated_at": 1768474803000,
+            "deleted": false,
+            "video_timestamp": 3.0,
+            "width": 640,
+            "height": 360,
+            "created_at": 1768474803000,
+            "content_type": "image/jpeg",
+            "size_bytes": 1000,
+            "status": "pending",
+            "image_url": null
+          },
+          "upload": {
+            "method": "PUT",
+            "url": "memory://bucket/sync/00000000-0000-4000-8000-0000000000a1/screenshots/00000000-0000-4000-8000-0000000000d1?method=PUT&content_type=image/jpeg&expires_in=600",
+            "headers": {
+              "Content-Type": "image/jpeg"
+            },
+            "expires_in": 600,
+            "part_size": 0
+          },
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown fields, including inside `upload`."
+        ]
+      },
+      "invalid_type": {
+        "upload_not_object": {
+          "status": 200,
+          "body": {
+            "status": "upload_required",
+            "screenshot": {
+              "type": "screenshot",
+              "client_id": "00000000-0000-4000-8000-0000000000d1",
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474803000,
+              "deleted": false,
+              "video_timestamp": 3.0,
+              "width": 640,
+              "height": 360,
+              "created_at": 1768474803000,
+              "content_type": "image/jpeg",
+              "size_bytes": 1000,
+              "status": "pending",
+              "image_url": null
+            },
+            "upload": "https://example.test/put"
+          },
+          "violations": [
+            {
+              "path": "upload",
+              "expected": "object",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "expires_in_as_string": {
+          "status": 200,
+          "body": {
+            "status": "upload_required",
+            "screenshot": {
+              "type": "screenshot",
+              "client_id": "00000000-0000-4000-8000-0000000000d1",
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474803000,
+              "deleted": false,
+              "video_timestamp": 3.0,
+              "width": 640,
+              "height": 360,
+              "created_at": 1768474803000,
+              "content_type": "image/jpeg",
+              "size_bytes": 1000,
+              "status": "pending",
+              "image_url": null
+            },
+            "upload": {
+              "method": "PUT",
+              "url": "memory://bucket/sync/00000000-0000-4000-8000-0000000000a1/screenshots/00000000-0000-4000-8000-0000000000d1?method=PUT&content_type=image/jpeg&expires_in=600",
+              "headers": {
+                "Content-Type": "image/jpeg"
+              },
+              "expires_in": "600"
+            }
+          },
+          "violations": [
+            {
+              "path": "upload.expires_in",
+              "expected": "non-negative-integer",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "screenshot_status_numeric": {
+          "status": 200,
+          "body": {
+            "status": "upload_required",
+            "screenshot": {
+              "type": "screenshot",
+              "client_id": "00000000-0000-4000-8000-0000000000d1",
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474803000,
+              "deleted": false,
+              "video_timestamp": 3.0,
+              "width": 640,
+              "height": 360,
+              "created_at": 1768474803000,
+              "content_type": "image/jpeg",
+              "size_bytes": 1000,
+              "status": 0,
+              "image_url": null
+            },
+            "upload": {
+              "method": "PUT",
+              "url": "memory://bucket/sync/00000000-0000-4000-8000-0000000000a1/screenshots/00000000-0000-4000-8000-0000000000d1?method=PUT&content_type=image/jpeg&expires_in=600",
+              "headers": {
+                "Content-Type": "image/jpeg"
+              },
+              "expires_in": 600
+            }
+          },
+          "violations": [
+            {
+              "path": "screenshot.status",
+              "expected": "string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "sync_screenshot_commit",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "POST",
+      "routes": {
+        "canonical": "/api/sync/screenshots/commit/",
+        "legacy_aliases": []
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>",
+        "Content-Type": "application/json"
+      },
+      "success": {
+        "status": 200,
+        "request": {
+          "client_id": "00000000-0000-4000-8000-0000000000d1"
+        },
+        "body": {
+          "status": "committed",
+          "screenshot": {
+            "type": "screenshot",
+            "client_id": "00000000-0000-4000-8000-0000000000d1",
+            "platform": "youtube",
+            "content_id": "https://www.youtube.com/watch?v=contractv1",
+            "updated_at": 1768474803000,
+            "deleted": false,
+            "video_timestamp": 3.0,
+            "width": 640,
+            "height": 360,
+            "created_at": 1768474803000,
+            "content_type": "image/jpeg",
+            "size_bytes": 1000,
+            "status": "committed",
+            "image_url": "memory://bucket/sync/00000000-0000-4000-8000-0000000000a1/screenshots/00000000-0000-4000-8000-0000000000d1?method=GET&expires_in=900"
+          }
+        },
+        "semantics": [
+          "Step 3 of 3: the server verified the uploaded object, published the row and returned a short-lived presigned `image_url`.",
+          "`size_bytes` is the verified stored size."
+        ]
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        },
+        "upload_missing": {
+          "status": 409,
+          "request": {
+            "client_id": "00000000-0000-4000-8000-0000000000d1"
+          },
+          "body": {
+            "code": "sync_error",
+            "reason": "upload_missing",
+            "message": "The image has not been uploaded yet. Upload it with the issued URL, then commit again."
+          },
+          "semantics": [
+            "Pending upload: the PUT has not landed yet; clients retry the PUT and then commit again."
+          ]
+        },
+        "not_found": {
+          "status": 404,
+          "request": {
+            "client_id": "00000000-0000-4000-8000-0000000000d1"
+          },
+          "body": {
+            "code": "sync_error",
+            "reason": "not_found",
+            "message": "No upload was requested for this screenshot."
+          },
+          "semantics": [
+            "Commit without a prior upload-url request."
+          ]
+        }
+      },
+      "null": {
+        "status": 400,
+        "request": {
+          "client_id": null
+        },
+        "body": {
+          "client_id": [
+            "This field may not be null."
+          ]
+        },
+        "semantics": [
+          "The success body has no nullable fields; a null input is a plain DRF field error."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "request": {
+          "client_id": "00000000-0000-4000-8000-0000000000d1"
+        },
+        "body": {
+          "status": "committed",
+          "screenshot": {
+            "type": "screenshot",
+            "client_id": "00000000-0000-4000-8000-0000000000d1",
+            "platform": "youtube",
+            "content_id": "https://www.youtube.com/watch?v=contractv1",
+            "updated_at": 1768474803000,
+            "deleted": false,
+            "video_timestamp": 3.0,
+            "width": 640,
+            "height": 360,
+            "created_at": 1768474803000,
+            "content_type": "image/jpeg",
+            "size_bytes": 1000,
+            "status": "committed",
+            "image_url": "memory://bucket/sync/00000000-0000-4000-8000-0000000000a1/screenshots/00000000-0000-4000-8000-0000000000d1?method=GET&expires_in=900",
+            "dominant_color": "#ffffff"
+          },
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown fields."
+        ]
+      },
+      "invalid_type": {
+        "status_as_bool": {
+          "status": 200,
+          "body": {
+            "status": true,
+            "screenshot": {
+              "type": "screenshot",
+              "client_id": "00000000-0000-4000-8000-0000000000d1",
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474803000,
+              "deleted": false,
+              "video_timestamp": 3.0,
+              "width": 640,
+              "height": 360,
+              "created_at": 1768474803000,
+              "content_type": "image/jpeg",
+              "size_bytes": 1000,
+              "status": "committed",
+              "image_url": "memory://bucket/sync/00000000-0000-4000-8000-0000000000a1/screenshots/00000000-0000-4000-8000-0000000000d1?method=GET&expires_in=900"
+            }
+          },
+          "violations": [
+            {
+              "path": "status",
+              "expected": "string",
+              "actual": "boolean"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "image_url_as_object": {
+          "status": 200,
+          "body": {
+            "status": "committed",
+            "screenshot": {
+              "type": "screenshot",
+              "client_id": "00000000-0000-4000-8000-0000000000d1",
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474803000,
+              "deleted": false,
+              "video_timestamp": 3.0,
+              "width": 640,
+              "height": 360,
+              "created_at": 1768474803000,
+              "content_type": "image/jpeg",
+              "size_bytes": 1000,
+              "status": "committed",
+              "image_url": {
+                "href": "memory://bucket/sync/00000000-0000-4000-8000-0000000000a1/screenshots/00000000-0000-4000-8000-0000000000d1?method=GET&expires_in=900"
+              }
+            }
+          },
+          "violations": [
+            {
+              "path": "screenshot.image_url",
+              "expected": "string",
+              "actual": "object"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "size_as_string": {
+          "status": 200,
+          "body": {
+            "status": "committed",
+            "screenshot": {
+              "type": "screenshot",
+              "client_id": "00000000-0000-4000-8000-0000000000d1",
+              "platform": "youtube",
+              "content_id": "https://www.youtube.com/watch?v=contractv1",
+              "updated_at": 1768474803000,
+              "deleted": false,
+              "video_timestamp": 3.0,
+              "width": 640,
+              "height": 360,
+              "created_at": 1768474803000,
+              "content_type": "image/jpeg",
+              "size_bytes": "1000",
+              "status": "committed",
+              "image_url": "memory://bucket/sync/00000000-0000-4000-8000-0000000000a1/screenshots/00000000-0000-4000-8000-0000000000d1?method=GET&expires_in=900"
+            }
+          },
+          "violations": [
+            {
+              "path": "screenshot.size_bytes",
+              "expected": "non-negative-integer",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "sync_screenshot_image_url",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "GET",
+      "routes": {
+        "canonical": "/api/sync/screenshots/00000000-0000-4000-8000-0000000000d1/image-url/",
+        "legacy_aliases": [],
+        "route_template": "/api/sync/screenshots/<uuid:client_id>/image-url/"
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>"
+      },
+      "success": {
+        "status": 200,
+        "body": {
+          "image_url": "memory://bucket/sync/00000000-0000-4000-8000-0000000000a1/screenshots/00000000-0000-4000-8000-0000000000d1?method=GET&expires_in=900",
+          "expires_in": 900
+        },
+        "semantics": [
+          "Returns a fresh presigned GET `image_url` and its TTL `expires_in` in whole seconds for a live committed screenshot."
+        ]
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        },
+        "sync_not_available": {
+          "status": 429,
+          "body": {
+            "code": "limit_exceeded",
+            "reason": "sync_not_available",
+            "message": "Cloud sync is included with paid plans. Upgrade to keep your notes and screenshots across devices.",
+            "cta": "upgrade"
+          },
+          "semantics": [
+            "A plan gate: the free plan without retained data cannot sync. `resets_at` is omitted."
+          ],
+          "plan": "free"
+        },
+        "not_found": {
+          "status": 404,
+          "route": "/api/sync/screenshots/00000000-0000-4000-8000-0000000000d9/image-url/",
+          "body": {
+            "code": "sync_error",
+            "reason": "not_found",
+            "message": "Screenshot not found."
+          },
+          "semantics": [
+            "An unknown or other-user screenshot id returns structured 404 `sync_error`."
+          ]
+        }
+      },
+      "null": {
+        "status": 404,
+        "route": "/api/sync/screenshots/00000000-0000-4000-8000-0000000000d2/image-url/",
+        "body": {
+          "code": "sync_error",
+          "reason": "not_found",
+          "message": "Screenshot not found."
+        },
+        "semantics": [
+          "A deleted (tombstone) or uncommitted screenshot has no downloadable image URL and returns 404 `not_found` rather than a null URL."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "image_url": "memory://bucket/sync/00000000-0000-4000-8000-0000000000a1/screenshots/00000000-0000-4000-8000-0000000000d1?method=GET&expires_in=900",
+          "expires_in": 900,
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown top-level fields."
+        ]
+      },
+      "invalid_type": {
+        "image_url_as_null": {
+          "status": 200,
+          "body": {
+            "image_url": null,
+            "expires_in": 900
+          },
+          "violations": [
+            {
+              "path": "image_url",
+              "expected": "string",
+              "actual": "null"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "expires_in_as_string": {
+          "status": 200,
+          "body": {
+            "image_url": "memory://bucket/sync/00000000-0000-4000-8000-0000000000a1/screenshots/00000000-0000-4000-8000-0000000000d1?method=GET&expires_in=900",
+            "expires_in": "900"
+          },
+          "violations": [
+            {
+              "path": "expires_in",
+              "expected": "non-negative-integer",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "files_list",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "GET",
+      "routes": {
+        "canonical": "/api/files/files/",
+        "legacy_aliases": [
+          "/api/userspace/files/"
+        ]
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>"
+      },
+      "success": {
+        "status": 200,
+        "body": {
+          "files": [
+            {
+              "id": "00000000-0000-4000-8000-0000000000e1",
+              "name": "lecture-notes.pdf",
+              "path": "https://storage.example.test/userspace/lecture-notes.pdf",
+              "created_date": "2026-01-14T09:30:00Z",
+              "size": 2048.0,
+              "folder_id": "00000000-0000-4000-8000-0000000000f1"
+            },
+            {
+              "id": "00000000-0000-4000-8000-0000000000e2",
+              "name": "unfiled.pdf",
+              "path": "https://storage.example.test/userspace/unfiled.pdf",
+              "created_date": "2026-01-13T08:00:00Z",
+              "size": 512.0,
+              "folder_id": "00000000-0000-0000-0000-000000000000"
+            }
+          ]
+        },
+        "semantics": [
+          "Wrapped in a `files` object, newest `created_date` first.",
+          "`size` is a JSON number of bytes (float). `created_date` is rendered in the server's TIME_ZONE (UTC here, so it ends in `Z`).",
+          "The legacy alias /api/userspace/files/ renders the identical body."
+        ]
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        }
+      },
+      "null": {
+        "status": 200,
+        "body": {
+          "files": [
+            {
+              "id": "00000000-0000-4000-8000-0000000000e2",
+              "name": "unfiled.pdf",
+              "path": "https://storage.example.test/userspace/unfiled.pdf",
+              "created_date": "2026-01-13T08:00:00Z",
+              "size": 512.0,
+              "folder_id": "00000000-0000-0000-0000-000000000000"
+            }
+          ]
+        },
+        "semantics": [
+          "A file that is not in a folder carries the nil UUID in `folder_id`, never null.",
+          "An empty library is `{\"files\": []}`."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "files": [
+            {
+              "id": "00000000-0000-4000-8000-0000000000e1",
+              "name": "lecture-notes.pdf",
+              "path": "https://storage.example.test/userspace/lecture-notes.pdf",
+              "created_date": "2026-01-14T09:30:00Z",
+              "size": 2048.0,
+              "folder_id": "00000000-0000-4000-8000-0000000000f1",
+              "page_count": 12
+            },
+            {
+              "id": "00000000-0000-4000-8000-0000000000e2",
+              "name": "unfiled.pdf",
+              "path": "https://storage.example.test/userspace/unfiled.pdf",
+              "created_date": "2026-01-13T08:00:00Z",
+              "size": 512.0,
+              "folder_id": "00000000-0000-0000-0000-000000000000"
+            }
+          ],
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown top-level and per-file fields."
+        ]
+      },
+      "invalid_type": {
+        "numeric_id": {
+          "status": 200,
+          "body": {
+            "files": [
+              {
+                "id": 41,
+                "name": "lecture-notes.pdf",
+                "path": "https://storage.example.test/userspace/lecture-notes.pdf",
+                "created_date": "2026-01-14T09:30:00Z",
+                "size": 2048.0,
+                "folder_id": "00000000-0000-4000-8000-0000000000f1"
+              },
+              {
+                "id": "00000000-0000-4000-8000-0000000000e2",
+                "name": "unfiled.pdf",
+                "path": "https://storage.example.test/userspace/unfiled.pdf",
+                "created_date": "2026-01-13T08:00:00Z",
+                "size": 512.0,
+                "folder_id": "00000000-0000-0000-0000-000000000000"
+              }
+            ]
+          },
+          "violations": [
+            {
+              "path": "files[0].id",
+              "expected": "uuid-string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "null_folder_id": {
+          "status": 200,
+          "body": {
+            "files": [
+              {
+                "id": "00000000-0000-4000-8000-0000000000e1",
+                "name": "lecture-notes.pdf",
+                "path": "https://storage.example.test/userspace/lecture-notes.pdf",
+                "created_date": "2026-01-14T09:30:00Z",
+                "size": 2048.0,
+                "folder_id": "00000000-0000-4000-8000-0000000000f1"
+              },
+              {
+                "id": "00000000-0000-4000-8000-0000000000e2",
+                "name": "unfiled.pdf",
+                "path": "https://storage.example.test/userspace/unfiled.pdf",
+                "created_date": "2026-01-13T08:00:00Z",
+                "size": 512.0,
+                "folder_id": null
+              }
+            ]
+          },
+          "violations": [
+            {
+              "path": "files[1].folder_id",
+              "expected": "uuid-string",
+              "actual": "null"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "size_as_string": {
+          "status": 200,
+          "body": {
+            "files": [
+              {
+                "id": "00000000-0000-4000-8000-0000000000e1",
+                "name": "lecture-notes.pdf",
+                "path": "https://storage.example.test/userspace/lecture-notes.pdf",
+                "created_date": "2026-01-14T09:30:00Z",
+                "size": "2048",
+                "folder_id": "00000000-0000-4000-8000-0000000000f1"
+              },
+              {
+                "id": "00000000-0000-4000-8000-0000000000e2",
+                "name": "unfiled.pdf",
+                "path": "https://storage.example.test/userspace/unfiled.pdf",
+                "created_date": "2026-01-13T08:00:00Z",
+                "size": 512.0,
+                "folder_id": "00000000-0000-0000-0000-000000000000"
+              }
+            ]
+          },
+          "violations": [
+            {
+              "path": "files[0].size",
+              "expected": "number",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "files_not_array": {
+          "status": 200,
+          "body": {
+            "files": null
+          },
+          "violations": [
+            {
+              "path": "files",
+              "expected": "array",
+              "actual": "null"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      },
+      "variants": {
+        "empty_library": {
+          "status": 200,
+          "body": {
+            "files": []
+          },
+          "semantics": [
+            "No files is an empty list, never null."
+          ]
+        }
+      }
+    },
+    {
+      "id": "files_upload",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "POST",
+      "routes": {
+        "canonical": "/api/files/files/",
+        "legacy_aliases": [
+          "/api/userspace/files/"
+        ]
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>",
+        "Content-Type": "multipart/form-data"
+      },
+      "success": {
+        "status": 200,
+        "request": {
+          "multipart": {
+            "field": "file",
+            "filename": "upload.pdf",
+            "content_type": "application/pdf",
+            "size_bytes": 12
+          }
+        },
+        "body": {
+          "status": "file uploaded",
+          "file": {
+            "id": "00000000-0000-4000-8000-0000000000e3",
+            "name": "upload.pdf",
+            "path": "memory://bucket.com/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e3.pdf",
+            "created_date": "2026-01-15T12:00:00Z",
+            "size": 12.0,
+            "folder_id": "0"
+          }
+        },
+        "semantics": [
+          "Returns HTTP 200 with `status: \"file uploaded\"` and the serialized `file` object.",
+          "Server-generated `file.id` and the UUID segment of `file.path` are normalized in tests to the synthetic UUID 00000000-0000-4000-8000-0000000000e3.",
+          "Current backend quirk: `File.folder_id` uses `default=0` and the POST view serializes the unrefreshed model instance, so upload renders `folder_id: \"0\"` whereas subsequent `GET /api/files/files/` reads render the nil UUID `00000000-0000-0000-0000-000000000000`.",
+          "The legacy alias /api/userspace/files/ renders the identical body."
+        ],
+        "clock": "2026-01-15T12:00:00+00:00"
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        },
+        "missing_file": {
+          "status": 400,
+          "body": {
+            "error": "No file provided"
+          },
+          "semantics": [
+            "Omitting the `file` multipart field returns 400 `{\"error\": ...}`."
+          ]
+        },
+        "non_pdf_file": {
+          "status": 400,
+          "request": {
+            "multipart": {
+              "field": "file",
+              "filename": "notes.txt",
+              "content_type": "text/plain",
+              "size_bytes": 12
+            }
+          },
+          "body": {
+            "error": "Only PDF files are allowed"
+          },
+          "semantics": [
+            "Non-PDF MIME types are rejected with HTTP 400."
+          ]
+        },
+        "max_file_size": {
+          "status": 429,
+          "body": {
+            "code": "limit_exceeded",
+            "reason": "max_file_size",
+            "message": "This file exceeds your plan's 10 MB per-file limit.",
+            "cta": "upgrade"
+          },
+          "semantics": [
+            "Structured 429 LimitExceeded when a single upload exceeds the plan's `max_file_size_mb`. `resets_at` is omitted because waiting does not help."
+          ],
+          "plan": "free"
+        },
+        "storage_limit": {
+          "status": 429,
+          "body": {
+            "code": "limit_exceeded",
+            "reason": "storage_limit",
+            "message": "You have used your 100 MB of storage. Delete some files or upgrade your plan.",
+            "cta": "upgrade"
+          },
+          "semantics": [
+            "Structured 429 LimitExceeded when remaining combined storage (files + screenshots) cannot fit the upload. `resets_at` is omitted."
+          ],
+          "plan": "free"
+        }
+      },
+      "null": {
+        "status": 400,
+        "body": {
+          "error": "No file provided"
+        },
+        "semantics": [
+          "An empty upload with no `file` part is rejected with HTTP 400."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "status": "file uploaded",
+          "file": {
+            "id": "00000000-0000-4000-8000-0000000000e3",
+            "name": "upload.pdf",
+            "path": "memory://bucket.com/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e3.pdf",
+            "created_date": "2026-01-15T12:00:00Z",
+            "size": 12.0,
+            "folder_id": "0",
+            "page_count": 1
+          },
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown top-level and `file` fields."
+        ]
+      },
+      "invalid_type": {
+        "file_id_numeric": {
+          "status": 200,
+          "body": {
+            "status": "file uploaded",
+            "file": {
+              "id": 99,
+              "name": "upload.pdf",
+              "path": "memory://bucket.com/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e3.pdf",
+              "created_date": "2026-01-15T12:00:00Z",
+              "size": 12.0,
+              "folder_id": "0"
+            }
+          },
+          "violations": [
+            {
+              "path": "file.id",
+              "expected": "uuid-string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "size_as_string": {
+          "status": 200,
+          "body": {
+            "status": "file uploaded",
+            "file": {
+              "id": "00000000-0000-4000-8000-0000000000e3",
+              "name": "upload.pdf",
+              "path": "memory://bucket.com/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e3.pdf",
+              "created_date": "2026-01-15T12:00:00Z",
+              "size": "12",
+              "folder_id": "0"
+            }
+          },
+          "violations": [
+            {
+              "path": "file.size",
+              "expected": "number",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_file_object": {
+          "status": 200,
+          "body": {
+            "status": "file uploaded"
+          },
+          "violations": [
+            {
+              "path": "file",
+              "expected": "object",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "files_update",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "PATCH",
+      "routes": {
+        "canonical": "/api/files/files/",
+        "legacy_aliases": [
+          "/api/userspace/files/"
+        ]
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>",
+        "Content-Type": "application/json"
+      },
+      "success": {
+        "status": 200,
+        "request": {
+          "file_id": "00000000-0000-4000-8000-0000000000e1",
+          "new_name": "renamed-notes.pdf",
+          "folder_id": "00000000-0000-4000-8000-0000000000f2"
+        },
+        "body": {
+          "message": "File updated successfully",
+          "new_name": "renamed-notes.pdf",
+          "folder_id": "00000000-0000-4000-8000-0000000000f2"
+        },
+        "semantics": [
+          "Renames and/or moves a file owned by the signed-in user and returns the resulting `new_name` and `folder_id`.",
+          "The legacy alias /api/userspace/files/ renders the identical body."
+        ]
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        },
+        "missing_file_id": {
+          "status": 400,
+          "request": {
+            "new_name": "renamed-notes.pdf"
+          },
+          "body": {
+            "error": "File ID is required"
+          },
+          "semantics": [
+            "Omitting `file_id` returns HTTP 400."
+          ]
+        },
+        "not_found": {
+          "status": 404,
+          "request": {
+            "file_id": "00000000-0000-4000-8000-0000000000e9",
+            "new_name": "renamed-notes.pdf"
+          },
+          "body": {
+            "error": "File not found"
+          },
+          "semantics": [
+            "Unknown or other-user `file_id` returns HTTP 404."
+          ]
+        }
+      },
+      "null": {
+        "status": 200,
+        "request": {
+          "file_id": "00000000-0000-4000-8000-0000000000e1",
+          "folder_id": "00000000-0000-0000-0000-000000000000"
+        },
+        "body": {
+          "message": "File updated successfully",
+          "new_name": "lecture-notes.pdf",
+          "folder_id": "00000000-0000-0000-0000-000000000000"
+        },
+        "semantics": [
+          "Moving a file out of a folder sets `folder_id` to the nil UUID (never null) while preserving its existing name."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "message": "File updated successfully",
+          "new_name": "renamed-notes.pdf",
+          "folder_id": "00000000-0000-4000-8000-0000000000f2",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown top-level fields."
+        ]
+      },
+      "invalid_type": {
+        "folder_id_as_null": {
+          "status": 200,
+          "body": {
+            "message": "File updated successfully",
+            "new_name": "renamed-notes.pdf",
+            "folder_id": null
+          },
+          "violations": [
+            {
+              "path": "folder_id",
+              "expected": "uuid-string",
+              "actual": "null"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "new_name_as_number": {
+          "status": 200,
+          "body": {
+            "message": "File updated successfully",
+            "new_name": 42,
+            "folder_id": "00000000-0000-4000-8000-0000000000f2"
+          },
+          "violations": [
+            {
+              "path": "new_name",
+              "expected": "string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "files_delete",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "DELETE",
+      "routes": {
+        "canonical": "/api/files/files/",
+        "legacy_aliases": [
+          "/api/userspace/files/"
+        ]
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>",
+        "Content-Type": "application/json"
+      },
+      "success": {
+        "status": 200,
+        "request": {
+          "file_id": "00000000-0000-4000-8000-0000000000e1"
+        },
+        "body": {
+          "message": "File deleted successfully"
+        },
+        "semantics": [
+          "Deletes the object from storage and removes the database row, returning HTTP 200.",
+          "The legacy alias /api/userspace/files/ renders the identical body."
+        ]
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        },
+        "not_found": {
+          "status": 404,
+          "request": {
+            "file_id": "00000000-0000-4000-8000-0000000000e9"
+          },
+          "body": {
+            "error": "File not found"
+          },
+          "semantics": [
+            "Unknown or other-user `file_id` returns HTTP 404."
+          ]
+        }
+      },
+      "null": {
+        "status": 400,
+        "request": {
+          "file_id": null
+        },
+        "body": {
+          "error": "File ID is required"
+        },
+        "semantics": [
+          "A null or missing `file_id` is rejected with HTTP 400."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "message": "File deleted successfully",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown top-level fields."
+        ]
+      },
+      "invalid_type": {
+        "message_as_number": {
+          "status": 200,
+          "body": {
+            "message": 200
+          },
+          "violations": [
+            {
+              "path": "message",
+              "expected": "string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "folders_list",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "GET",
+      "routes": {
+        "canonical": "/api/files/folders/",
+        "legacy_aliases": [
+          "/api/userspace/folders/"
+        ]
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>"
+      },
+      "success": {
+        "status": 200,
+        "body": [
+          {
+            "id": "00000000-0000-4000-8000-0000000000f1",
+            "name": "Lectures",
+            "items": 1,
+            "size": 2048.0,
+            "created_date": "2026-01-10T07:00:00Z"
+          },
+          {
+            "id": "00000000-0000-4000-8000-0000000000f2",
+            "name": "Empty",
+            "items": 0,
+            "size": 0,
+            "created_date": "2026-01-11T07:00:00Z"
+          }
+        ],
+        "semantics": [
+          "The folder list is a bare JSON array, not wrapped in an object (unlike /files/).",
+          "Row order is not guaranteed by the view; fixtures are ordered by `created_date` and clients must not depend on order.",
+          "`items` and `size` are aggregates over the folder's files; an empty folder has items 0 and size 0.",
+          "`user_id` is write-only and never rendered. The legacy alias /api/userspace/folders/ renders the identical body."
+        ]
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        }
+      },
+      "null": {
+        "status": 200,
+        "body": [],
+        "semantics": [
+          "No folders is an empty JSON array."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": [
+          {
+            "id": "00000000-0000-4000-8000-0000000000f1",
+            "name": "Lectures",
+            "items": 1,
+            "size": 2048.0,
+            "created_date": "2026-01-10T07:00:00Z",
+            "future_field": "ignored-by-v1-clients"
+          },
+          {
+            "id": "00000000-0000-4000-8000-0000000000f2",
+            "name": "Empty",
+            "items": 0,
+            "size": 0,
+            "created_date": "2026-01-11T07:00:00Z"
+          }
+        ],
+        "semantics": [
+          "Clients must ignore unknown per-folder fields."
+        ]
+      },
+      "invalid_type": {
+        "numeric_id": {
+          "status": 200,
+          "body": [
+            {
+              "id": 7,
+              "name": "Lectures",
+              "items": 1,
+              "size": 2048.0,
+              "created_date": "2026-01-10T07:00:00Z"
+            },
+            {
+              "id": "00000000-0000-4000-8000-0000000000f2",
+              "name": "Empty",
+              "items": 0,
+              "size": 0,
+              "created_date": "2026-01-11T07:00:00Z"
+            }
+          ],
+          "violations": [
+            {
+              "path": "[0].id",
+              "expected": "uuid-string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "items_as_string": {
+          "status": 200,
+          "body": [
+            {
+              "id": "00000000-0000-4000-8000-0000000000f1",
+              "name": "Lectures",
+              "items": "1",
+              "size": 2048.0,
+              "created_date": "2026-01-10T07:00:00Z"
+            },
+            {
+              "id": "00000000-0000-4000-8000-0000000000f2",
+              "name": "Empty",
+              "items": 0,
+              "size": 0,
+              "created_date": "2026-01-11T07:00:00Z"
+            }
+          ],
+          "violations": [
+            {
+              "path": "[0].items",
+              "expected": "non-negative-integer",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "wrapped_object": {
+          "status": 200,
+          "body": {
+            "folders": [
+              {
+                "id": "00000000-0000-4000-8000-0000000000f1",
+                "name": "Lectures",
+                "items": 1,
+                "size": 2048.0,
+                "created_date": "2026-01-10T07:00:00Z"
+              },
+              {
+                "id": "00000000-0000-4000-8000-0000000000f2",
+                "name": "Empty",
+                "items": 0,
+                "size": 0,
+                "created_date": "2026-01-11T07:00:00Z"
+              }
+            ]
+          },
+          "violations": [
+            {
+              "path": "",
+              "expected": "array",
+              "actual": "object"
+            }
+          ],
+          "consumer_expectation": "The list is a bare array; a wrapped object is a different contract."
+        }
+      }
+    },
+    {
+      "id": "folders_create",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "POST",
+      "routes": {
+        "canonical": "/api/files/folders/",
+        "legacy_aliases": [
+          "/api/userspace/folders/"
+        ]
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>",
+        "Content-Type": "application/json"
+      },
+      "success": {
+        "status": 201,
+        "request": {
+          "name": "Study Notes"
+        },
+        "body": {
+          "id": "00000000-0000-4000-8000-0000000000f3",
+          "name": "Study Notes",
+          "items": 0,
+          "size": 0,
+          "created_date": "2026-01-15T12:00:00Z"
+        },
+        "semantics": [
+          "Creates a folder for the signed-in user and returns HTTP 201 with the serialized folder (`items: 0`, `size: 0`, `user_id` omitted).",
+          "Server-generated `id` and `created_date` are checked as valid UUID / UTC ISO datetime and normalized in tests.",
+          "The legacy alias /api/userspace/folders/ renders the identical body."
+        ]
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        },
+        "missing_name": {
+          "status": 400,
+          "request": {},
+          "body": {
+            "error": "Folder name is required"
+          },
+          "semantics": [
+            "Omitting `name` returns HTTP 400."
+          ]
+        }
+      },
+      "null": {
+        "status": 400,
+        "request": {
+          "name": null
+        },
+        "body": {
+          "error": "Folder name is required"
+        },
+        "semantics": [
+          "A null folder `name` is rejected with HTTP 400."
+        ]
+      },
+      "extra_field": {
+        "status": 201,
+        "body": {
+          "id": "00000000-0000-4000-8000-0000000000f3",
+          "name": "Study Notes",
+          "items": 0,
+          "size": 0,
+          "created_date": "2026-01-15T12:00:00Z",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown top-level fields."
+        ]
+      },
+      "invalid_type": {
+        "id_as_number": {
+          "status": 201,
+          "body": {
+            "id": 3,
+            "name": "Study Notes",
+            "items": 0,
+            "size": 0,
+            "created_date": "2026-01-15T12:00:00Z"
+          },
+          "violations": [
+            {
+              "path": "id",
+              "expected": "uuid-string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "items_as_string": {
+          "status": 201,
+          "body": {
+            "id": "00000000-0000-4000-8000-0000000000f3",
+            "name": "Study Notes",
+            "items": "0",
+            "size": 0,
+            "created_date": "2026-01-15T12:00:00Z"
+          },
+          "violations": [
+            {
+              "path": "items",
+              "expected": "non-negative-integer",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "folders_update",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "PATCH",
+      "routes": {
+        "canonical": "/api/files/folders/",
+        "legacy_aliases": [
+          "/api/userspace/folders/"
+        ]
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>",
+        "Content-Type": "application/json"
+      },
+      "success": {
+        "status": 200,
+        "request": {
+          "folder_id": "00000000-0000-4000-8000-0000000000f1",
+          "new_name": "Renamed Lectures"
+        },
+        "body": {
+          "success": true,
+          "message": "Folder renamed successfully to Renamed Lectures",
+          "new_folder_name": "Renamed Lectures"
+        },
+        "semantics": [
+          "Renames a folder owned by the signed-in user and returns `success: true` with `new_folder_name`.",
+          "The legacy alias /api/userspace/folders/ renders the identical body."
+        ]
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        },
+        "not_found": {
+          "status": 404,
+          "request": {
+            "folder_id": "00000000-0000-4000-8000-0000000000f9",
+            "new_name": "Renamed Lectures"
+          },
+          "body": {
+            "error": "Folder not found or unauthorized"
+          },
+          "semantics": [
+            "Unknown or other-user `folder_id` returns HTTP 404."
+          ]
+        }
+      },
+      "null": {
+        "status": 400,
+        "request": {
+          "folder_id": "00000000-0000-4000-8000-0000000000f1",
+          "new_name": null
+        },
+        "body": {
+          "error": "folder_id and new_name are required"
+        },
+        "semantics": [
+          "A null or missing `folder_id` or `new_name` is rejected with HTTP 400."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "message": "Folder renamed successfully to Renamed Lectures",
+          "new_folder_name": "Renamed Lectures",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown top-level fields."
+        ]
+      },
+      "invalid_type": {
+        "success_as_string": {
+          "status": 200,
+          "body": {
+            "success": "true",
+            "message": "Folder renamed successfully to Renamed Lectures",
+            "new_folder_name": "Renamed Lectures"
+          },
+          "violations": [
+            {
+              "path": "success",
+              "expected": "boolean",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "new_folder_name_as_number": {
+          "status": 200,
+          "body": {
+            "success": true,
+            "message": "Folder renamed successfully to Renamed Lectures",
+            "new_folder_name": 123
+          },
+          "violations": [
+            {
+              "path": "new_folder_name",
+              "expected": "string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "folders_delete",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "DELETE",
+      "routes": {
+        "canonical": "/api/files/folders/",
+        "legacy_aliases": [
+          "/api/userspace/folders/"
+        ]
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>",
+        "Content-Type": "application/json"
+      },
+      "success": {
+        "status": 200,
+        "request": {
+          "folder_id": "00000000-0000-4000-8000-0000000000f1"
+        },
+        "body": {
+          "message": "Folder and all associated files deleted successfully",
+          "success": true
+        },
+        "semantics": [
+          "Deletes the folder and its files from storage and the database, returning HTTP 200 with `success: true`.",
+          "The legacy alias /api/userspace/folders/ renders the identical body."
+        ]
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        },
+        "not_found": {
+          "status": 404,
+          "request": {
+            "folder_id": "00000000-0000-4000-8000-0000000000f9"
+          },
+          "body": {
+            "error": "Folder not found or access denied"
+          },
+          "semantics": [
+            "Unknown or other-user `folder_id` returns HTTP 404."
+          ]
+        }
+      },
+      "null": {
+        "status": 400,
+        "request": {
+          "folder_id": null
+        },
+        "body": {
+          "error": "folder_id is required"
+        },
+        "semantics": [
+          "A null or missing `folder_id` is rejected with HTTP 400."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "message": "Folder and all associated files deleted successfully",
+          "success": true,
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown top-level fields."
+        ]
+      },
+      "invalid_type": {
+        "success_as_string": {
+          "status": 200,
+          "body": {
+            "message": "Folder and all associated files deleted successfully",
+            "success": "true"
+          },
+          "violations": [
+            {
+              "path": "success",
+              "expected": "boolean",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "message_as_null": {
+          "status": 200,
+          "body": {
+            "message": null,
+            "success": true
+          },
+          "violations": [
+            {
+              "path": "message",
+              "expected": "string",
+              "actual": "null"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    }
+  ]
+}

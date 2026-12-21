@@ -1,0 +1,744 @@
+{
+  "contract": "http",
+  "version": "v1",
+  "description": "Signed-in plan, usage counters, summary generation, and structured quota 429 refusals.",
+  "operations": [
+    {
+      "id": "plans_me",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "GET",
+      "routes": {
+        "canonical": "/api/plans/me/",
+        "legacy_aliases": []
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>"
+      },
+      "success": {
+        "status": 200,
+        "body": {
+          "plan": {
+            "slug": "free",
+            "name": "Free",
+            "description": "Everything you need to study smarter, free with an account.",
+            "monthly_price_usd": 0.0,
+            "daily_summaries": 5,
+            "daily_chat_messages": 15,
+            "max_chat_query_chars": 1000,
+            "transcript_token_budget": 8000,
+            "storage_limit_mb": 100,
+            "max_file_size_mb": 10,
+            "max_note_chars": 1000,
+            "max_notes_per_video": 100,
+            "max_screenshots_per_video": 40,
+            "cloud_sync": false
+          },
+          "usage": {
+            "summary": {
+              "used": 2,
+              "limit": 5,
+              "remaining": 3,
+              "resets_at": "2026-01-16T10:00:00+00:00"
+            },
+            "chat": {
+              "used": 1,
+              "limit": 15,
+              "remaining": 14,
+              "resets_at": "2026-01-16T10:30:00+00:00"
+            }
+          }
+        },
+        "semantics": [
+          "Both `usage.summary` and `usage.chat` counters are always present.",
+          "`resets_at` is the UTC ISO-8601 moment the oldest counted event leaves the rolling 24-hour window (the next allowance returns).",
+          "`remaining` is max(0, limit - used)."
+        ],
+        "clock": "2026-01-15T12:00:00+00:00"
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper on this route."
+          ]
+        }
+      },
+      "null": {
+        "status": 200,
+        "body": {
+          "plan": {
+            "slug": "free",
+            "name": "Free",
+            "description": "Everything you need to study smarter, free with an account.",
+            "monthly_price_usd": 0.0,
+            "daily_summaries": 5,
+            "daily_chat_messages": 15,
+            "max_chat_query_chars": 1000,
+            "transcript_token_budget": 8000,
+            "storage_limit_mb": 100,
+            "max_file_size_mb": 10,
+            "max_note_chars": 1000,
+            "max_notes_per_video": 100,
+            "max_screenshots_per_video": 40,
+            "cloud_sync": false
+          },
+          "usage": {
+            "summary": {
+              "used": 0,
+              "limit": 5,
+              "remaining": 5,
+              "resets_at": null
+            },
+            "chat": {
+              "used": 0,
+              "limit": 15,
+              "remaining": 15,
+              "resets_at": null
+            }
+          }
+        },
+        "semantics": [
+          "With no counted events `resets_at` is JSON null (the /me summary), unlike the 429 body which omits the key."
+        ],
+        "clock": "2026-01-15T12:00:00+00:00"
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "plan": {
+            "slug": "free",
+            "name": "Free",
+            "description": "Everything you need to study smarter, free with an account.",
+            "monthly_price_usd": 0.0,
+            "daily_summaries": 5,
+            "daily_chat_messages": 15,
+            "max_chat_query_chars": 1000,
+            "transcript_token_budget": 8000,
+            "storage_limit_mb": 100,
+            "max_file_size_mb": 10,
+            "max_note_chars": 1000,
+            "max_notes_per_video": 100,
+            "max_screenshots_per_video": 40,
+            "cloud_sync": false
+          },
+          "usage": {
+            "summary": {
+              "used": 2,
+              "limit": 5,
+              "remaining": 3,
+              "resets_at": "2026-01-16T10:00:00+00:00"
+            },
+            "chat": {
+              "used": 1,
+              "limit": 15,
+              "remaining": 14,
+              "resets_at": "2026-01-16T10:30:00+00:00",
+              "burst_remaining": 3
+            }
+          },
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown fields at the top level, in `plan`, and in each usage counter."
+        ]
+      },
+      "invalid_type": {
+        "negative_limit": {
+          "status": 200,
+          "body": {
+            "plan": {
+              "slug": "free",
+              "name": "Free",
+              "description": "Everything you need to study smarter, free with an account.",
+              "monthly_price_usd": 0.0,
+              "daily_summaries": 5,
+              "daily_chat_messages": 15,
+              "max_chat_query_chars": 1000,
+              "transcript_token_budget": 8000,
+              "storage_limit_mb": 100,
+              "max_file_size_mb": 10,
+              "max_note_chars": 1000,
+              "max_notes_per_video": 100,
+              "max_screenshots_per_video": 40,
+              "cloud_sync": false
+            },
+            "usage": {
+              "summary": {
+                "used": 2,
+                "limit": 5,
+                "remaining": 3,
+                "resets_at": "2026-01-16T10:00:00+00:00"
+              },
+              "chat": {
+                "used": 1,
+                "limit": -1,
+                "remaining": 14,
+                "resets_at": "2026-01-16T10:30:00+00:00"
+              }
+            }
+          },
+          "violations": [
+            {
+              "path": "usage.chat.limit",
+              "expected": "non-negative-integer",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "reset_as_number": {
+          "status": 200,
+          "body": {
+            "plan": {
+              "slug": "free",
+              "name": "Free",
+              "description": "Everything you need to study smarter, free with an account.",
+              "monthly_price_usd": 0.0,
+              "daily_summaries": 5,
+              "daily_chat_messages": 15,
+              "max_chat_query_chars": 1000,
+              "transcript_token_budget": 8000,
+              "storage_limit_mb": 100,
+              "max_file_size_mb": 10,
+              "max_note_chars": 1000,
+              "max_notes_per_video": 100,
+              "max_screenshots_per_video": 40,
+              "cloud_sync": false
+            },
+            "usage": {
+              "summary": {
+                "used": 2,
+                "limit": 5,
+                "remaining": 3,
+                "resets_at": 1768557600
+              },
+              "chat": {
+                "used": 1,
+                "limit": 15,
+                "remaining": 14,
+                "resets_at": "2026-01-16T10:30:00+00:00"
+              }
+            }
+          },
+          "violations": [
+            {
+              "path": "usage.summary.resets_at",
+              "expected": "iso-datetime-string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_summary_counter": {
+          "status": 200,
+          "body": {
+            "plan": {
+              "slug": "free",
+              "name": "Free",
+              "description": "Everything you need to study smarter, free with an account.",
+              "monthly_price_usd": 0.0,
+              "daily_summaries": 5,
+              "daily_chat_messages": 15,
+              "max_chat_query_chars": 1000,
+              "transcript_token_budget": 8000,
+              "storage_limit_mb": 100,
+              "max_file_size_mb": 10,
+              "max_note_chars": 1000,
+              "max_notes_per_video": 100,
+              "max_screenshots_per_video": 40,
+              "cloud_sync": false
+            },
+            "usage": {
+              "chat": {
+                "used": 1,
+                "limit": 15,
+                "remaining": 14,
+                "resets_at": "2026-01-16T10:30:00+00:00"
+              }
+            }
+          },
+          "violations": [
+            {
+              "path": "usage.summary",
+              "expected": "object",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "used_as_string": {
+          "status": 200,
+          "body": {
+            "plan": {
+              "slug": "free",
+              "name": "Free",
+              "description": "Everything you need to study smarter, free with an account.",
+              "monthly_price_usd": 0.0,
+              "daily_summaries": 5,
+              "daily_chat_messages": 15,
+              "max_chat_query_chars": 1000,
+              "transcript_token_budget": 8000,
+              "storage_limit_mb": 100,
+              "max_file_size_mb": 10,
+              "max_note_chars": 1000,
+              "max_notes_per_video": 100,
+              "max_screenshots_per_video": 40,
+              "cloud_sync": false
+            },
+            "usage": {
+              "summary": {
+                "used": 2,
+                "limit": 5,
+                "remaining": 3,
+                "resets_at": "2026-01-16T10:00:00+00:00"
+              },
+              "chat": {
+                "used": "1",
+                "limit": 15,
+                "remaining": 14,
+                "resets_at": "2026-01-16T10:30:00+00:00"
+              }
+            }
+          },
+          "violations": [
+            {
+              "path": "usage.chat.used",
+              "expected": "non-negative-integer",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      },
+      "variants": {
+        "zero_limit": {
+          "status": 200,
+          "body": {
+            "plan": {
+              "slug": "guest",
+              "name": "Guest",
+              "description": "Try Clip Insights without an account: notes, screenshots and PDF export.",
+              "monthly_price_usd": 0.0,
+              "daily_summaries": 0,
+              "daily_chat_messages": 0,
+              "max_chat_query_chars": 0,
+              "transcript_token_budget": 0,
+              "storage_limit_mb": 0,
+              "max_file_size_mb": 0,
+              "max_note_chars": 500,
+              "max_notes_per_video": 10,
+              "max_screenshots_per_video": 10,
+              "cloud_sync": false
+            },
+            "usage": {
+              "summary": {
+                "used": 0,
+                "limit": 0,
+                "remaining": 0,
+                "resets_at": null
+              },
+              "chat": {
+                "used": 0,
+                "limit": 0,
+                "remaining": 0,
+                "resets_at": null
+              }
+            }
+          },
+          "semantics": [
+            "A limit of 0 means the feature is off: remaining is 0 and `resets_at` is null because waiting never helps."
+          ],
+          "clock": "2026-01-15T12:00:00+00:00"
+        }
+      }
+    },
+    {
+      "id": "summary_create",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "POST",
+      "routes": {
+        "canonical": "/api/videos/summary/",
+        "legacy_aliases": [
+          "/api/textutils/summary/"
+        ]
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>",
+        "Content-Type": "application/json"
+      },
+      "success": {
+        "status": 200,
+        "request": {
+          "youtube_url": "https://example.test/watch?v=contract-v1",
+          "transcription": "Short transcript."
+        },
+        "body": {
+          "success": true,
+          "message": "Your response has been generated successfully.",
+          "youtube_url": "https://example.test/watch?v=contract-v1",
+          "summary": "Concise summary of the lecture.",
+          "keypoints": [
+            "First key insight.",
+            "Second key insight."
+          ],
+          "slice_time": -1
+        },
+        "semantics": [
+          "Returns `success: true`, the generated `summary` string, `keypoints` string array, echoed `youtube_url`, and `slice_time` (defaulting to -1 when omitted).",
+          "Records one summary usage event only when generation succeeds (HTTP 200).",
+          "The legacy alias /api/textutils/summary/ renders the identical body."
+        ]
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "request": {
+            "youtube_url": "https://example.test/watch?v=contract-v1",
+            "transcription": "Short transcript."
+          },
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Guests never reach quota enforcement; they receive 401."
+          ]
+        },
+        "missing_transcription": {
+          "status": 400,
+          "request": {
+            "youtube_url": "https://example.test/watch?v=contract-v1"
+          },
+          "body": {
+            "transcription": [
+              "This field is required."
+            ]
+          },
+          "semantics": [
+            "DRF serializer validation error keyed by missing field name."
+          ]
+        },
+        "daily_limit_exceeded": {
+          "status": 429,
+          "request": {
+            "youtube_url": "https://example.test/watch?v=contract-v1",
+            "transcription": "Short transcript."
+          },
+          "body": {
+            "code": "limit_exceeded",
+            "reason": "daily_summary_limit",
+            "message": "You have used all 5 summaries available in a 24-hour period. Upgrade your plan for more.",
+            "cta": "upgrade",
+            "resets_at": "2026-01-16T09:00:00+00:00"
+          },
+          "semantics": [
+            "A plan quota, not a rate limit: `code` is `limit_exceeded`, `reason` is `daily_summary_limit`, `cta` is `upgrade` on every plan below premium.",
+            "`resets_at` is the UTC moment the oldest counted event leaves the 24-hour window (+00:00 offset).",
+            "Distinct from throttling: a throttled response has `reason` `rate_limited`, `cta` `wait` and a Retry-After header."
+          ],
+          "clock": "2026-01-15T12:00:00+00:00"
+        },
+        "feature_not_available": {
+          "status": 429,
+          "request": {
+            "youtube_url": "https://example.test/watch?v=contract-v1",
+            "transcription": "Short transcript."
+          },
+          "body": {
+            "code": "limit_exceeded",
+            "reason": "summary_not_available",
+            "message": "Your Guest plan does not include summaries. Upgrade to unlock this feature.",
+            "cta": "upgrade"
+          },
+          "semantics": [
+            "When the plan limit is 0 the feature is not included: `resets_at` is omitted from the body (never null) because waiting does not help."
+          ],
+          "plan": "guest"
+        }
+      },
+      "null": {
+        "status": 200,
+        "request": {
+          "youtube_url": "https://example.test/watch?v=contract-v1",
+          "transcription": "Short transcript."
+        },
+        "body": {
+          "success": true,
+          "message": "Your response has been generated successfully.",
+          "youtube_url": "https://example.test/watch?v=contract-v1",
+          "summary": "Concise summary of the lecture.",
+          "keypoints": [],
+          "slice_time": -1
+        },
+        "semantics": [
+          "When no key points are returned, `keypoints` is an empty JSON array, never null."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "request": {
+          "youtube_url": "https://example.test/watch?v=contract-v1",
+          "transcription": "Short transcript."
+        },
+        "body": {
+          "success": true,
+          "message": "Your response has been generated successfully.",
+          "youtube_url": "https://example.test/watch?v=contract-v1",
+          "summary": "Concise summary of the lecture.",
+          "keypoints": [
+            "First key insight.",
+            "Second key insight."
+          ],
+          "slice_time": -1,
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown top-level fields on the summary response."
+        ]
+      },
+      "invalid_type": {
+        "success_as_string": {
+          "status": 200,
+          "body": {
+            "success": "true",
+            "message": "Your response has been generated successfully.",
+            "youtube_url": "https://example.test/watch?v=contract-v1",
+            "summary": "Concise summary of the lecture.",
+            "keypoints": [
+              "First key insight.",
+              "Second key insight."
+            ],
+            "slice_time": -1
+          },
+          "violations": [
+            {
+              "path": "success",
+              "expected": "boolean",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "keypoints_as_null": {
+          "status": 200,
+          "body": {
+            "success": true,
+            "message": "Your response has been generated successfully.",
+            "youtube_url": "https://example.test/watch?v=contract-v1",
+            "summary": "Concise summary of the lecture.",
+            "keypoints": null,
+            "slice_time": -1
+          },
+          "violations": [
+            {
+              "path": "keypoints",
+              "expected": "array",
+              "actual": "null"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "slice_time_as_string": {
+          "status": 200,
+          "body": {
+            "success": true,
+            "message": "Your response has been generated successfully.",
+            "youtube_url": "https://example.test/watch?v=contract-v1",
+            "summary": "Concise summary of the lecture.",
+            "keypoints": [
+              "First key insight.",
+              "Second key insight."
+            ],
+            "slice_time": "-1"
+          },
+          "violations": [
+            {
+              "path": "slice_time",
+              "expected": "number",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "chat_limit_refusal",
+      "response_kind": "error_envelope",
+      "success_contract_ref": "contracts/chat/v1/manifest.json",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "POST",
+      "routes": {
+        "canonical": "/api/videos/chat/",
+        "legacy_aliases": [
+          "/api/textutils/chat/"
+        ]
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>",
+        "Content-Type": "application/json"
+      },
+      "success": {
+        "status": 429,
+        "request": {
+          "youtube_url": "https://example.test/watch?v=contract-v1",
+          "query": "Explain the key point",
+          "transcription": "Short transcript."
+        },
+        "body": {
+          "code": "limit_exceeded",
+          "reason": "daily_chat_limit",
+          "message": "You have used all 15 chat messages available in a 24-hour period. Upgrade your plan for more.",
+          "cta": "upgrade",
+          "resets_at": "2026-01-16T09:00:00+00:00"
+        },
+        "semantics": [
+          "A plan quota, not a rate limit: `code` is `limit_exceeded`, `reason` is `daily_chat_limit`, `cta` is `upgrade` on every plan below premium.",
+          "`resets_at` is the UTC moment the oldest counted event leaves the 24-hour window.",
+          "Distinct from throttling: a throttled response has `reason` `rate_limited`, `cta` `wait` and a Retry-After header."
+        ],
+        "clock": "2026-01-15T12:00:00+00:00",
+        "stream_contract": "contracts/chat/v1/manifest.json"
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "request": {
+            "youtube_url": "https://example.test/watch?v=contract-v1",
+            "query": "Explain the key point",
+            "transcription": "Short transcript."
+          },
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Guests never reach quota enforcement; they receive 401."
+          ]
+        }
+      },
+      "null": {
+        "status": 429,
+        "request": {
+          "youtube_url": "https://example.test/watch?v=contract-v1",
+          "query": "Explain the key point",
+          "transcription": "Short transcript."
+        },
+        "body": {
+          "code": "limit_exceeded",
+          "reason": "chat_not_available",
+          "message": "Your Guest plan does not include chat messages. Upgrade to unlock this feature.",
+          "cta": "upgrade"
+        },
+        "semantics": [
+          "When the plan limit is 0 the feature is not included: `resets_at` is omitted from the body (never null) because waiting does not help."
+        ],
+        "plan": "guest"
+      },
+      "extra_field": {
+        "status": 429,
+        "request": {
+          "youtube_url": "https://example.test/watch?v=contract-v1",
+          "query": "Explain the key point",
+          "transcription": "Short transcript."
+        },
+        "body": {
+          "code": "limit_exceeded",
+          "reason": "daily_chat_limit",
+          "message": "You have used all 15 chat messages available in a 24-hour period. Upgrade your plan for more.",
+          "cta": "upgrade",
+          "resets_at": "2026-01-16T09:00:00+00:00",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown fields on the structured 429 body."
+        ]
+      },
+      "invalid_type": {
+        "reason_as_number": {
+          "status": 429,
+          "body": {
+            "code": "limit_exceeded",
+            "reason": 429,
+            "message": "You have used all 15 chat messages available in a 24-hour period. Upgrade your plan for more.",
+            "cta": "upgrade",
+            "resets_at": "2026-01-16T09:00:00+00:00"
+          },
+          "violations": [
+            {
+              "path": "reason",
+              "expected": "string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "resets_at_as_number": {
+          "status": 429,
+          "body": {
+            "code": "limit_exceeded",
+            "reason": "daily_chat_limit",
+            "message": "You have used all 15 chat messages available in a 24-hour period. Upgrade your plan for more.",
+            "cta": "upgrade",
+            "resets_at": 1768557600
+          },
+          "violations": [
+            {
+              "path": "resets_at",
+              "expected": "iso-datetime-string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_cta": {
+          "status": 429,
+          "body": {
+            "code": "limit_exceeded",
+            "reason": "daily_chat_limit",
+            "message": "You have used all 15 chat messages available in a 24-hour period. Upgrade your plan for more.",
+            "resets_at": "2026-01-16T09:00:00+00:00"
+          },
+          "violations": [
+            {
+              "path": "cta",
+              "expected": "string",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      },
+      "variants": {
+        "premium_wait": {
+          "status": 429,
+          "request": {
+            "youtube_url": "https://example.test/watch?v=contract-v1",
+            "query": "Explain the key point",
+            "transcription": "Short transcript."
+          },
+          "body": {
+            "code": "limit_exceeded",
+            "reason": "daily_chat_limit",
+            "message": "You have used all 200 chat messages available in a 24-hour period.",
+            "cta": "wait",
+            "resets_at": "2026-01-16T09:00:00+00:00"
+          },
+          "semantics": [
+            "Premium has nothing to upgrade to: `cta` is `wait` and the message omits the upgrade hint."
+          ],
+          "plan": "premium",
+          "clock": "2026-01-15T12:00:00+00:00"
+        }
+      },
+      "success_note": "A successful chat response is a text/event-stream covered by contracts/chat/v1/manifest.json. This error_envelope operation models the structured pre-stream 429 refusal payload so schema and consumer checks validate its additive and invalid-type rules directly."
+    }
+  ]
+}

@@ -1,0 +1,182 @@
+{
+  "contract": "http",
+  "version": "v1",
+  "description": "Email and password sign-in.",
+  "operations": [
+    {
+      "id": "email_login",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "POST",
+      "routes": {
+        "canonical": "/api/account/login/",
+        "legacy_aliases": []
+      },
+      "required_headers": {
+        "Content-Type": "application/json"
+      },
+      "success": {
+        "status": 200,
+        "request": {
+          "email": "contract.user@example.test",
+          "password": "synthetic-password-1"
+        },
+        "body": {
+          "token": {
+            "refresh": "<jwt>",
+            "access": "<jwt>"
+          },
+          "msg": "Login Successful"
+        },
+        "semantics": [
+          "`token.access` and `token.refresh` are opaque JWT strings; the fixture uses the placeholder `<jwt>`.",
+          "`msg` is informational only; clients must not branch on its text."
+        ]
+      },
+      "error": {
+        "verification_required": {
+          "status": 403,
+          "request": {
+            "email": "contract.user@example.test",
+            "password": "synthetic-password-1"
+          },
+          "body": {
+            "errors": {
+              "non_field_errors": [
+                "Please verify your email before logging in."
+              ]
+            }
+          },
+          "semantics": [
+            "Only returned when ENVIRONMENT is production and the password is correct.",
+            "Clients must show `errors.non_field_errors[0]` verbatim: it is the verification instruction."
+          ]
+        },
+        "invalid_credentials": {
+          "status": 401,
+          "request": {
+            "email": "contract.user@example.test",
+            "password": "wrong-password"
+          },
+          "body": {
+            "errors": {
+              "non_field_errors": [
+                "Invalid Email or Password"
+              ]
+            }
+          },
+          "semantics": [
+            "The same body for an unknown email and for a wrong password, so accounts cannot be enumerated.",
+            "Distinct from `verification_required`: status 401, different message."
+          ]
+        },
+        "invalid_email_format": {
+          "status": 400,
+          "request": {
+            "email": "not-an-email",
+            "password": "synthetic-password-1"
+          },
+          "body": {
+            "errors": {
+              "email": [
+                "Enter a valid email address."
+              ]
+            }
+          },
+          "semantics": [
+            "Field validation errors are keyed by field name, not `non_field_errors`."
+          ]
+        }
+      },
+      "null": {
+        "status": 400,
+        "request": {
+          "email": "contract.user@example.test",
+          "password": null
+        },
+        "body": {
+          "errors": {
+            "password": [
+              "This field may not be null."
+            ]
+          }
+        },
+        "semantics": [
+          "The success body has no nullable fields; a null input value is rejected as a field error."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "request": {
+          "email": "contract.user@example.test",
+          "password": "synthetic-password-1"
+        },
+        "body": {
+          "token": {
+            "refresh": "<jwt>",
+            "access": "<jwt>",
+            "expires_in": 300
+          },
+          "msg": "Login Successful",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore unknown top-level and `token` fields."
+        ]
+      },
+      "invalid_type": {
+        "token_not_object": {
+          "status": 200,
+          "body": {
+            "token": "abc",
+            "msg": "Login Successful"
+          },
+          "violations": [
+            {
+              "path": "token",
+              "expected": "object",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_access": {
+          "status": 200,
+          "body": {
+            "token": {
+              "refresh": "<jwt>"
+            },
+            "msg": "Login Successful"
+          },
+          "violations": [
+            {
+              "path": "token.access",
+              "expected": "string",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "numeric_refresh": {
+          "status": 200,
+          "body": {
+            "token": {
+              "refresh": 12345,
+              "access": "<jwt>"
+            },
+            "msg": "Login Successful"
+          },
+          "violations": [
+            {
+              "path": "token.refresh",
+              "expected": "string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    }
+  ]
+}

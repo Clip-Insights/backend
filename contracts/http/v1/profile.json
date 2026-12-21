@@ -1,0 +1,121 @@
+{
+  "contract": "http",
+  "version": "v1",
+  "description": "Signed-in user profile.",
+  "operations": [
+    {
+      "id": "profile_get",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "GET",
+      "routes": {
+        "canonical": "/api/account/profile/",
+        "legacy_aliases": []
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>"
+      },
+      "success": {
+        "status": 200,
+        "body": {
+          "id": "00000000-0000-4000-8000-0000000000a1",
+          "email": "contract.user@example.test",
+          "name": "Contract User"
+        },
+        "semantics": [
+          "`id` is the user's UUID rendered as a string, never an integer.",
+          "Only `id`, `email` and `name` are exposed; no tokens, flags or password hashes."
+        ]
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "body": {
+            "errors": {
+              "detail": "Authentication credentials were not provided."
+            }
+          },
+          "semantics": [
+            "`UserRenderer` wraps every body containing an ErrorDetail in an `errors` object, so the nesting differs from /api/plans/me/."
+          ],
+          "headers_absent": [
+            "Authorization"
+          ]
+        }
+      },
+      "null": {
+        "status": 200,
+        "body": {
+          "id": "00000000-0000-4000-8000-0000000000a1",
+          "email": "contract.user@example.test",
+          "name": ""
+        },
+        "semantics": [
+          "`name` is a required text column and is never null; a blank name renders as an empty string."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "id": "00000000-0000-4000-8000-0000000000a1",
+          "email": "contract.user@example.test",
+          "name": "Contract User",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore fields they do not know, such as `future_field`."
+        ]
+      },
+      "invalid_type": {
+        "numeric_id": {
+          "status": 200,
+          "body": {
+            "id": 17,
+            "email": "contract.user@example.test",
+            "name": "Contract User"
+          },
+          "violations": [
+            {
+              "path": "id",
+              "expected": "uuid-string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "The extension must declare `id` as a string; a numeric id is not a valid profile."
+        },
+        "missing_email": {
+          "status": 200,
+          "body": {
+            "id": "00000000-0000-4000-8000-0000000000a1",
+            "name": "Contract User"
+          },
+          "violations": [
+            {
+              "path": "email",
+              "expected": "string",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "null_name": {
+          "status": 200,
+          "body": {
+            "id": "00000000-0000-4000-8000-0000000000a1",
+            "email": "contract.user@example.test",
+            "name": null
+          },
+          "violations": [
+            {
+              "path": "name",
+              "expected": "string",
+              "actual": "null"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    }
+  ]
+}
