@@ -21,7 +21,9 @@ TEST = re.compile(r"(^|/)(tests?\.py|test_[^/]+\.py|[^/]+_test\.py|[^/]+\.(test|
 
 def assess(paths, lines):
     reasons = {}
-    for label, pattern in {**COMMON, **POLICY["sensitive"]}.items():
+    tests_only = bool(paths) and all(re.fullmatch(POLICY["test_path"], p) for p in paths)
+    rules = COMMON if tests_only else {**COMMON, **POLICY["sensitive"]}
+    for label, pattern in rules.items():
         hits = [p for p in paths if re.search(pattern, p, re.I)]
         if hits:
             reasons[label] = hits
@@ -31,6 +33,8 @@ def assess(paths, lines):
         reasons["Broad change"] = []
     if reasons:
         return "high", reasons
+    if tests_only:
+        return "medium", {"Tests only": paths}
     if all(re.fullmatch(r"(?:README|CONTRIBUTING|docs/.+)\.md", p) for p in paths):
         return "low", {"Documentation only": paths}
     return "medium", {"Review changed behavior": paths}

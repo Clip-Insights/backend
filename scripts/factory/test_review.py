@@ -70,6 +70,25 @@ class PolicyTests(unittest.TestCase):
         ]:
             self.assertEqual(review.assess(paths, lines)[0], "high")
 
+    def test_only_small_test_changes_relax_product_rules(self):
+        test = {
+            "backend": "billing/tests.py",
+            "chrome-extension": "src/background/sync/db.test.ts",
+            "web-app": "src/pages/Files/Files.test.jsx",
+            "main-site": "lib/pricing.test.ts",
+        }[review.POLICY["repository"]]
+        self.assertEqual(review.assess([test], 10), ("medium", {"Tests only": [test]}))
+        for paths, lines in [
+            ([test, "README.md"], 10),
+            ([test + ".bak"], 10),
+            ([test], 1001),
+            ([test] * 31, 1),
+            (["scripts/test_release.py"], 1),
+            (["contracts/test_example.py"], 1),
+            (["billing/migrations/test_upgrade.py"], 1),
+        ]:
+            self.assertEqual(review.assess(paths, lines)[0], "high", paths)
+
     def test_product_rules(self):
         cases = {
             "backend": [

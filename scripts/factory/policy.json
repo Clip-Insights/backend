@@ -6,5 +6,6 @@
     "Isolation, database or API routing": "^(core/|conftest\\.py$|utils/db\\.py$|integrations/(keys|registry)\\.py$)",
     "File ownership and sync": "^(files|sync|integrations/storage)/"
   },
-  "review_focus": "Preserve both API aliases, per-user data isolation and plan limits. Check usage writes for double counting and success before accounting. Use the isolated backend runner only."
+  "review_focus": "Preserve both API aliases, per-user data isolation and plan limits. Check usage writes for double counting and success before accounting. Use the isolated backend runner only.",
+  "test_path": "(?:.*/)?(?:tests?|test_[^/]+|[^/]+_test)\\.py"
 }
