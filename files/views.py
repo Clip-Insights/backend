@@ -21,10 +21,14 @@ from plans.services import LimitExceeded, get_plan_for, lock_user_storage
 from utils.db import run_in_atomic_with_retry
 from .models import File, Folder
 from .serializers import (
+    FileDeleteResponseSerializer,
     FileListResponseSerializer,
     FileSerializer,
     FileUpdateResponseSerializer,
     FileUploadResponseSerializer,
+    FolderCreateBadRequestSerializer,
+    FolderDeleteMultiStatusResponseSerializer,
+    FolderDeleteResponseSerializer,
     FolderResponseSerializer,
     FolderSerializer,
     FolderUpdateResponseSerializer,
@@ -200,6 +204,15 @@ class FileAPIView(APIView):
             status=status.HTTP_200_OK,
         )
 
+    @extend_schema(
+        responses={
+            200: FileDeleteResponseSerializer,
+            400: ErrorMessageSerializer,
+            401: DetailErrorSerializer,
+            404: ErrorMessageSerializer,
+            500: ErrorMessageSerializer,
+        }
+    )
     def delete(self, request):
         user_id = _user_id(request)
         file_id = request.data.get("file_id")
@@ -228,6 +241,13 @@ class FolderAPIView(APIView):
         context = {"folder_stats": FolderSerializer.stats_for(folders)}
         return Response(FolderSerializer(folders, many=True, context=context).data)
 
+    @extend_schema(
+        responses={
+            201: FolderResponseSerializer,
+            400: FolderCreateBadRequestSerializer,
+            401: DetailErrorSerializer,
+        }
+    )
     def post(self, request):
         user_id = _user_id(request)
         data = request.data.copy()
@@ -282,6 +302,15 @@ class FolderAPIView(APIView):
             status=status.HTTP_200_OK,
         )
 
+    @extend_schema(
+        responses={
+            200: FolderDeleteResponseSerializer,
+            207: FolderDeleteMultiStatusResponseSerializer,
+            400: ErrorMessageSerializer,
+            401: DetailErrorSerializer,
+            404: ErrorMessageSerializer,
+        }
+    )
     def delete(self, request):
         user_id = _user_id(request)
         folder_id = request.data.get("folder_id")

@@ -237,7 +237,7 @@ def test_recorded_bodies_validate_against_the_schema(schema):
             errors = [error.message for error in validator.iter_errors(body)]
             assert errors == [], f"{operation['id']} {label} ({status}): {errors}"
             checked += 1
-    assert checked >= 105, f"only {checked} recorded bodies were checked"
+    assert checked >= 120, f"only {checked} recorded bodies were checked"
 
 
 def test_every_invalid_type_sample_is_rejected(schema):
@@ -250,7 +250,7 @@ def test_every_invalid_type_sample_is_rejected(schema):
                 f"{operation['id']} invalid_type.{name} passed the schema: {sample['violations']}"
             )
             checked += 1
-    assert checked >= 54, f"only {checked} invalid samples were checked"
+    assert checked >= 59, f"only {checked} invalid samples were checked"
 
 
 def _key_paths(body, prefix=()):
@@ -284,7 +284,7 @@ def test_every_key_the_server_sends_is_required(schema):
                 f"{operation['id']}: `{'.'.join(map(str, path))}` is optional in the schema"
             )
             checked += 1
-    assert checked >= 173, f"only {checked} keys were checked"
+    assert checked >= 181, f"only {checked} keys were checked"
 
 
 def _login_validator(schema, status):

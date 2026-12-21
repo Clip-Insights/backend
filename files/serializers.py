@@ -1,5 +1,9 @@
 from django.db.models import Count, Sum
+from drf_spectacular.utils import PolymorphicProxySerializer
 from rest_framework import serializers
+
+from core.api_schema import ErrorMessageSerializer, PlainFieldErrorsSerializer
+
 from .models import File, Folder
 
 class FileSerializer(serializers.ModelSerializer):
@@ -117,6 +121,10 @@ class FileUpdateResponseSerializer(serializers.Serializer):
     folder_id = serializers.UUIDField()
 
 
+class FileDeleteResponseSerializer(serializers.Serializer):
+    message = serializers.CharField()
+
+
 class FolderResponseSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     name = serializers.CharField()
@@ -125,7 +133,33 @@ class FolderResponseSerializer(serializers.Serializer):
     created_date = serializers.DateTimeField()
 
 
+FolderCreateBadRequestSerializer = PolymorphicProxySerializer(
+    component_name="FolderCreateBadRequest",
+    serializers=[ErrorMessageSerializer, PlainFieldErrorsSerializer],
+    resource_type_field_name=None,
+)
+
+
 class FolderUpdateResponseSerializer(serializers.Serializer):
     success = serializers.BooleanField()
     message = serializers.CharField()
     new_folder_name = serializers.CharField()
+
+
+class FolderDeleteResponseSerializer(serializers.Serializer):
+    message = serializers.CharField()
+    success = serializers.BooleanField()
+
+
+class FolderDeleteMultiStatusResponseSerializer(serializers.Serializer):
+    """207 body when deleting a folder encounters S3 errors.
+
+    `files_deleted` and `files_remaining` are present on partial deletion (`success: false`)
+    and omitted when all files were processed with errors (`success: true`).
+    """
+
+    message = serializers.CharField()
+    s3_errors = serializers.ListField(child=serializers.CharField())
+    success = serializers.BooleanField()
+    files_deleted = serializers.IntegerField(min_value=0, required=False)
+    files_remaining = serializers.IntegerField(required=False)
