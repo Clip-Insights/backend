@@ -125,14 +125,34 @@ def test_route_walk_rejects_non_drf_api_views(pattern):
 
 def test_every_operation_is_modeled_or_explicitly_pending(schema):
     coverage = _coverage()
-    modeled, pending = set(coverage["modeled"]), set(coverage["pending"])
+    modeled = set(coverage["modeled"])
+    pending = set(coverage["pending"])
+    aliases = coverage["aliases"]
+    alias_keys = set(aliases)
     documented = {key for key, _ in _operations(schema)}
     assert sorted(modeled & pending) == [], "an operation cannot be both modeled and pending"
-    assert sorted(documented - modeled - pending) == [], (
-        "new operation: model it, or add it to `pending` in coverage.json with a reason"
+    assert sorted(modeled & alias_keys) == [], "an operation cannot be both modeled and an alias"
+    assert sorted(pending & alias_keys) == [], "an operation cannot be both pending and an alias"
+    assert sorted(documented - modeled - pending - alias_keys) == [], (
+        "new operation: model it, map it in `aliases`, or add it to `pending` in coverage.json with a reason"
     )
-    assert sorted((modeled | pending) - documented) == [], "coverage.json lists an unknown operation"
+    assert sorted((modeled | pending | alias_keys) - documented) == [], "coverage.json lists an unknown operation"
+    bad_targets = {alias: target for alias, target in aliases.items() if target not in modeled}
+    assert bad_targets == {}, f"alias targets must be modeled operations: {bad_targets}"
     assert all(reason.strip() for reason in coverage["pending"].values())
+
+
+def test_alias_operations_match_their_canonical_schemas(schema):
+    operations = dict(_operations(schema))
+    aliases = _coverage()["aliases"]
+    assert aliases, "expected at least one legacy alias in coverage.json"
+    for alias, canonical in sorted(aliases.items()):
+        assert operations[alias]["responses"] == operations[canonical]["responses"], (
+            f"{alias} responses differ from canonical {canonical}"
+        )
+        assert operations[alias].get("requestBody") == operations[canonical].get("requestBody"), (
+            f"{alias} requestBody differs from canonical {canonical}"
+        )
 
 
 def test_modeled_operations_document_every_response_body(schema):
@@ -192,7 +212,13 @@ def _modeled_k1():
 
 def test_modeled_operations_match_their_k1_routes():
     for key, operation in _modeled_k1():
-        assert key == f"{operation['method']} {operation['routes']['canonical']}"
+        routes = operation["routes"]
+        expected_path = (
+            re.sub(r"<(?:\w+:)?(\w+)>", r"{\1}", routes["route_template"])
+            if "route_template" in routes
+            else routes["canonical"]
+        )
+        assert key == f"{operation['method']} {expected_path}"
 
 
 def test_recorded_bodies_validate_against_the_schema(schema):
@@ -208,7 +234,7 @@ def test_recorded_bodies_validate_against_the_schema(schema):
             errors = [error.message for error in validator.iter_errors(body)]
             assert errors == [], f"{operation['id']} {label} ({status}): {errors}"
             checked += 1
-    assert checked >= 20, f"only {checked} recorded bodies were checked"
+    assert checked >= 105, f"only {checked} recorded bodies were checked"
 
 
 def test_every_invalid_type_sample_is_rejected(schema):
@@ -221,7 +247,7 @@ def test_every_invalid_type_sample_is_rejected(schema):
                 f"{operation['id']} invalid_type.{name} passed the schema: {sample['violations']}"
             )
             checked += 1
-    assert checked >= 15, f"only {checked} invalid samples were checked"
+    assert checked >= 54, f"only {checked} invalid samples were checked"
 
 
 def _key_paths(body, prefix=()):
@@ -255,7 +281,7 @@ def test_every_key_the_server_sends_is_required(schema):
                 f"{operation['id']}: `{'.'.join(map(str, path))}` is optional in the schema"
             )
             checked += 1
-    assert checked >= 40, f"only {checked} keys were checked"
+    assert checked >= 173, f"only {checked} keys were checked"
 
 
 def _login_validator(schema, status):
