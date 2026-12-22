@@ -74,11 +74,13 @@ Step by step:
    and `/api/billing/catalog/` (annual price, which plans are purchasable).
 2. **Checkout config** — the signed-in user picks a plan + cycle; the backend
    returns the Paddle `price_id`, the public `client_token`, the environment,
-   and the user's id/email. No server-side transaction is created.
+   the user's id/email and a `checkout_id` reserving the checkout for up to
+   30 minutes. A second checkout gets HTTP 409 while the reservation is active.
 3. **Overlay checkout** — Paddle.js (loaded from Paddle's CDN) opens a hosted
-   checkout inside the page. We pass `customData: {user_id}` — this is the
-   thread that later ties the webhook back to our user — and the customer's
-   email to prefill. The card form is Paddle's; our origin never sees PANs.
+   checkout inside the page. We pass `customData: {user_id, checkout_id}`
+   to identify the user and correlate checkout events, plus the customer's
+   email to prefill. If payment is uncertain, retain the reservation. Release
+   an opened checkout early only after a matching, unambiguously unpaid close.
 4. **Payment** — Paddle charges the card, calculates/remits tax, creates a
    `subscription` object with a `current_billing_period`.
 5. **Webhook** — Paddle POSTs events to `/api/billing/webhook/`. We verify the
@@ -86,7 +88,8 @@ Step by step:
    secret) and ignore anything that fails. Unsigned/forged requests can't
    grant plans.
 6. **Projection** — for `subscription.*` events we look up the user from
-   `custom_data.user_id` and the plan from the price id, then upsert:
+   `custom_data.user_id` and the plan from the price id. We record each event
+   once, recompute the current subscription from the ledger, then update:
    - `billing.Subscription` — status, billing cycle, `current_period_end`,
      `cancel_at_period_end` (from `scheduled_change`);
    - `plans.UserPlan` — the entitlement. `expires_at = period end + 2 days`
@@ -110,8 +113,10 @@ subscription `active` until the paid period ends, then sends
 for; no proration surprises.
 
 ### Upgrades
-Buying a different plan opens a new checkout (simplest correct flow). The new
-subscription's webhook overwrites the entitlement.
+An active, trialing, paused or past-due subscription blocks a new checkout.
+Scheduling cancellation keeps that restriction until cancellation takes effect.
+The first uncanceled subscription stays current. A cancellation is final for
+its subscription, even if an older activation arrives later.
 
 ## 4. Environment variables
 
