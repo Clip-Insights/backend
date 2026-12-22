@@ -1,6 +1,6 @@
 # Release evidence and recovery
 
-How a merged revision becomes a Cloud Run release candidate, which checks run where, and how to recover. Confirmed release approvers (promotion and rollback): `@anaswaleedtahir` and `@zubayr-ahmad` (recorded 21 December 2026; verification contact `@zubayr-ahmad`, see [policy.json](../scripts/release/policy.json)). These checks do not deploy. The existing Cloud Build trigger can still promote automatically; confirm GCP IAM and trigger enforcement before relying on automated gates. Check contacts are for triage and confer no deployment authority on their own.
+How a merged revision becomes a Cloud Run release candidate, which checks run where, and how to recover. Confirmed release approvers (promotion and rollback): `@anaswaleedtahir` and `@zubayr-ahmad` (recorded 21 December 2026; verification contact `@zubayr-ahmad`, see [policy.json](../scripts/release/policy.json)). These checks do not deploy. The Cloud Build trigger does, after the [deploy gate](#deploy-gate). Check contacts are for triage and confer no deployment authority on their own.
 
 ## Which checks run where
 
@@ -37,7 +37,7 @@ Download `release-evidence-<sha>` from the workflow run. Promote only an image w
 
 ## Production migrations
 
-Merging to `main` deploys automatically, and no step applies migrations. Since 22 December 2026 the Cloud Build trigger runs Build, Push, **Check migrations**, then Deploy. The check runs `python manage.py migrate --check --plan` from the new image, against production, in a read-only session. If a migration is unapplied or the database can't be reached, the build fails before Deploy and the current revision keeps serving. It never applies anything.
+Merging to `main` deploys automatically, and no step applies migrations. [cloudbuild.yaml](../cloudbuild.yaml) defines the deploy: Build, Push, Wait for GitHub checks, Check migrations, Deploy. The migration check runs `python manage.py migrate --check --plan` from the new image, against production, in a read-only session. If a migration is unapplied or the database can't be reached, the build fails before Deploy and the current revision keeps serving. It never applies anything.
 
 A release approver applies additive migrations **before** merging:
 
@@ -51,7 +51,17 @@ If the check stops a deploy, the build log lists the missing migrations. Apply t
 gcloud builds triggers run 8e0ed1b2-35c5-4d32-989d-8363865b1749 --region=global --sha=<merged-sha>
 ```
 
-The step is stored in the trigger, not in this repository. Deploying by hand with `gcloud run` skips it.
+## Deploy gate
+
+`Wait for GitHub checks` runs [deploy_gate.py](../scripts/release/deploy_gate.py). It waits up to 25 minutes for the required checks in [policy.json](../scripts/release/policy.json) to pass on the merged commit, then confirms that the commit is still the tip of `main`. A failed check, a newer commit or an unreachable GitHub stops the deploy, and the current revision keeps serving. After fixing the cause, rerun the build with the command above.
+
+The gates apply only while the trigger reads `cloudbuild.yaml` from the repository. Check it with:
+
+```sh
+gcloud builds triggers describe 8e0ed1b2-35c5-4d32-989d-8363865b1749 --region=global --format='value(filename)'   # cloudbuild.yaml
+```
+
+An empty answer means the steps are stored in the trigger instead, and changes to `cloudbuild.yaml` have no effect. Deploying by hand with `gcloud run` skips every gate. A rollback moves traffic and does not use this pipeline.
 
 ## Reproduce locally
 
@@ -81,7 +91,7 @@ Record each rehearsal here with the date, operator, revisions involved, commands
 
 ## Open release risks
 
-- **Deployment path.** On 21 December 2026 the global Cloud Build trigger in project `clipinsights-502012` built, pushed and deployed on main independently of GitHub verification. Since 22 December it also refuses images with unapplied migrations, but it still does not wait for GitHub checks. Hold promotion until the host requires the verified SHA and qualified registry digest across automated and manual paths. The local image ID alone cannot establish what Cloud Run serves.
+- **Deployment path.** On 21 December 2026 the global Cloud Build trigger in project `clipinsights-502012` built, pushed and deployed on main independently of GitHub verification. [cloudbuild.yaml](../cloudbuild.yaml) makes it wait for the required checks and refuse unapplied migrations. It does not wait for the release candidate workflow, and manual deploys are not gated. The local image ID alone cannot establish what Cloud Run serves.
 - **Previous release.** Cloud Run served `clipinsights-00048-v2c` at `23e1895` with 100% traffic at observation. The baseline records its registry digest. Recheck traffic and schema compatibility before selecting a rollback target.
 - **Build inputs.** Python and uv versions are pinned. Base image tags and apt repositories can change. Always compare the final registry digest before routing traffic.
 - **Production settings.** An isolated local arm64 build passed the deployment check at ERROR level on 21 December 2026 with 39 warnings. Review the schema warnings and Django settings for HSTS, HTTPS redirects, session cookies and CSRF cookies with the service owner before release.

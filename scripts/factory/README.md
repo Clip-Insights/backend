@@ -50,7 +50,7 @@ Keep this directory, the template and AI workflow in sync across the four reposi
 
 ### Critical scenario mappings
 
-`REQUIRED_TESTS` in [metrics.py](metrics.py) holds each repository's scenarios and the tests every scenario must list at least. `validate` compares them with [governance.json](governance.json) as exact text, so repointing, swapping or collapsing scenarios in the record fails. A scenario may list more tests, and new scenarios may be added to the record.
+`REQUIRED_TESTS` in [metrics.py](metrics.py) holds each repository's scenarios and the tests every scenario must list at least. `validate` compares them with [governance.json](governance.json) as exact text, so repointing, swapping or collapsing scenarios in the record fails. A scenario may list more tests. A new scenario needs an entry in `REQUIRED_TESTS` too, in all four repositories.
 
 To rename, move or replace a required test:
 

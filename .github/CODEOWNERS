@@ -13,6 +13,8 @@
 /docs/OPERATIONS.md       @zubayr-ahmad @anaswaleedtahir
 /scripts/factory/governance.json @zubayr-ahmad @anaswaleedtahir
 /Dockerfile               @zubayr-ahmad
+/cloudbuild.yaml          @zubayr-ahmad @anaswaleedtahir
+/tests/                   @zubayr-ahmad
 # These keep tests away from the production database.
 /conftest.py              @zubayr-ahmad @anaswaleedtahir
 /core/isolation.py        @zubayr-ahmad @anaswaleedtahir

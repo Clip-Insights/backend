@@ -1,0 +1,75 @@
+# Builds and deploys the backend after a push to main (Cloud Build trigger in
+# clipinsights-502012, global region). Deploy runs last: any earlier failure
+# leaves the current Cloud Run revision serving. See docs/RELEASE.md.
+steps:
+  - id: Build
+    name: gcr.io/cloud-builders/docker
+    args: [build, --no-cache, -t, "$_AR_HOSTNAME/$_AR_PROJECT_ID/$_AR_REPOSITORY/$REPO_NAME/$_SERVICE_NAME:$COMMIT_SHA", --build-arg, "SOURCE_REVISION=$COMMIT_SHA", ., -f, Dockerfile]
+
+  - id: Push
+    name: gcr.io/cloud-builders/docker
+    args: [push, "$_AR_HOSTNAME/$_AR_PROJECT_ID/$_AR_REPOSITORY/$REPO_NAME/$_SERVICE_NAME:$COMMIT_SHA"]
+
+  - id: Wait for GitHub checks
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: python3
+    args: [-B, scripts/release/deploy_gate.py, --sha, $COMMIT_SHA]
+
+  # Runs the image being released. The session is read-only: it never migrates.
+  - id: Check migrations
+    name: "$_AR_HOSTNAME/$_AR_PROJECT_ID/$_AR_REPOSITORY/$REPO_NAME/$_SERVICE_NAME:$COMMIT_SHA"
+    dir: /app
+    entrypoint: sh
+    args:
+      - -c
+      - |
+        python manage.py migrate --check --plan || {
+          echo 'Deploy stopped: this image has unapplied migrations, or the database could not be checked. See docs/RELEASE.md.' >&2
+          exit 1
+        }
+    env:
+      - DJANGO_ENV=production
+      - SECRET_KEY=migration-check-only-not-a-real-key-000000000000000000
+      - DATABASE_NAME=clipinsights
+      - DATABASE_PORT=26257
+      - DATABASE_CERT_PATH=/app/root.crt
+      - DB_POOL_MAX_SIZE=1
+      - PGOPTIONS=-c default_transaction_read_only=on
+    secretEnv: [DATABASE_HOST, DATABASE_USER, DATABASE_PASSWORD]
+    timeout: 120s
+
+  - id: Deploy
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args:
+      - run
+      - services
+      - update
+      - $_SERVICE_NAME
+      - --platform=managed
+      - "--image=$_AR_HOSTNAME/$_AR_PROJECT_ID/$_AR_REPOSITORY/$REPO_NAME/$_SERVICE_NAME:$COMMIT_SHA"
+      - --labels=managed-by=gcp-cloud-build-deploy-cloud-run,commit-sha=$COMMIT_SHA,gcb-build-id=$BUILD_ID,gcb-trigger-id=$_TRIGGER_ID
+      - --region=$_DEPLOY_REGION
+      - --quiet
+
+images: ["$_AR_HOSTNAME/$_AR_PROJECT_ID/$_AR_REPOSITORY/$REPO_NAME/$_SERVICE_NAME:$COMMIT_SHA"]
+timeout: 3600s
+options:
+  logging: CLOUD_LOGGING_ONLY
+  substitutionOption: ALLOW_LOOSE
+substitutions:
+  _AR_HOSTNAME: europe-west1-docker.pkg.dev
+  _AR_PROJECT_ID: clipinsights-502012
+  _AR_REPOSITORY: cloud-run-source-deploy
+  _DEPLOY_REGION: europe-west1
+  _SERVICE_NAME: clipinsights
+  _TRIGGER_ID: 8e0ed1b2-35c5-4d32-989d-8363865b1749
+availableSecrets:
+  secretManager:
+    - versionName: projects/clipinsights-502012/secrets/DATABASE_HOST/versions/latest
+      env: DATABASE_HOST
+    - versionName: projects/clipinsights-502012/secrets/DATABASE_USER/versions/latest
+      env: DATABASE_USER
+    - versionName: projects/clipinsights-502012/secrets/DATABASE_PASSWORD/versions/latest
+      env: DATABASE_PASSWORD
+tags: [gcp-cloud-build-deploy-cloud-run, gcp-cloud-build-deploy-cloud-run-managed, clipinsights]
