@@ -22,8 +22,8 @@ SCENARIO = "Interrupted chat keeps partial text"
 
 def setUpModule():
     """Pin an inventory for the throwaway repository too."""
-    pinned = {**getattr(metrics, "CRITICAL_SCENARIOS", {}), "example": (SCENARIO,)}
-    patch = mock.patch.object(metrics, "CRITICAL_SCENARIOS", pinned, create=True)
+    pinned = {**getattr(metrics, "REQUIRED_TESTS", {}), "example": {SCENARIO: ("tests/test_chat.py",)}}
+    patch = mock.patch.object(metrics, "REQUIRED_TESTS", pinned, create=True)
     patch.start()
     unittest.addModuleCleanup(patch.stop)
 
@@ -386,6 +386,66 @@ def job(run_id, attempt, conclusion, start, end, steps=()):
         "completed_at": end,
         "steps": [{"conclusion": c, "completed_at": t} for c, t in steps],
     }
+
+
+class ScenarioMappingTests(unittest.TestCase):
+    """Mutations of this repository's own record. Each listed test stays real, so only the mapping can object."""
+
+    UNRELATED = "scripts/factory/test_review.py"
+
+    def setUp(self):
+        self.record = json.loads(metrics.GOVERNANCE.read_text(encoding="utf-8"))
+        self.scenarios = list(self.record["critical_scenarios"])
+
+    def unmapped(self, record):
+        """The scenarios the validator reports as missing a required test."""
+        errors = metrics.validate(record, ROOT, datetime.now(timezone.utc).date())
+        return {name for name in self.scenarios for e in errors if e.startswith(f"Critical scenario {name!r} must list")}
+
+    def mutated(self, changes):
+        record = deepcopy(self.record)
+        record["critical_scenarios"].update(changes)
+        return record
+
+    def test_replacing_one_scenario_with_an_unrelated_test_fails(self):
+        for name in self.scenarios:
+            with self.subTest(name):
+                self.assertEqual(self.unmapped(self.mutated({name: [self.UNRELATED]})), {name})
+
+    def test_collapsing_every_scenario_to_one_file_fails(self):
+        record = self.mutated({name: [self.UNRELATED] for name in self.scenarios})
+        self.assertEqual(self.unmapped(record), set(self.scenarios))
+
+    def test_swapping_any_two_scenarios_fails(self):
+        tests = self.record["critical_scenarios"]
+        for index, first in enumerate(self.scenarios):
+            for second in self.scenarios[index + 1 :]:
+                with self.subTest(f"{first} <-> {second}"):
+                    record = self.mutated({first: tests[second], second: tests[first]})
+                    self.assertEqual(self.unmapped(record), {first, second})
+
+    def test_removing_any_required_reference_fails(self):
+        for name, required in metrics.REQUIRED_TESTS[self.record["repository"]].items():
+            for reference in required:
+                with self.subTest(f"{name}: {reference}"):
+                    remaining = [t for t in self.record["critical_scenarios"][name] if t != reference]
+                    # A filler keeps the list non-empty. It must not be the reference just removed.
+                    filler = "scripts/factory/test_metrics.py" if reference == self.UNRELATED else self.UNRELATED
+                    self.assertEqual(self.unmapped(self.mutated({name: [*remaining, filler]})), {name})
+
+    def test_a_scenario_may_list_more_tests(self):
+        changes = {name: [*tests, self.UNRELATED] for name, tests in self.record["critical_scenarios"].items()}
+        self.assertEqual(self.unmapped(self.mutated(changes)), set())
+
+    def test_no_mapping_is_covered_by_another(self):
+        for repository, scenarios in metrics.REQUIRED_TESTS.items():
+            if repository == "example":
+                continue
+            for name, required in scenarios.items():
+                for other, others in scenarios.items():
+                    if name != other:
+                        with self.subTest(f"{repository}: {name} / {other}"):
+                            self.assertFalse(set(required) <= set(others))
 
 
 class SummaryTests(unittest.TestCase):
