@@ -198,7 +198,7 @@ def evidence(gate_result: dict[str, Any], image: dict[str, Any], rehearsal: dict
         "previous_known_good": previous,
         "promotion": "hold until an approved release owner (@anaswaleedtahir or @zubayr-ahmad) verifies the deployed digest and recovery plan",
         "open_risks": [
-            "Cloud Build can deploy independently. Confirm host IAM/trigger enforcement, the registry digest, "
+            "Manual deploys skip the gates in cloudbuild.yaml. Confirm host IAM, the registry digest, "
             "and rollback compatibility before release."
         ],
     }

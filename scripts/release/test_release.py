@@ -11,11 +11,13 @@ import re
 import subprocess
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import URLError
 
+import deploy_gate
 import gate
 import qualify_image as qi
 import scheduled
@@ -503,6 +505,78 @@ class ScheduledTests(unittest.TestCase):
         self.assertEqual(result["result"], "unavailable")
 
 
+class DeployGateTests(unittest.TestCase):
+    """The Cloud Build step that waits for GitHub, on a fake API and clock."""
+
+    SHA = "a" * 40
+
+    def wait(self, *answers, tip=SHA):
+        """Each answer is a check-run list or an error; the last one repeats."""
+        self.now, self.polls = 0.0, 0
+
+        def get(path):
+            if path.endswith("/commits/main"):
+                return {"sha": tip}
+            answer = answers[min(self.polls, len(answers) - 1)]
+            self.polls += 1
+            if isinstance(answer, Exception):
+                raise answer
+            return {"total_count": len(answer), "check_runs": answer}
+
+        def sleep(seconds):
+            self.now += seconds
+
+        with redirect_stdout(io.StringIO()):
+            return deploy_gate.wait(self.SHA, POLICY, get, lambda: self.now, sleep)
+
+    def check(self, **kwargs):
+        return run("backend-verify", self.SHA, **kwargs)
+
+    def test_waits_until_the_check_exists_and_passes(self):
+        running = self.check(status="in_progress", conclusion=None)
+        passed = self.wait([], [running], URLError("rate limited"), [self.check()])
+        self.assertEqual([c["name"] for c in passed], ["backend-verify"])
+        self.assertEqual(self.polls, 4)
+
+    def test_a_failed_check_stops_without_waiting(self):
+        for conclusion in ("failure", "cancelled", "skipped", "timed_out"):
+            with self.subTest(conclusion), self.assertRaisesRegex(gate.GateError, conclusion):
+                self.wait([self.check(conclusion=conclusion)])
+            self.assertEqual(self.now, 0)
+
+    def test_a_running_retry_of_a_passed_check_is_waited_for(self):
+        retry = self.check(status="queued", conclusion=None, run_id=2)
+        with self.assertRaisesRegex(gate.GateError, "failure"):
+            self.wait([self.check(), retry], [self.check(), self.check(conclusion="failure", run_id=2)])
+
+    def test_gives_up_when_a_pass_never_arrives(self):
+        foreign = run("backend-verify", self.SHA, app="someone-else")
+        for name, answer in {"missing": [], "same name, other app": [foreign], "GitHub down": URLError("down")}.items():
+            with self.subTest(name), self.assertRaisesRegex(gate.GateError, "gave up"):
+                self.wait(answer)
+            self.assertLessEqual(self.now, deploy_gate.TIMEOUT_SECONDS)
+
+    def test_an_older_build_does_not_replace_a_newer_revision(self):
+        with self.assertRaisesRegex(gate.GateError, "main has moved"):
+            self.wait([self.check()], tip="b" * 40)
+
+    def test_polling_stays_within_the_anonymous_api_limit(self):
+        with self.assertRaises(gate.GateError):
+            self.wait([])
+        self.assertLess(self.polls, 60)
+
+    def test_deploy_is_the_last_step_after_both_checks(self):
+        text = (HERE.parents[1] / "cloudbuild.yaml").read_text(encoding="utf-8")
+        steps = re.findall(r"(?m)^  - id: (.+)$", text)
+        self.assertEqual(steps, ["Build", "Push", "Wait for GitHub checks", "Check migrations", "Deploy"])
+        self.assertNotIn("allowFailure", text)
+        self.assertNotIn("allowExitCodes", text)
+        self.assertNotIn("waitFor", text)
+        self.assertIn("args: [-B, scripts/release/deploy_gate.py, --sha, $COMMIT_SHA]", text)
+        self.assertEqual(re.findall(r"manage\.py .*?(?= \|\|)", text), ["manage.py migrate --check --plan"])
+        self.assertIn("PGOPTIONS=-c default_transaction_read_only=on", text)
+
+
 class WorkflowSeparationTests(unittest.TestCase):
     """Live and external checks stay out of the PR gate; release jobs hold no credentials."""
 
@@ -513,6 +587,10 @@ class WorkflowSeparationTests(unittest.TestCase):
         verify = self.read("verify.yml")
         for check in POLICY["required_checks"]:
             self.assertRegex(verify, rf"(?m)^\s+name: {re.escape(check['name'])}$")
+
+    def test_a_push_is_compared_with_the_revision_it_replaced(self):
+        base = re.search(r"CLIP_CONTRACT_BASE: \$\{\{ (.+) \}\}", self.read("verify.yml"))[1].split(" || ")
+        self.assertLess(base.index("github.event.before"), base.index("github.sha"))
 
     def test_pull_request_workflows_never_run_live_checks(self):
         live = [c["id"] for c in POLICY["checks"] if c["kind"].startswith("live")]
