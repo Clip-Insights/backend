@@ -1,0 +1,663 @@
+{
+  "contract": "http",
+  "version": "v1",
+  "description": "Folder contents, moving and searching files, and storage use.",
+  "operations": [
+    {
+      "id": "folder_files",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "GET",
+      "routes": {
+        "canonical": "/api/files/folder-files/",
+        "legacy_aliases": [
+          "/api/userspace/folder-files/"
+        ]
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>"
+      },
+      "success": {
+        "status": 200,
+        "request": {
+          "query": {
+            "folder_id": "00000000-0000-4000-8000-0000000000f1"
+          }
+        },
+        "body": {
+          "folder_name": "Course notes",
+          "files": [
+            {
+              "id": "00000000-0000-4000-8000-0000000000e1",
+              "path": "https://storage.example.test/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e1.pdf",
+              "name": "lecture-notes.pdf",
+              "created_date": "2026-01-15T09:30:00Z",
+              "folder_id": "00000000-0000-4000-8000-0000000000f1"
+            }
+          ]
+        },
+        "semantics": [
+          "Rows have no `size`, unlike `files_list`."
+        ]
+      },
+      "error": {
+        "not_found": {
+          "status": 404,
+          "request": {
+            "query": {
+              "folder_id": "00000000-0000-4000-8000-0000000000f9"
+            }
+          },
+          "body": {
+            "error": "Folder not found or unauthorized"
+          },
+          "semantics": [
+            "An unknown folder and another user's folder look the same."
+          ]
+        },
+        "unauthenticated": {
+          "status": 401,
+          "headers_absent": [
+            "Authorization"
+          ],
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        }
+      },
+      "null": {
+        "status": 200,
+        "request": {
+          "query": {
+            "folder_id": "00000000-0000-4000-8000-0000000000f2"
+          }
+        },
+        "body": {
+          "folder_name": "Empty folder",
+          "files": []
+        },
+        "semantics": [
+          "An empty folder has an empty list, not a 404."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "folder_name": "Course notes",
+          "files": [
+            {
+              "id": "00000000-0000-4000-8000-0000000000e1",
+              "path": "https://storage.example.test/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e1.pdf",
+              "name": "lecture-notes.pdf",
+              "created_date": "2026-01-15T09:30:00Z",
+              "folder_id": "00000000-0000-4000-8000-0000000000f1"
+            }
+          ],
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore fields they do not know, such as `future_field`."
+        ]
+      },
+      "invalid_type": {
+        "null_files": {
+          "status": 200,
+          "body": {
+            "folder_name": "Course notes",
+            "files": null
+          },
+          "violations": [
+            {
+              "path": "files",
+              "expected": "array",
+              "actual": "null"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "null_file_folder_id": {
+          "status": 200,
+          "body": {
+            "folder_name": "Course notes",
+            "files": [
+              {
+                "id": "00000000-0000-4000-8000-0000000000e1",
+                "path": "https://storage.example.test/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e1.pdf",
+                "name": "lecture-notes.pdf",
+                "created_date": "2026-01-15T09:30:00Z",
+                "folder_id": null
+              }
+            ]
+          },
+          "violations": [
+            {
+              "path": "files[0].folder_id",
+              "expected": "uuid-string",
+              "actual": "null"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "numeric_created_date": {
+          "status": 200,
+          "body": {
+            "folder_name": "Course notes",
+            "files": [
+              {
+                "id": "00000000-0000-4000-8000-0000000000e1",
+                "path": "https://storage.example.test/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e1.pdf",
+                "name": "lecture-notes.pdf",
+                "created_date": 1768469400,
+                "folder_id": "00000000-0000-4000-8000-0000000000f1"
+              }
+            ]
+          },
+          "violations": [
+            {
+              "path": "files[0].created_date",
+              "expected": "iso-datetime-string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_folder_name": {
+          "status": 200,
+          "body": {
+            "files": [
+              {
+                "id": "00000000-0000-4000-8000-0000000000e1",
+                "path": "https://storage.example.test/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e1.pdf",
+                "name": "lecture-notes.pdf",
+                "created_date": "2026-01-15T09:30:00Z",
+                "folder_id": "00000000-0000-4000-8000-0000000000f1"
+              }
+            ]
+          },
+          "violations": [
+            {
+              "path": "folder_name",
+              "expected": "string",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "file_move",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "POST",
+      "routes": {
+        "canonical": "/api/files/move-file/",
+        "legacy_aliases": [
+          "/api/userspace/move-file/"
+        ]
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>"
+      },
+      "success": {
+        "status": 200,
+        "request": {
+          "file_id": "00000000-0000-4000-8000-0000000000e1",
+          "new_folder_id": "00000000-0000-4000-8000-0000000000f1"
+        },
+        "body": {
+          "success": true,
+          "message": "File 'lecture-notes.pdf' moved to folder 'Course notes'"
+        },
+        "semantics": [
+          "The message is for display; read the new state from the lists."
+        ]
+      },
+      "error": {
+        "unknown_file": {
+          "status": 404,
+          "request": {
+            "file_id": "00000000-0000-4000-8000-0000000000e9",
+            "new_folder_id": "00000000-0000-4000-8000-0000000000f1"
+          },
+          "body": {
+            "error": "File not found or unauthorized"
+          },
+          "semantics": [
+            "An unknown file and another user's file look the same."
+          ]
+        },
+        "unknown_folder": {
+          "status": 404,
+          "request": {
+            "file_id": "00000000-0000-4000-8000-0000000000e1",
+            "new_folder_id": "00000000-0000-4000-8000-0000000000f9"
+          },
+          "body": {
+            "error": "Folder not found or unauthorized"
+          },
+          "semantics": [
+            "The file stays where it was."
+          ]
+        },
+        "invalid_folder_id": {
+          "status": 400,
+          "request": {
+            "file_id": "00000000-0000-4000-8000-0000000000e1",
+            "new_folder_id": "nope"
+          },
+          "body": {
+            "error": "Invalid folder ID"
+          },
+          "semantics": [
+            "`new_folder_id` is not a UUID."
+          ]
+        },
+        "unauthenticated": {
+          "status": 401,
+          "headers_absent": [
+            "Authorization"
+          ],
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        }
+      },
+      "null": {
+        "status": 400,
+        "request": {
+          "file_id": "00000000-0000-4000-8000-0000000000e1",
+          "new_folder_id": null
+        },
+        "body": {
+          "error": "file_id and new_folder_id are required"
+        },
+        "semantics": [
+          "This route cannot unfile a file. Use `files_update` with the nil UUID."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "message": "File 'lecture-notes.pdf' moved to folder 'Course notes'",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore fields they do not know, such as `future_field`."
+        ]
+      },
+      "invalid_type": {
+        "string_success": {
+          "status": 200,
+          "body": {
+            "success": "true",
+            "message": "File 'lecture-notes.pdf' moved to folder 'Course notes'"
+          },
+          "violations": [
+            {
+              "path": "success",
+              "expected": "boolean",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_message": {
+          "status": 200,
+          "body": {
+            "success": true
+          },
+          "violations": [
+            {
+              "path": "message",
+              "expected": "string",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "files_search",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "GET",
+      "routes": {
+        "canonical": "/api/files/search-files/",
+        "legacy_aliases": [
+          "/api/userspace/search-files/"
+        ]
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>"
+      },
+      "success": {
+        "status": 200,
+        "request": {
+          "query": {
+            "order": "asc"
+          }
+        },
+        "body": {
+          "files": [
+            {
+              "id": "00000000-0000-4000-8000-0000000000e1",
+              "path": "https://storage.example.test/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e1.pdf",
+              "name": "lecture-notes.pdf",
+              "created_date": "2026-01-15T09:30:00Z"
+            },
+            {
+              "id": "00000000-0000-4000-8000-0000000000e2",
+              "path": "https://storage.example.test/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e2.pdf",
+              "name": "reading-list.pdf",
+              "created_date": "2026-01-15T08:00:00Z"
+            }
+          ]
+        },
+        "semantics": [
+          "Rows have no `size` or `folder_id`."
+        ]
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "headers_absent": [
+            "Authorization"
+          ],
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        }
+      },
+      "null": {
+        "status": 404,
+        "request": {
+          "query": {
+            "query": "missing"
+          }
+        },
+        "body": {
+          "message": "No matching files found."
+        },
+        "semantics": [
+          "No match is a 404 with `message`, not an empty list. Clients must treat it as an empty result."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "files": [
+            {
+              "id": "00000000-0000-4000-8000-0000000000e1",
+              "path": "https://storage.example.test/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e1.pdf",
+              "name": "lecture-notes.pdf",
+              "created_date": "2026-01-15T09:30:00Z"
+            },
+            {
+              "id": "00000000-0000-4000-8000-0000000000e2",
+              "path": "https://storage.example.test/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e2.pdf",
+              "name": "reading-list.pdf",
+              "created_date": "2026-01-15T08:00:00Z"
+            }
+          ],
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore fields they do not know, such as `future_field`."
+        ]
+      },
+      "invalid_type": {
+        "null_files": {
+          "status": 200,
+          "body": {
+            "files": null
+          },
+          "violations": [
+            {
+              "path": "files",
+              "expected": "array",
+              "actual": "null"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "numeric_file_id": {
+          "status": 200,
+          "body": {
+            "files": [
+              {
+                "id": 17,
+                "path": "https://storage.example.test/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e1.pdf",
+                "name": "lecture-notes.pdf",
+                "created_date": "2026-01-15T09:30:00Z"
+              },
+              {
+                "id": "00000000-0000-4000-8000-0000000000e2",
+                "path": "https://storage.example.test/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e2.pdf",
+                "name": "reading-list.pdf",
+                "created_date": "2026-01-15T08:00:00Z"
+              }
+            ]
+          },
+          "violations": [
+            {
+              "path": "files[0].id",
+              "expected": "uuid-string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_file_name": {
+          "status": 200,
+          "body": {
+            "files": [
+              {
+                "id": "00000000-0000-4000-8000-0000000000e1",
+                "path": "https://storage.example.test/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e1.pdf",
+                "created_date": "2026-01-15T09:30:00Z"
+              },
+              {
+                "id": "00000000-0000-4000-8000-0000000000e2",
+                "path": "https://storage.example.test/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e2.pdf",
+                "name": "reading-list.pdf",
+                "created_date": "2026-01-15T08:00:00Z"
+              }
+            ]
+          },
+          "violations": [
+            {
+              "path": "files[0].name",
+              "expected": "string",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      },
+      "variants": {
+        "name_match": {
+          "status": 200,
+          "request": {
+            "query": {
+              "query": "LECTURE"
+            }
+          },
+          "body": {
+            "files": [
+              {
+                "id": "00000000-0000-4000-8000-0000000000e1",
+                "path": "https://storage.example.test/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e1.pdf",
+                "name": "lecture-notes.pdf",
+                "created_date": "2026-01-15T09:30:00Z"
+              }
+            ]
+          },
+          "semantics": [
+            "Case-insensitive match on part of the name."
+          ]
+        },
+        "latest": {
+          "status": 200,
+          "request": {
+            "query": {
+              "keyword": "latest"
+            }
+          },
+          "body": {
+            "files": [
+              {
+                "id": "00000000-0000-4000-8000-0000000000e1",
+                "path": "https://storage.example.test/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e1.pdf",
+                "name": "lecture-notes.pdf",
+                "created_date": "2026-01-15T09:30:00Z"
+              },
+              {
+                "id": "00000000-0000-4000-8000-0000000000e2",
+                "path": "https://storage.example.test/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e2.pdf",
+                "name": "reading-list.pdf",
+                "created_date": "2026-01-15T08:00:00Z"
+              }
+            ]
+          },
+          "semantics": [
+            "Newest first, at most three."
+          ]
+        }
+      }
+    },
+    {
+      "id": "storage_info",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "GET",
+      "routes": {
+        "canonical": "/api/files/storage-info/",
+        "legacy_aliases": [
+          "/api/userspace/storage-info/"
+        ]
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>"
+      },
+      "success": {
+        "status": 200,
+        "body": {
+          "used_space": 3072.0,
+          "remaining_space": 104854528.0,
+          "allowed_space": 104857600,
+          "message": "success"
+        },
+        "semantics": [
+          "Bytes. `remaining_space` is never negative."
+        ]
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "headers_absent": [
+            "Authorization"
+          ],
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        }
+      },
+      "null": {
+        "status": 200,
+        "body": {
+          "used_space": 0,
+          "remaining_space": 104857600,
+          "allowed_space": 104857600,
+          "message": "success"
+        },
+        "semantics": [
+          "An empty library uses 0, not null."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "used_space": 3072.0,
+          "remaining_space": 104854528.0,
+          "allowed_space": 104857600,
+          "message": "success",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore fields they do not know, such as `future_field`."
+        ]
+      },
+      "invalid_type": {
+        "string_used_space": {
+          "status": 200,
+          "body": {
+            "used_space": "3072",
+            "remaining_space": 104854528.0,
+            "allowed_space": 104857600,
+            "message": "success"
+          },
+          "violations": [
+            {
+              "path": "used_space",
+              "expected": "number",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "null_remaining_space": {
+          "status": 200,
+          "body": {
+            "used_space": 3072.0,
+            "remaining_space": null,
+            "allowed_space": 104857600,
+            "message": "success"
+          },
+          "violations": [
+            {
+              "path": "remaining_space",
+              "expected": "number",
+              "actual": "null"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_allowed_space": {
+          "status": 200,
+          "body": {
+            "used_space": 3072.0,
+            "remaining_space": 104854528.0,
+            "message": "success"
+          },
+          "violations": [
+            {
+              "path": "allowed_space",
+              "expected": "number",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    }
+  ]
+}

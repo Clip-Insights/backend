@@ -1,6 +1,75 @@
 {
   "components": {
     "schemas": {
+      "AccountBadRequest": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/FieldErrors"
+          },
+          {
+            "$ref": "#/components/schemas/WrappedDetailError"
+          }
+        ]
+      },
+      "AccountDeleted": {
+        "properties": {
+          "msg": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AccountDeletedStatusEnum"
+          }
+        },
+        "required": [
+          "msg",
+          "status"
+        ],
+        "type": "object"
+      },
+      "AccountDeletedStatusEnum": {
+        "description": "* `deleted` - deleted",
+        "enum": [
+          "deleted"
+        ],
+        "type": "string"
+      },
+      "AccountDeletionBadRequest": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/AccountDeletionRefused"
+          },
+          {
+            "$ref": "#/components/schemas/DetailError"
+          }
+        ]
+      },
+      "AccountDeletionRefused": {
+        "description": "Body of account.deletion.AccountDeletionRefused.",
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/AccountDeletionRefusedCodeEnum"
+          },
+          "message": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "AccountDeletionRefusedCodeEnum": {
+        "description": "* `account_deletion_refused` - account_deletion_refused",
+        "enum": [
+          "account_deletion_refused"
+        ],
+        "type": "string"
+      },
       "BillingCatalogResponse": {
         "properties": {
           "catalog": {
@@ -14,6 +83,14 @@
           "catalog"
         ],
         "type": "object"
+      },
+      "BillingCycleEnum": {
+        "description": "* `monthly` - monthly\n* `annual` - annual",
+        "enum": [
+          "monthly",
+          "annual"
+        ],
+        "type": "string"
       },
       "CatalogEntry": {
         "properties": {
@@ -47,6 +124,84 @@
         ],
         "type": "object"
       },
+      "CheckoutConfigResponse": {
+        "properties": {
+          "checkout_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "client_token": {
+            "type": "string"
+          },
+          "email": {
+            "format": "email",
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "price_id": {
+            "type": "string"
+          },
+          "user_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "checkout_id",
+          "client_token",
+          "email",
+          "environment",
+          "price_id",
+          "user_id"
+        ],
+        "type": "object"
+      },
+      "CheckoutConflict": {
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/CheckoutConflictCodeEnum"
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "error"
+        ],
+        "type": "object"
+      },
+      "CheckoutConflictCodeEnum": {
+        "description": "* `subscription_active` - subscription_active\n* `checkout_pending` - checkout_pending",
+        "enum": [
+          "subscription_active",
+          "checkout_pending"
+        ],
+        "type": "string"
+      },
+      "CheckoutInputRequest": {
+        "properties": {
+          "billing_cycle": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BillingCycleEnum"
+              }
+            ],
+            "default": "monthly"
+          },
+          "plan_code": {
+            "minLength": 1,
+            "pattern": "^[-a-zA-Z0-9_]+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plan_code"
+        ],
+        "type": "object"
+      },
       "CtaEnum": {
         "description": "* `upgrade` - upgrade\n* `wait` - wait",
         "enum": [
@@ -54,6 +209,21 @@
           "wait"
         ],
         "type": "string"
+      },
+      "DeleteAccountInputRequest": {
+        "properties": {
+          "google_id_token": {
+            "description": "For Google-only accounts: a token from a new Google sign-in.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "password": {
+            "description": "For accounts that have a password.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "type": "object"
       },
       "DetailError": {
         "description": "DRF's default error body, e.g. a 401 on a route without UserRenderer.",
@@ -64,6 +234,25 @@
         },
         "required": [
           "detail"
+        ],
+        "type": "object"
+      },
+      "EmailVerificationResponse": {
+        "properties": {
+          "msg": {
+            "type": "string"
+          },
+          "token": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TokenPair"
+              }
+            ],
+            "description": "Omitted when the email was already verified; the user signs in as usual."
+          }
+        },
+        "required": [
+          "msg"
         ],
         "type": "object"
       },
@@ -78,6 +267,26 @@
           "error"
         ],
         "type": "object"
+      },
+      "ErrorOrDetail": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ErrorMessage"
+          },
+          {
+            "$ref": "#/components/schemas/DetailError"
+          }
+        ]
+      },
+      "ErrorOrWrappedDetail": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ErrorMessage"
+          },
+          {
+            "$ref": "#/components/schemas/WrappedDetailError"
+          }
+        ]
       },
       "FieldErrors": {
         "description": "Validation and login errors on account routes.\n\n{\"errors\": {\"<field>\" | \"non_field_errors\": [\"message\", ...]}}. Clients show\n`errors.non_field_errors[0]` when present, else the first field message.",
@@ -155,6 +364,20 @@
           "name",
           "path",
           "size"
+        ],
+        "type": "object"
+      },
+      "FileSearchResponse": {
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/FoundFile"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "files"
         ],
         "type": "object"
       },
@@ -248,6 +471,54 @@
         ],
         "type": "object"
       },
+      "FolderFile": {
+        "properties": {
+          "created_date": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "folder_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "created_date",
+          "folder_id",
+          "id",
+          "name",
+          "path"
+        ],
+        "type": "object"
+      },
+      "FolderFilesResponse": {
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/FolderFile"
+            },
+            "type": "array"
+          },
+          "folder_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "files",
+          "folder_name"
+        ],
+        "type": "object"
+      },
       "FolderResponse": {
         "properties": {
           "created_date": {
@@ -296,6 +567,44 @@
           "message",
           "new_folder_name",
           "success"
+        ],
+        "type": "object"
+      },
+      "FoundFile": {
+        "properties": {
+          "created_date": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "created_date",
+          "id",
+          "name",
+          "path"
+        ],
+        "type": "object"
+      },
+      "GoogleLoginInputRequest": {
+        "properties": {
+          "token": {
+            "description": "Google ID token",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
         ],
         "type": "object"
       },
@@ -370,6 +679,30 @@
           }
         ]
       },
+      "LogoutInputRequest": {
+        "properties": {
+          "refresh": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "refresh"
+        ],
+        "type": "object"
+      },
+      "Message": {
+        "description": "Plain confirmation used by file views: {\"message\": \"...\"}.",
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      },
       "MethodEnum": {
         "description": "* `PUT` - PUT",
         "enum": [
@@ -385,6 +718,50 @@
           "unavailable"
         ],
         "type": "string"
+      },
+      "MoveFileInputRequest": {
+        "properties": {
+          "file_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "new_folder_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_id",
+          "new_folder_id"
+        ],
+        "type": "object"
+      },
+      "MoveFileResponse": {
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "message",
+          "success"
+        ],
+        "type": "object"
+      },
+      "Msg": {
+        "description": "Plain confirmation used by account and billing views: {\"msg\": \"...\"}.",
+        "properties": {
+          "msg": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "msg"
+        ],
+        "type": "object"
       },
       "MyPlanResponse": {
         "properties": {
@@ -427,6 +804,27 @@
           "errors"
         ],
         "type": "object"
+      },
+      "PatchedUserProfileUpdateRequest": {
+        "description": "Only the display name can be changed here; the email is the sign-in identity.",
+        "properties": {
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "PlainBadRequest": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/PlainFieldErrors"
+          },
+          {
+            "$ref": "#/components/schemas/DetailError"
+          }
+        ]
       },
       "PlainFieldErrors": {
         "additionalProperties": {
@@ -673,6 +1071,17 @@
           }
         ]
       },
+      "RefreshedToken": {
+        "properties": {
+          "access": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "access"
+        ],
+        "type": "object"
+      },
       "ReleaseCheckoutInputRequest": {
         "properties": {
           "checkout_id": {
@@ -682,6 +1091,17 @@
         },
         "required": [
           "checkout_id"
+        ],
+        "type": "object"
+      },
+      "ResendVerificationInputRequest": {
+        "properties": {
+          "email": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
         ],
         "type": "object"
       },
@@ -789,6 +1209,132 @@
         "enum": [
           "upload_required",
           "already_committed"
+        ],
+        "type": "string"
+      },
+      "SendPasswordResetEmailRequest": {
+        "properties": {
+          "email": {
+            "format": "email",
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "type": "object"
+      },
+      "SignupResponse": {
+        "properties": {
+          "msg": {
+            "type": "string"
+          },
+          "token": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TokenPair"
+              }
+            ],
+            "description": "Only outside production, where accounts are verified automatically."
+          }
+        },
+        "required": [
+          "msg"
+        ],
+        "type": "object"
+      },
+      "StorageInfoResponse": {
+        "description": "Sizes in bytes.",
+        "properties": {
+          "allowed_space": {
+            "format": "double",
+            "minimum": 0,
+            "type": "number"
+          },
+          "message": {
+            "type": "string"
+          },
+          "remaining_space": {
+            "format": "double",
+            "minimum": 0,
+            "type": "number"
+          },
+          "used_space": {
+            "format": "double",
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "allowed_space",
+          "message",
+          "remaining_space",
+          "used_space"
+        ],
+        "type": "object"
+      },
+      "SubscriptionResponse": {
+        "properties": {
+          "checkout_pending": {
+            "description": "A checkout was started and has not finished or expired.",
+            "type": "boolean"
+          },
+          "subscription": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SubscriptionState"
+              }
+            ],
+            "nullable": true
+          }
+        },
+        "required": [
+          "checkout_pending",
+          "subscription"
+        ],
+        "type": "object"
+      },
+      "SubscriptionState": {
+        "nullable": true,
+        "properties": {
+          "billing_cycle": {
+            "$ref": "#/components/schemas/BillingCycleEnum"
+          },
+          "cancel_at_period_end": {
+            "type": "boolean"
+          },
+          "current_period_end": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "plan_slug": {
+            "pattern": "^[-a-zA-Z0-9_]+$",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SubscriptionStateStatusEnum"
+          }
+        },
+        "required": [
+          "billing_cycle",
+          "cancel_at_period_end",
+          "current_period_end",
+          "plan_slug",
+          "status"
+        ],
+        "type": "object"
+      },
+      "SubscriptionStateStatusEnum": {
+        "description": "* `active` - active\n* `trialing` - trialing\n* `past_due` - past_due\n* `paused` - paused\n* `canceled` - canceled",
+        "enum": [
+          "active",
+          "trialing",
+          "past_due",
+          "paused",
+          "canceled"
         ],
         "type": "string"
       },
@@ -1210,20 +1756,20 @@
         ],
         "type": "string"
       },
-      "TokenObtainPair": {
+      "TokenLimitResponse": {
         "properties": {
-          "access": {
-            "readOnly": true,
-            "type": "string"
+          "charPerToken": {
+            "minimum": 1,
+            "type": "integer"
           },
-          "refresh": {
-            "readOnly": true,
-            "type": "string"
+          "tokens": {
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
-          "access",
-          "refresh"
+          "charPerToken",
+          "tokens"
         ],
         "type": "object"
       },
@@ -1261,18 +1807,6 @@
         ],
         "type": "object"
       },
-      "TokenRefresh": {
-        "properties": {
-          "access": {
-            "readOnly": true,
-            "type": "string"
-          }
-        },
-        "required": [
-          "access"
-        ],
-        "type": "object"
-      },
       "TokenRefreshRequest": {
         "properties": {
           "refresh": {
@@ -1283,6 +1817,22 @@
         },
         "required": [
           "refresh"
+        ],
+        "type": "object"
+      },
+      "TokenRefused": {
+        "description": "simplejwt's body for a token it rejects.",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "detail"
         ],
         "type": "object"
       },
@@ -1367,6 +1917,20 @@
         ],
         "type": "object"
       },
+      "UserChangePasswordRequest": {
+        "properties": {
+          "password": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "type": "object"
+      },
       "UserLoginRequest": {
         "properties": {
           "email": {
@@ -1383,6 +1947,20 @@
         },
         "required": [
           "email",
+          "password"
+        ],
+        "type": "object"
+      },
+      "UserPasswordResetRequest": {
+        "properties": {
+          "password": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
           "password"
         ],
         "type": "object"
@@ -1408,6 +1986,42 @@
           "email",
           "id",
           "name"
+        ],
+        "type": "object"
+      },
+      "UserRegistrationRequest": {
+        "properties": {
+          "email": {
+            "format": "email",
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "password": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ],
+        "type": "object"
+      },
+      "WebhookAccepted": {
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
         ],
         "type": "object"
       },
@@ -1452,9 +2066,56 @@
     "/api/account/change-password/": {
       "post": {
         "operationId": "account_change_password_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserChangePasswordRequest"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/UserChangePasswordRequest"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/UserChangePasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
-            "description": "No response body"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Msg"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountBadRequest"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WrappedDetailError"
+                }
+              }
+            },
+            "description": ""
           }
         },
         "security": [
@@ -1471,9 +2132,95 @@
       "post": {
         "description": "Permanently delete the caller's account after re-authentication.\n\nPOST (not DELETE) because the request carries credentials in its body.\nUses the default renderer so errors keep the structured\n`{code, reason, message}` shape. See account/deletion.py.",
         "operationId": "account_delete_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteAccountInputRequest"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteAccountInputRequest"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteAccountInputRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "description": "No response body"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountDeleted"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountDeletionBadRequest"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountDeletionRefused"
+                }
+              }
+            },
+            "description": ""
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountDeletionRefused"
+                }
+              }
+            },
+            "description": ""
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LimitExceeded"
+                }
+              }
+            },
+            "description": ""
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountDeletionRefused"
+                }
+              }
+            },
+            "description": ""
           }
         },
         "security": [
@@ -1488,18 +2235,70 @@
     },
     "/api/account/google-login/": {
       "post": {
+        "description": "400: a missing or rejected Google token (`error`). 503: Google could not be reached. 401: a rejected Authorization header.",
         "operationId": "account_google_login_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleLoginInputRequest"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleLoginInputRequest"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleLoginInputRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
-            "description": "No response body"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOrWrappedDetail"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WrappedDetailError"
+                }
+              }
+            },
+            "description": ""
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": ""
           }
         },
-        "security": [
-          {
-            "jwtAuth": []
-          },
-          {}
-        ],
         "tags": [
           "account"
         ]
@@ -1579,9 +2378,56 @@
     "/api/account/logout/": {
       "post": {
         "operationId": "account_logout_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LogoutInputRequest"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/LogoutInputRequest"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/LogoutInputRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
-            "description": "No response body"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Msg"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOrDetail"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": ""
           }
         },
         "security": [
@@ -1623,7 +2469,27 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TokenObtainPair"
+                  "$ref": "#/components/schemas/TokenPair"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlainBadRequest"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
                 }
               }
             },
@@ -1671,9 +2537,55 @@
       },
       "patch": {
         "operationId": "account_profile_partial_update",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchedUserProfileUpdateRequest"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchedUserProfileUpdateRequest"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchedUserProfileUpdateRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "description": "No response body"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfile"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountBadRequest"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WrappedDetailError"
+                }
+              }
+            },
+            "description": ""
           }
         },
         "security": [
@@ -1715,7 +2627,27 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TokenRefresh"
+                  "$ref": "#/components/schemas/RefreshedToken"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlainBadRequest"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenRefused"
                 }
               }
             },
@@ -1729,18 +2661,70 @@
     },
     "/api/account/resend-verification/": {
       "post": {
+        "description": "200 has the same body whether or not an unverified account exists. 400: an unparseable body. 401: a rejected Authorization header.",
         "operationId": "account_resend_verification_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResendVerificationInputRequest"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/ResendVerificationInputRequest"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/ResendVerificationInputRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
-            "description": "No response body"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Msg"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WrappedDetailError"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WrappedDetailError"
+                }
+              }
+            },
+            "description": ""
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NonFieldErrors"
+                }
+              }
+            },
+            "description": ""
           }
         },
-        "security": [
-          {
-            "jwtAuth": []
-          },
-          {}
-        ],
         "tags": [
           "account"
         ]
@@ -1748,18 +2732,60 @@
     },
     "/api/account/reset-password/": {
       "post": {
+        "description": "400 also when the email could not be sent (`errors.non_field_errors[0]`). 401: a rejected Authorization header.",
         "operationId": "account_reset_password_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendPasswordResetEmailRequest"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/SendPasswordResetEmailRequest"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/SendPasswordResetEmailRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
-            "description": "No response body"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Msg"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountBadRequest"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WrappedDetailError"
+                }
+              }
+            },
+            "description": ""
           }
         },
-        "security": [
-          {
-            "jwtAuth": []
-          },
-          {}
-        ],
         "tags": [
           "account"
         ]
@@ -1767,6 +2793,7 @@
     },
     "/api/account/reset-password/{uid}/{token}/": {
       "post": {
+        "description": "`uid` and `token` come from the emailed link. 401: a rejected Authorization header.",
         "operationId": "account_reset_password_create_2",
         "parameters": [
           {
@@ -1786,17 +2813,58 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserPasswordResetRequest"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/UserPasswordResetRequest"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/UserPasswordResetRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
-            "description": "No response body"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Msg"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountBadRequest"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WrappedDetailError"
+                }
+              }
+            },
+            "description": ""
           }
         },
-        "security": [
-          {
-            "jwtAuth": []
-          },
-          {}
-        ],
         "tags": [
           "account"
         ]
@@ -1804,18 +2872,60 @@
     },
     "/api/account/signup/": {
       "post": {
+        "description": "201 also when the verification email could not be sent; `msg` says so. 401: a rejected Authorization header.",
         "operationId": "account_signup_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserRegistrationRequest"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/UserRegistrationRequest"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/UserRegistrationRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
-          "200": {
-            "description": "No response body"
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignupResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountBadRequest"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WrappedDetailError"
+                }
+              }
+            },
+            "description": ""
           }
         },
-        "security": [
-          {
-            "jwtAuth": []
-          },
-          {}
-        ],
         "tags": [
           "account"
         ]
@@ -1823,6 +2933,7 @@
     },
     "/api/account/verify-email/{uid}/{token}/": {
       "get": {
+        "description": "`uid` and `token` come from the emailed link. 401: a rejected Authorization header.",
         "operationId": "account_verify_email_retrieve",
         "parameters": [
           {
@@ -1844,15 +2955,46 @@
         ],
         "responses": {
           "200": {
-            "description": "No response body"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailVerificationResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WrappedDetailError"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": ""
           }
         },
-        "security": [
-          {
-            "jwtAuth": []
-          },
-          {}
-        ],
         "tags": [
           "account"
         ]
@@ -1864,7 +3006,44 @@
         "operationId": "billing_cancel_create",
         "responses": {
           "200": {
-            "description": "No response body"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Msg"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": ""
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": ""
           }
         },
         "security": [
@@ -1902,9 +3081,76 @@
       "post": {
         "description": "Everything Paddle.js needs to open the overlay checkout for a plan.\n\nNo server-side transaction is created: the browser opens the checkout with\na price id, and the webhook brings the resulting subscription back to us\n(with our user id in custom_data).",
         "operationId": "billing_checkout_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckoutInputRequest"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckoutInputRequest"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckoutInputRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
-            "description": "No response body"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckoutConfigResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlainBadRequest"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": ""
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckoutConflict"
+                }
+              }
+            },
+            "description": ""
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": ""
           }
         },
         "security": [
@@ -1943,6 +3189,26 @@
         "responses": {
           "204": {
             "description": "No response body"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlainBadRequest"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": ""
           }
         },
         "security": [
@@ -1961,7 +3227,24 @@
         "operationId": "billing_subscription_retrieve",
         "responses": {
           "200": {
-            "description": "No response body"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubscriptionResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": ""
           }
         },
         "security": [
@@ -1978,14 +3261,60 @@
       "post": {
         "description": "Receives Paddle notifications. Signature-verified, so AllowAny is safe.",
         "operationId": "billing_webhook_create",
-        "responses": {
-          "200": {
-            "description": "No response body"
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Paddle-Signature",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": {},
+                "type": "object"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "additionalProperties": {},
+                "type": "object"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "additionalProperties": {},
+                "type": "object"
+              }
+            }
           }
         },
-        "security": [
-          {}
-        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookAccepted"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
         "tags": [
           "billing"
         ]
@@ -2208,9 +3537,46 @@
     "/api/files/folder-files/": {
       "get": {
         "operationId": "files_folder_files_retrieve",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "folder_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "No response body"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderFilesResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": ""
           }
         },
         "security": [
@@ -2423,9 +3789,66 @@
     "/api/files/move-file/": {
       "post": {
         "operationId": "files_move_file_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveFileInputRequest"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveFileInputRequest"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveFileInputRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
-            "description": "No response body"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoveFileResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOrDetail"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": ""
           }
         },
         "security": [
@@ -2441,9 +3864,69 @@
     "/api/files/search-files/": {
       "get": {
         "operationId": "files_search_files_retrieve",
+        "parameters": [
+          {
+            "description": "`latest`: only the three newest files.",
+            "in": "query",
+            "name": "keyword",
+            "schema": {
+              "enum": [
+                "latest"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sort by name.",
+            "in": "query",
+            "name": "order",
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Part of the file name, any case.",
+            "in": "query",
+            "name": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "No response body"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileSearchResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            },
+            "description": ""
           }
         },
         "security": [
@@ -2461,7 +3944,24 @@
         "operationId": "files_storage_info_retrieve",
         "responses": {
           "200": {
-            "description": "No response body"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageInfoResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": ""
           }
         },
         "security": [
@@ -3059,11 +4559,28 @@
     },
     "/api/textutils/tokenlimit/": {
       "get": {
-        "description": "Transcript token budget for the caller's plan (guest plan when anonymous).\n\nClients use this to slice transcripts before sending them to AI endpoints.",
+        "description": "401: a rejected Authorization header.",
         "operationId": "textutils_tokenlimit_retrieve",
         "responses": {
           "200": {
-            "description": "No response body"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenLimitResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": ""
           }
         },
         "security": [
@@ -3294,9 +4811,46 @@
     "/api/userspace/folder-files/": {
       "get": {
         "operationId": "userspace_folder_files_retrieve",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "folder_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "No response body"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderFilesResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": ""
           }
         },
         "security": [
@@ -3509,9 +5063,66 @@
     "/api/userspace/move-file/": {
       "post": {
         "operationId": "userspace_move_file_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveFileInputRequest"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveFileInputRequest"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveFileInputRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
-            "description": "No response body"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoveFileResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOrDetail"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": ""
           }
         },
         "security": [
@@ -3527,9 +5138,69 @@
     "/api/userspace/search-files/": {
       "get": {
         "operationId": "userspace_search_files_retrieve",
+        "parameters": [
+          {
+            "description": "`latest`: only the three newest files.",
+            "in": "query",
+            "name": "keyword",
+            "schema": {
+              "enum": [
+                "latest"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sort by name.",
+            "in": "query",
+            "name": "order",
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Part of the file name, any case.",
+            "in": "query",
+            "name": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "No response body"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileSearchResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            },
+            "description": ""
           }
         },
         "security": [
@@ -3547,7 +5218,24 @@
         "operationId": "userspace_storage_info_retrieve",
         "responses": {
           "200": {
-            "description": "No response body"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageInfoResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": ""
           }
         },
         "security": [
@@ -3645,11 +5333,28 @@
     },
     "/api/videos/tokenlimit/": {
       "get": {
-        "description": "Transcript token budget for the caller's plan (guest plan when anonymous).\n\nClients use this to slice transcripts before sending them to AI endpoints.",
+        "description": "401: a rejected Authorization header.",
         "operationId": "videos_tokenlimit_retrieve",
         "responses": {
           "200": {
-            "description": "No response body"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenLimitResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": ""
           }
         },
         "security": [

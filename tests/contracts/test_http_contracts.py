@@ -48,9 +48,15 @@ FIXTURE_FILES = (
     "public_catalog.json",
     "my_plan_and_quota.json",
     "files_and_sync.json",
+    "account.json",
+    "billing.json",
+    "library_tools.json",
+    "token_limit.json",
 )
 SECTIONS = ("success", "error", "null", "extra_field", "invalid_type")
 SINGLE_SAMPLE_SECTIONS = ("success", "null", "extra_field")
+# A response without a body has no fields to extend or mistype.
+BODY_SECTIONS = {"extra_field", "invalid_type"}
 METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
 
 FIXED_NOW = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
@@ -79,6 +85,10 @@ def operation(name: str, operation_id: str) -> dict:
         if candidate["id"] == operation_id:
             return candidate
     raise KeyError(operation_id)
+
+
+def has_body(candidate: dict) -> bool:
+    return candidate.get("response_kind") != "no_content"
 
 
 def all_operations():
@@ -207,9 +217,16 @@ class HttpContractManifestTests(SimpleTestCase):
             self.assertIsInstance(candidate["required_headers"], dict, where)
             self.assertTrue(candidate["routes"]["canonical"].startswith("/api/"), where)
             self.assertIsInstance(candidate["routes"]["legacy_aliases"], list, where)
+            if not has_body(candidate):
+                self.assertEqual((candidate["success"]["status"], candidate["success"]["body"]), (204, None), where)
+                self.assertEqual(BODY_SECTIONS & set(candidate), set(), where)
+            omitted = set() if has_body(candidate) else BODY_SECTIONS
             for section in SECTIONS:
-                self.assertIn(section, candidate, f"{where} lacks {section}")
+                if section not in omitted:
+                    self.assertIn(section, candidate, f"{where} lacks {section}")
             for section in SINGLE_SAMPLE_SECTIONS:
+                if section in omitted:
+                    continue
                 sample = candidate[section]
                 self.assertIsInstance(sample["status"], int, f"{where}.{section}")
                 self.assertIn("body", sample, f"{where}.{section}")
@@ -220,14 +237,15 @@ class HttpContractManifestTests(SimpleTestCase):
                 ref = candidate.get("success_contract_ref")
                 self.assertTrue(ref and (Path(settings.BASE_DIR) / ref).is_file(), f"{where} needs success_contract_ref")
             else:
-                self.assertEqual(response_kind, "standard", where)
+                self.assertIn(response_kind, ("standard", "no_content"), where)
                 self.assertTrue(200 <= candidate["success"]["status"] < 300, f"{where}.success must be 2xx")
             self.assertTrue(candidate["error"], f"{where} needs at least one error sample")
             for case, sample in candidate["error"].items():
                 if not sample.get("partial_error"):  # a per-item rejection inside a 200 batch
                     self.assertGreaterEqual(sample["status"], 400, f"{where}.error.{case}")
                 self.assertTrue(sample["semantics"], f"{where}.error.{case}")
-            self.assertTrue(candidate["invalid_type"], f"{where} needs at least one invalid_type sample")
+            if has_body(candidate):
+                self.assertTrue(candidate["invalid_type"], f"{where} needs at least one invalid_type sample")
 
     def test_canonical_routes_and_legacy_aliases_resolve(self):
         for name, candidate in all_operations():
@@ -242,14 +260,21 @@ class HttpContractManifestTests(SimpleTestCase):
 
     def test_success_null_and_extra_field_samples_are_distinct(self):
         for name, candidate in all_operations():
+            if not has_body(candidate):
+                continue
             bodies = [json.dumps(candidate[section]["body"], sort_keys=True) for section in SINGLE_SAMPLE_SECTIONS]
-            self.assertEqual(len(set(bodies)), 3, f"{candidate['id']} must keep success, null and extra_field distinct")
+            # Set only where answering an empty input differently would leak something.
+            same = candidate.get("null_matches_success", False)
+            self.assertEqual(bodies[0] == bodies[1], same, candidate["id"])
+            self.assertEqual(len(set(bodies)), 2 if same else 3, f"{candidate['id']} must keep success, null and extra_field distinct")
             invalid = [json.dumps(sample["body"], sort_keys=True) for sample in candidate["invalid_type"].values()]
             self.assertEqual(len(set(invalid)), len(invalid), candidate["id"])
             self.assertNotIn(json.dumps(candidate["success"]["body"], sort_keys=True), invalid, candidate["id"])
 
     def test_extra_field_samples_add_fields_a_tolerant_client_ignores(self):
         for name, candidate in all_operations():
+            if not has_body(candidate):
+                continue
             success, extra = candidate["success"], candidate["extra_field"]
             self.assertEqual(extra["status"], success["status"], candidate["id"])
             self.assertEqual(project(extra["body"], success["body"]), success["body"], candidate["id"])
@@ -258,7 +283,7 @@ class HttpContractManifestTests(SimpleTestCase):
     def test_invalid_type_samples_violate_their_declared_predicates(self):
         for name, candidate in all_operations():
             success = candidate["success"]["body"]
-            for case, sample in candidate["invalid_type"].items():
+            for case, sample in candidate.get("invalid_type", {}).items():
                 where = f"{candidate['id']}.invalid_type.{case}"
                 self.assertTrue(sample["violations"], where)
                 for violation in sample["violations"]:

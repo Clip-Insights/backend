@@ -45,7 +45,7 @@ No production credential is needed to bootstrap, verify or run the suite.
 | Topic | Source of truth | Enforced by |
 | --- | --- | --- |
 | Chat stream wire format | [contracts/chat/v1](contracts/chat/v1/README.md) | `videos/test_chat_contract.py` |
-| HTTP examples the clients pin | [contracts/http/v1](contracts/http/v1/README.md) | `tests/contracts/test_http_contracts.py` |
+| HTTP examples the clients pin | [contracts/http/v1](contracts/http/v1/README.md) | `tests/contracts/test_http_contracts.py`, `tests/contracts/test_http_contracts_recorded.py` |
 | OpenAPI document and release compatibility (K2) | [contracts/openapi](contracts/openapi/README.md), `contracts/openapi/v1/openapi.json` | `tests/contracts/test_openapi.py` |
 | Quota and billing invariants (I1) | [docs/I1_QUOTA_BILLING_INVARIANTS.md](docs/I1_QUOTA_BILLING_INVARIANTS.md) | `tests/invariants/` |
 | Expand/contract migrations and upgrade rehearsal (I3) | [docs/UPGRADE_REHEARSAL.md](docs/UPGRADE_REHEARSAL.md) | `rehearse_migrations` in `./scripts/verify`, `tests/test_migration_rehearsal.py`, `tests/invariants/test_schema_compatibility.py` |

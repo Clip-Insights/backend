@@ -1,0 +1,131 @@
+{
+  "contract": "http",
+  "version": "v1",
+  "description": "Transcript token budget for the caller's plan.",
+  "operations": [
+    {
+      "id": "token_limit",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "GET",
+      "routes": {
+        "canonical": "/api/videos/tokenlimit/",
+        "legacy_aliases": [
+          "/api/textutils/tokenlimit/"
+        ]
+      },
+      "required_headers": {},
+      "success": {
+        "status": 200,
+        "plan": "free",
+        "body": {
+          "tokens": 8000,
+          "charPerToken": 3
+        },
+        "semantics": [
+          "The caller's transcript budget. Clients cut a transcript to `tokens * charPerToken` characters. The key is camelCase."
+        ]
+      },
+      "error": {
+        "rejected_token": {
+          "status": 401,
+          "body": {
+            "detail": "Given token not valid for any token type",
+            "code": "token_not_valid",
+            "messages": [
+              {
+                "token_class": "AccessToken",
+                "token_type": "access",
+                "message": "Token is invalid"
+              }
+            ]
+          },
+          "semantics": [
+            "Signing in is optional, but a bad token is still refused. Refresh it, or send the request without the header."
+          ]
+        }
+      },
+      "null": {
+        "status": 200,
+        "body": {
+          "tokens": 0,
+          "charPerToken": 3
+        },
+        "semantics": [
+          "Without a token the guest plan applies. 0 means no transcript is accepted, not unlimited."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "tokens": 8000,
+          "charPerToken": 3,
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore fields they do not know, such as `future_field`."
+        ]
+      },
+      "invalid_type": {
+        "string_tokens": {
+          "status": 200,
+          "body": {
+            "tokens": "8000",
+            "charPerToken": 3
+          },
+          "violations": [
+            {
+              "path": "tokens",
+              "expected": "number",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "null_char_per_token": {
+          "status": 200,
+          "body": {
+            "tokens": 8000,
+            "charPerToken": null
+          },
+          "violations": [
+            {
+              "path": "charPerToken",
+              "expected": "number",
+              "actual": "null"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_tokens": {
+          "status": 200,
+          "body": {
+            "charPerToken": 3
+          },
+          "violations": [
+            {
+              "path": "tokens",
+              "expected": "non-negative-integer",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      },
+      "variants": {
+        "pro": {
+          "status": 200,
+          "plan": "pro",
+          "body": {
+            "tokens": 16000,
+            "charPerToken": 3
+          },
+          "semantics": [
+            "A larger plan has a larger budget."
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -33,3 +33,8 @@ class SummaryInternalErrorSerializer(serializers.Serializer):
     error = serializers.CharField()
     success = serializers.BooleanField(required=False)
     message = serializers.CharField(required=False)
+
+
+class TokenLimitResponseSerializer(serializers.Serializer):
+    tokens = serializers.IntegerField(min_value=0)
+    charPerToken = serializers.IntegerField(min_value=1)

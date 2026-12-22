@@ -2,10 +2,13 @@ import logging
 import os
 from .utils import Util
 from .models import User
+from drf_spectacular.utils import PolymorphicProxySerializer
 from rest_framework import serializers
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from django.utils.encoding import smart_str, force_bytes, DjangoUnicodeDecodeError
+
+from core.api_schema import DetailErrorSerializer
 
 logger = logging.getLogger(__name__)
 
@@ -155,3 +158,70 @@ class TokenPairSerializer(serializers.Serializer):
 class LoginResponseSerializer(serializers.Serializer):
     token = TokenPairSerializer()
     msg = serializers.CharField()
+
+
+class SignupResponseSerializer(serializers.Serializer):
+    msg = serializers.CharField()
+    token = TokenPairSerializer(
+        required=False, help_text="Only outside production, where accounts are verified automatically."
+    )
+
+
+class EmailVerificationResponseSerializer(serializers.Serializer):
+    msg = serializers.CharField()
+    token = TokenPairSerializer(
+        required=False, help_text="Omitted when the email was already verified; the user signs in as usual."
+    )
+
+
+class RefreshedTokenSerializer(serializers.Serializer):
+    access = serializers.CharField()
+
+
+class TokenRefusedSerializer(serializers.Serializer):
+    """simplejwt's body for a token it rejects."""
+
+    detail = serializers.CharField()
+    code = serializers.CharField()
+
+
+class AccountDeletedSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=["deleted"])
+    msg = serializers.CharField()
+
+
+class AccountDeletionRefusedSerializer(serializers.Serializer):
+    """Body of account.deletion.AccountDeletionRefused."""
+
+    code = serializers.ChoiceField(choices=["account_deletion_refused"])
+    reason = serializers.CharField()
+    message = serializers.CharField()
+
+
+AccountDeletionBadRequestSerializer = PolymorphicProxySerializer(
+    component_name="AccountDeletionBadRequest",
+    serializers=[AccountDeletionRefusedSerializer, DetailErrorSerializer],
+    resource_type_field_name=None,
+)
+
+
+# Request bodies that the views read straight from request.data.
+
+
+class LogoutInputSerializer(serializers.Serializer):
+    refresh = serializers.CharField()
+
+
+class GoogleLoginInputSerializer(serializers.Serializer):
+    token = serializers.CharField(help_text="Google ID token")
+
+
+class ResendVerificationInputSerializer(serializers.Serializer):
+    email = serializers.CharField(allow_blank=True)
+
+
+class DeleteAccountInputSerializer(serializers.Serializer):
+    password = serializers.CharField(required=False, help_text="For accounts that have a password.")
+    google_id_token = serializers.CharField(
+        required=False, help_text="For Google-only accounts: a token from a new Google sign-in."
+    )

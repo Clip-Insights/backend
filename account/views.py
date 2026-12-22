@@ -1,4 +1,4 @@
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import status
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -6,15 +6,36 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from rest_framework.permissions import IsAuthenticated
 from rest_framework_simplejwt.tokens import RefreshToken, TokenError
+from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from core.api_schema import (
+    AccountBadRequestSerializer,
+    DetailErrorSerializer,
+    ErrorMessageSerializer,
+    ErrorOrDetailSerializer,
+    ErrorOrWrappedDetailSerializer,
+    LimitExceededSerializer,
     LoginBadRequestSerializer,
     LoginUnauthorizedSerializer,
+    MsgSerializer,
     NonFieldErrorsSerializer,
+    PlainBadRequestSerializer,
     WrappedDetailErrorSerializer,
 )
 from .renderers import UserRenderer
 from .serializers import (
+    AccountDeletedSerializer,
+    AccountDeletionBadRequestSerializer,
+    AccountDeletionRefusedSerializer,
+    DeleteAccountInputSerializer,
+    EmailVerificationResponseSerializer,
+    GoogleLoginInputSerializer,
     LoginResponseSerializer,
+    LogoutInputSerializer,
+    RefreshedTokenSerializer,
+    ResendVerificationInputSerializer,
+    SignupResponseSerializer,
+    TokenPairSerializer,
+    TokenRefusedSerializer,
     UserLoginSerializer,
     UserProfileSerializer,
     UserProfileUpdateSerializer,
@@ -49,6 +70,17 @@ def get_tokens_for_user(user):
 class UserRegistrationView(APIView):
     renderer_classes = [UserRenderer]
 
+    @extend_schema(
+        auth=[],
+        request=UserRegistrationSerializer,
+        responses={
+            201: SignupResponseSerializer,
+            400: AccountBadRequestSerializer,
+            401: WrappedDetailErrorSerializer,
+        },
+        description="201 also when the verification email could not be sent; `msg` says so. "
+        "401: a rejected Authorization header.",
+    )
     def post(self, request, format=None):
         serializer = UserRegistrationSerializer(data=request.data)
         if serializer.is_valid(raise_exception=True):
@@ -159,6 +191,14 @@ class UserProfileView(APIView):
         serializer = UserProfileSerializer(request.user)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
+    @extend_schema(
+        request=UserProfileUpdateSerializer,
+        responses={
+            200: UserProfileSerializer,
+            400: AccountBadRequestSerializer,
+            401: WrappedDetailErrorSerializer,
+        },
+    )
     def patch(self, request, format=None):
         serializer = UserProfileUpdateSerializer(request.user, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
@@ -170,6 +210,10 @@ class UserChangePasswordView(APIView):
     renderer_classes = [UserRenderer]
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        request=UserChangePasswordSerializer,
+        responses={200: MsgSerializer, 400: AccountBadRequestSerializer, 401: WrappedDetailErrorSerializer},
+    )
     def post(self, request, format=None):
         serializer = UserChangePasswordSerializer(
             data=request.data, context={'user': request.user}
@@ -184,6 +228,13 @@ class UserChangePasswordView(APIView):
 class SendPasswordResetEmailView(APIView):
     renderer_classes = [UserRenderer]
 
+    @extend_schema(
+        auth=[],
+        request=SendPasswordResetEmailSerializer,
+        responses={200: MsgSerializer, 400: AccountBadRequestSerializer, 401: WrappedDetailErrorSerializer},
+        description="400 also when the email could not be sent (`errors.non_field_errors[0]`). "
+        "401: a rejected Authorization header.",
+    )
     def post(self, request, format=None):
         serializer = SendPasswordResetEmailSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -196,6 +247,12 @@ class SendPasswordResetEmailView(APIView):
 class UserPasswordResetView(APIView):
     renderer_classes = [UserRenderer]
 
+    @extend_schema(
+        auth=[],
+        request=UserPasswordResetSerializer,
+        responses={200: MsgSerializer, 400: AccountBadRequestSerializer, 401: WrappedDetailErrorSerializer},
+        description="`uid` and `token` come from the emailed link. 401: a rejected Authorization header.",
+    )
     def post(self, request, uid, token, format=None):
         serializer = UserPasswordResetSerializer(
             data=request.data, context={'uid': uid, 'token': token}
@@ -210,6 +267,10 @@ class UserPasswordResetView(APIView):
 class UserLogoutView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        request=LogoutInputSerializer,
+        responses={200: MsgSerializer, 400: ErrorOrDetailSerializer, 401: DetailErrorSerializer},
+    )
     def post(self, request):
         try:
             refresh_token = request.data.get('refresh')
@@ -225,6 +286,18 @@ class UserLogoutView(APIView):
 class GoogleLoginView(APIView):
     renderer_classes = [UserRenderer]
 
+    @extend_schema(
+        auth=[],
+        request=GoogleLoginInputSerializer,
+        responses={
+            200: LoginResponseSerializer,
+            400: ErrorOrWrappedDetailSerializer,
+            401: WrappedDetailErrorSerializer,
+            503: ErrorMessageSerializer,
+        },
+        description="400: a missing or rejected Google token (`error`). 503: Google could not be reached. "
+        "401: a rejected Authorization header.",
+    )
     def post(self, request, format=None):
         try:
             token = request.data.get('token')
@@ -281,6 +354,18 @@ class DeleteAccountView(StructuredThrottleMixin, APIView):
     permission_classes = [IsAuthenticated]
     throttle_scope = "account_delete"
 
+    @extend_schema(
+        request=DeleteAccountInputSerializer,
+        responses={
+            200: AccountDeletedSerializer,
+            400: AccountDeletionBadRequestSerializer,
+            401: DetailErrorSerializer,
+            403: AccountDeletionRefusedSerializer,
+            409: AccountDeletionRefusedSerializer,
+            429: LimitExceededSerializer,
+            503: AccountDeletionRefusedSerializer,
+        },
+    )
     def post(self, request):
         user = request.user
         ensure_no_active_subscription(user)
@@ -293,6 +378,16 @@ class DeleteAccountView(StructuredThrottleMixin, APIView):
 class EmailVerificationView(APIView):
     renderer_classes = [UserRenderer]
 
+    @extend_schema(
+        auth=[],
+        responses={
+            200: EmailVerificationResponseSerializer,
+            400: ErrorMessageSerializer,
+            401: WrappedDetailErrorSerializer,
+            404: ErrorMessageSerializer,
+        },
+        description="`uid` and `token` come from the emailed link. 401: a rejected Authorization header.",
+    )
     def get(self, request, uid, token, format=None):
         try:
             id = smart_str(urlsafe_base64_decode(uid))
@@ -335,6 +430,18 @@ class EmailVerificationView(APIView):
 class ResendVerificationView(APIView):
     renderer_classes = [UserRenderer]
 
+    @extend_schema(
+        auth=[],
+        request=ResendVerificationInputSerializer,
+        responses={
+            200: MsgSerializer,
+            400: WrappedDetailErrorSerializer,
+            401: WrappedDetailErrorSerializer,
+            503: NonFieldErrorsSerializer,
+        },
+        description="200 has the same body whether or not an unverified account exists. "
+        "400: an unparseable body. 401: a rejected Authorization header.",
+    )
     def post(self, request, format=None):
         email = request.data.get("email", "").strip().lower()
         success_msg = {
@@ -368,3 +475,26 @@ class ResendVerificationView(APIView):
             pass
 
         return Response(success_msg, status=status.HTTP_200_OK)
+
+
+# simplejwt's views, subclassed only to document their bodies.
+
+
+@extend_schema_view(
+    post=extend_schema(
+        auth=[],
+        responses={200: TokenPairSerializer, 400: PlainBadRequestSerializer, 401: DetailErrorSerializer},
+    )
+)
+class ObtainTokenView(TokenObtainPairView):
+    pass
+
+
+@extend_schema_view(
+    post=extend_schema(
+        auth=[],
+        responses={200: RefreshedTokenSerializer, 400: PlainBadRequestSerializer, 401: TokenRefusedSerializer},
+    )
+)
+class RefreshTokenView(TokenRefreshView):
+    pass

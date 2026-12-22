@@ -15,6 +15,7 @@ from videos.serializers import (
     SummaryInputSerializer,
     SummaryInternalErrorSerializer,
     SummaryResponseSerializer,
+    TokenLimitResponseSerializer,
 )
 from videos.services.chat import (
     CHAT_ACCOUNTING_ERROR_FRAME,
@@ -146,6 +147,10 @@ class TokenLimitView(APIView):
 
     permission_classes = [AllowAny]
 
+    @extend_schema(
+        responses={200: TokenLimitResponseSerializer, 401: DetailErrorSerializer},
+        description="401: a rejected Authorization header.",
+    )
     def get(self, request):
         plan = get_plan_for(request.user)
         return JsonResponse(
