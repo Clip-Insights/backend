@@ -102,3 +102,39 @@ LoginUnauthorizedSerializer = PolymorphicProxySerializer(
     serializers=[NonFieldErrorsSerializer, WrappedDetailErrorSerializer],
     resource_type_field_name=None,
 )
+
+
+class MsgSerializer(serializers.Serializer):
+    """Plain confirmation used by account and billing views: {"msg": "..."}."""
+
+    msg = serializers.CharField()
+
+
+class MessageSerializer(serializers.Serializer):
+    """Plain confirmation used by file views: {"message": "..."}."""
+
+    message = serializers.CharField()
+
+
+# Any view that reads request.data answers an unparseable body with DRF's own error,
+# next to the refusals it builds itself.
+AccountBadRequestSerializer = PolymorphicProxySerializer(
+    component_name="AccountBadRequest",
+    serializers=[FieldErrorsSerializer, WrappedDetailErrorSerializer],
+    resource_type_field_name=None,
+)
+PlainBadRequestSerializer = PolymorphicProxySerializer(
+    component_name="PlainBadRequest",
+    serializers=[PlainFieldErrorsSerializer, DetailErrorSerializer],
+    resource_type_field_name=None,
+)
+ErrorOrDetailSerializer = PolymorphicProxySerializer(
+    component_name="ErrorOrDetail",
+    serializers=[ErrorMessageSerializer, DetailErrorSerializer],
+    resource_type_field_name=None,
+)
+ErrorOrWrappedDetailSerializer = PolymorphicProxySerializer(
+    component_name="ErrorOrWrappedDetail",
+    serializers=[ErrorMessageSerializer, WrappedDetailErrorSerializer],
+    resource_type_field_name=None,
+)

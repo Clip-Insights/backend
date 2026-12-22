@@ -162,6 +162,9 @@ def test_modeled_operations_document_every_response_body(schema):
     operations = dict(_operations(schema))
     for key in _coverage()["modeled"]:
         for status, response in operations[key]["responses"].items():
+            if status == "204":
+                assert "content" not in response, f"{key} documents a body for 204"
+                continue
             content = response.get("content", {}).get("application/json", {})
             assert content.get("schema"), f"{key} {status} has no response schema"
 
@@ -228,6 +231,9 @@ def test_recorded_bodies_validate_against_the_schema(schema):
     checked = 0
     for key, operation in _modeled_k1():
         for label, status, body in _samples(operation):
+            if status == 204:
+                assert body is None and "204" in dict(_operations(schema))[key]["responses"], f"{key} {label}"
+                continue
             validator = _validator(schema, key, status)
             if validator is None:
                 assert (operation["id"], status) in UNDOCUMENTED_STATUSES, (
@@ -237,20 +243,20 @@ def test_recorded_bodies_validate_against_the_schema(schema):
             errors = [error.message for error in validator.iter_errors(body)]
             assert errors == [], f"{operation['id']} {label} ({status}): {errors}"
             checked += 1
-    assert checked >= 120, f"only {checked} recorded bodies were checked"
+    assert checked >= 251, f"only {checked} recorded bodies were checked"
 
 
 def test_every_invalid_type_sample_is_rejected(schema):
     checked = 0
     for key, operation in _modeled_k1():
-        for name, sample in operation["invalid_type"].items():
+        for name, sample in operation.get("invalid_type", {}).items():
             validator = _validator(schema, key, sample["status"])
             assert validator is not None, f"{operation['id']} {name}: undocumented status"
             assert not validator.is_valid(sample["body"]), (
                 f"{operation['id']} invalid_type.{name} passed the schema: {sample['violations']}"
             )
             checked += 1
-    assert checked >= 59, f"only {checked} invalid samples were checked"
+    assert checked >= 114, f"only {checked} invalid samples were checked"
 
 
 def _key_paths(body, prefix=()):
@@ -274,17 +280,22 @@ def _without(body, path):
 
 def test_every_key_the_server_sends_is_required(schema):
     """Removing any key from a recorded success body must break the schema: the views
-    always emit every documented field, so none may be optional."""
+    always emit every documented field, so none may be optional unless the operation
+    says so in `optional_success_keys`."""
     checked = 0
     for key, operation in _modeled_k1():
         success = operation["success"]
+        if success["status"] == 204:
+            continue
         validator = _validator(schema, key, success["status"])
+        optional = set(operation.get("optional_success_keys", []))
         for path in _key_paths(success["body"]):
-            assert not validator.is_valid(_without(success["body"], path)), (
-                f"{operation['id']}: `{'.'.join(map(str, path))}` is optional in the schema"
+            name = ".".join(map(str, path))
+            assert validator.is_valid(_without(success["body"], path)) == (name in optional), (
+                f"{operation['id']}: `{name}` is {'required' if name in optional else 'optional'} in the schema"
             )
             checked += 1
-    assert checked >= 181, f"only {checked} keys were checked"
+    assert checked >= 238, f"only {checked} keys were checked"
 
 
 def _login_validator(schema, status):

@@ -3,15 +3,29 @@ import logging
 
 from django.utils.dateparse import parse_datetime
 from django.utils.timezone import is_naive, now
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from billing.models import CheckoutLease, PaddlePlanMap, Subscription
-from billing.serializers import BillingCatalogResponseSerializer, CheckoutInputSerializer
+from billing.serializers import (
+    BillingCatalogResponseSerializer,
+    CheckoutConfigResponseSerializer,
+    CheckoutConflictSerializer,
+    CheckoutInputSerializer,
+    SubscriptionResponseSerializer,
+    WebhookAcceptedSerializer,
+)
 from billing.services import apply_subscription_event, reserve_checkout
+from core.api_schema import (
+    DetailErrorSerializer,
+    ErrorMessageSerializer,
+    MsgSerializer,
+    PlainBadRequestSerializer,
+)
 from integrations.registry import get_payment
 from plans.models import Plan
 
@@ -44,6 +58,7 @@ class SubscriptionView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(responses={200: SubscriptionResponseSerializer, 401: DetailErrorSerializer})
     def get(self, request):
         subscription = Subscription.objects.filter(user=request.user).select_related("plan").first()
         return Response({
@@ -68,6 +83,16 @@ class CheckoutConfigView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        request=CheckoutInputSerializer,
+        responses={
+            200: CheckoutConfigResponseSerializer,
+            400: PlainBadRequestSerializer,
+            401: DetailErrorSerializer,
+            409: CheckoutConflictSerializer,
+            503: ErrorMessageSerializer,
+        },
+    )
     def post(self, request):
         serializer = CheckoutInputSerializer(data=request.data)
         if not serializer.is_valid():
@@ -112,7 +137,7 @@ class ReleaseCheckoutInput(serializers.Serializer):
 class ReleaseCheckoutView(APIView):
     permission_classes = [IsAuthenticated]
 
-    @extend_schema(request=ReleaseCheckoutInput, responses={204: None})
+    @extend_schema(request=ReleaseCheckoutInput, responses={204: None, 400: PlainBadRequestSerializer, 401: DetailErrorSerializer})
     def post(self, request):
         body = ReleaseCheckoutInput(data=request.data)
         body.is_valid(raise_exception=True)
@@ -125,6 +150,15 @@ class CancelSubscriptionView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        request=None,
+        responses={
+            200: MsgSerializer,
+            400: ErrorMessageSerializer,
+            401: DetailErrorSerializer,
+            502: ErrorMessageSerializer,
+        },
+    )
     def post(self, request):
         subscription = Subscription.objects.filter(user=request.user).first()
         if not subscription or not subscription.paddle_subscription_id or not subscription.is_active:
@@ -147,6 +181,12 @@ class PaddleWebhookView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []  # Paddle can't send our JWTs
 
+    @extend_schema(
+        auth=[],
+        parameters=[OpenApiParameter("Paddle-Signature", str, OpenApiParameter.HEADER, required=True)],
+        request=OpenApiTypes.OBJECT,
+        responses={200: WebhookAcceptedSerializer, 400: ErrorMessageSerializer},
+    )
     def post(self, request):
         payment = get_payment()
         signature = request.headers.get("Paddle-Signature", "")

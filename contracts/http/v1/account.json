@@ -1,0 +1,1537 @@
+{
+  "contract": "http",
+  "version": "v1",
+  "description": "Sign-up, verification, tokens, passwords, Google sign-in, profile edits and account deletion.",
+  "operations": [
+    {
+      "id": "signup",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "POST",
+      "routes": {
+        "canonical": "/api/account/signup/",
+        "legacy_aliases": []
+      },
+      "required_headers": {},
+      "success": {
+        "status": 201,
+        "request": {
+          "email": "contract.user@example.test",
+          "password": "synthetic-password-1"
+        },
+        "environment": "production",
+        "body": {
+          "msg": "Registration Successful. Please check your email to verify your account"
+        },
+        "semantics": [
+          "The account stays inactive until the emailed link is opened; no token is returned in production."
+        ]
+      },
+      "error": {
+        "email_taken": {
+          "status": 400,
+          "request": {
+            "email": "contract.user@example.test",
+            "password": "synthetic-password-1"
+          },
+          "body": {
+            "errors": {
+              "email": [
+                "user with this Email already exists."
+              ]
+            }
+          },
+          "semantics": [
+            "The address already has an account, verified or not."
+          ]
+        },
+        "missing_password": {
+          "status": 400,
+          "request": {
+            "email": "new@example.test"
+          },
+          "body": {
+            "errors": {
+              "password": [
+                "This field is required."
+              ]
+            }
+          },
+          "semantics": [
+            "Field errors are keyed by field under `errors`."
+          ]
+        }
+      },
+      "null": {
+        "status": 400,
+        "request": {
+          "email": null,
+          "password": "synthetic-password-1"
+        },
+        "body": {
+          "errors": {
+            "email": [
+              "This field may not be null."
+            ]
+          }
+        },
+        "semantics": [
+          "`email` cannot be null."
+        ]
+      },
+      "extra_field": {
+        "status": 201,
+        "body": {
+          "msg": "Registration Successful. Please check your email to verify your account",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore fields they do not know, such as `future_field`."
+        ]
+      },
+      "invalid_type": {
+        "numeric_msg": {
+          "status": 201,
+          "body": {
+            "msg": 5
+          },
+          "violations": [
+            {
+              "path": "msg",
+              "expected": "string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_msg": {
+          "status": 201,
+          "body": {},
+          "violations": [
+            {
+              "path": "msg",
+              "expected": "string",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      },
+      "variants": {
+        "email_not_sent": {
+          "status": 201,
+          "request": {
+            "email": "contract.user@example.test",
+            "password": "synthetic-password-1"
+          },
+          "environment": "production",
+          "body": {
+            "msg": "Registration Successful but we could not send the verification email. Please use resend verification."
+          },
+          "semantics": [
+            "The account exists even though the email failed, so the client must offer resend and not sign-up again."
+          ]
+        },
+        "verified_outside_production": {
+          "status": 201,
+          "request": {
+            "email": "contract.user@example.test",
+            "password": "synthetic-password-1",
+            "name": "Contract User"
+          },
+          "environment": "development",
+          "body": {
+            "token": {
+              "refresh": "<jwt>",
+              "access": "<jwt>"
+            },
+            "msg": "Registration Successful. Account verified automatically"
+          },
+          "semantics": [
+            "Only outside production: the account is verified at once and signed in."
+          ]
+        }
+      }
+    },
+    {
+      "id": "profile_update",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "PATCH",
+      "routes": {
+        "canonical": "/api/account/profile/",
+        "legacy_aliases": []
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>"
+      },
+      "success": {
+        "status": 200,
+        "request": {
+          "name": "New Name"
+        },
+        "body": {
+          "id": "00000000-0000-4000-8000-0000000000a1",
+          "email": "contract.user@example.test",
+          "name": "New Name"
+        },
+        "semantics": [
+          "Returns the whole profile, the same shape as `profile_get`."
+        ]
+      },
+      "error": {
+        "blank_name": {
+          "status": 400,
+          "request": {
+            "name": " "
+          },
+          "body": {
+            "errors": {
+              "name": [
+                "This field may not be blank."
+              ]
+            }
+          },
+          "semantics": [
+            "The name cannot be cleared."
+          ]
+        },
+        "unauthenticated": {
+          "status": 401,
+          "headers_absent": [
+            "Authorization"
+          ],
+          "body": {
+            "errors": {
+              "detail": "Authentication credentials were not provided."
+            }
+          },
+          "semantics": [
+            "`UserRenderer` wraps the DRF error in `errors`."
+          ]
+        }
+      },
+      "null": {
+        "status": 400,
+        "request": {
+          "name": null
+        },
+        "body": {
+          "errors": {
+            "name": [
+              "This field may not be null."
+            ]
+          }
+        },
+        "semantics": [
+          "`name` cannot be null."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "id": "00000000-0000-4000-8000-0000000000a1",
+          "email": "contract.user@example.test",
+          "name": "New Name",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore fields they do not know, such as `future_field`."
+        ]
+      },
+      "invalid_type": {
+        "numeric_id": {
+          "status": 200,
+          "body": {
+            "id": 17,
+            "email": "contract.user@example.test",
+            "name": "New Name"
+          },
+          "violations": [
+            {
+              "path": "id",
+              "expected": "uuid-string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "null_name": {
+          "status": 200,
+          "body": {
+            "id": "00000000-0000-4000-8000-0000000000a1",
+            "email": "contract.user@example.test",
+            "name": null
+          },
+          "violations": [
+            {
+              "path": "name",
+              "expected": "string",
+              "actual": "null"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_email": {
+          "status": 200,
+          "body": {
+            "id": "00000000-0000-4000-8000-0000000000a1",
+            "name": "New Name"
+          },
+          "violations": [
+            {
+              "path": "email",
+              "expected": "string",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      },
+      "variants": {
+        "email_is_ignored": {
+          "status": 200,
+          "request": {
+            "email": "other@example.test"
+          },
+          "body": {
+            "id": "00000000-0000-4000-8000-0000000000a1",
+            "email": "contract.user@example.test",
+            "name": "Contract User"
+          },
+          "semantics": [
+            "Only `name` can change; `email` in the request is ignored without an error."
+          ]
+        }
+      }
+    },
+    {
+      "id": "password_change",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "POST",
+      "routes": {
+        "canonical": "/api/account/change-password/",
+        "legacy_aliases": []
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>"
+      },
+      "success": {
+        "status": 200,
+        "request": {
+          "password": "synthetic-password-2"
+        },
+        "body": {
+          "msg": "Password Changed Successfully"
+        },
+        "semantics": [
+          "The new password works at the next sign-in; tokens already issued stay valid."
+        ]
+      },
+      "error": {
+        "missing_password": {
+          "status": 400,
+          "request": {},
+          "body": {
+            "errors": {
+              "password": [
+                "This field is required."
+              ]
+            }
+          },
+          "semantics": [
+            "Nothing changes."
+          ]
+        },
+        "unauthenticated": {
+          "status": 401,
+          "headers_absent": [
+            "Authorization"
+          ],
+          "body": {
+            "errors": {
+              "detail": "Authentication credentials were not provided."
+            }
+          },
+          "semantics": [
+            "`UserRenderer` wraps the DRF error in `errors`."
+          ]
+        }
+      },
+      "null": {
+        "status": 400,
+        "request": {
+          "password": null
+        },
+        "body": {
+          "errors": {
+            "password": [
+              "This field may not be null."
+            ]
+          }
+        },
+        "semantics": [
+          "`password` cannot be null."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "msg": "Password Changed Successfully",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore fields they do not know, such as `future_field`."
+        ]
+      },
+      "invalid_type": {
+        "numeric_msg": {
+          "status": 200,
+          "body": {
+            "msg": 5
+          },
+          "violations": [
+            {
+              "path": "msg",
+              "expected": "string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_msg": {
+          "status": 200,
+          "body": {},
+          "violations": [
+            {
+              "path": "msg",
+              "expected": "string",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "password_reset_request",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "POST",
+      "routes": {
+        "canonical": "/api/account/reset-password/",
+        "legacy_aliases": []
+      },
+      "required_headers": {},
+      "success": {
+        "status": 200,
+        "request": {
+          "email": "contract.user@example.test"
+        },
+        "body": {
+          "msg": "Password Reset link send. Please check your Email"
+        },
+        "semantics": [
+          "The text is the server's own, spelling included. The email holds the `uid` and `token` for `password_reset_confirm`."
+        ]
+      },
+      "error": {
+        "unknown_email": {
+          "status": 400,
+          "request": {
+            "email": "nobody@example.test"
+          },
+          "body": {
+            "errors": {
+              "non_field_errors": [
+                "You are not a Registered User"
+              ]
+            }
+          },
+          "semantics": [
+            "Unlike `verification_resend`, this answer reveals that no account exists."
+          ]
+        },
+        "email_not_sent": {
+          "status": 400,
+          "request": {
+            "email": "contract.user@example.test"
+          },
+          "body": {
+            "errors": {
+              "non_field_errors": [
+                "Unable to send the password reset email right now. Please try again later."
+              ]
+            }
+          },
+          "semantics": [
+            "A delivery failure is also a 400."
+          ]
+        },
+        "invalid_email_format": {
+          "status": 400,
+          "request": {
+            "email": "not-an-email"
+          },
+          "body": {
+            "errors": {
+              "email": [
+                "Enter a valid email address."
+              ]
+            }
+          },
+          "semantics": [
+            "Field error."
+          ]
+        }
+      },
+      "null": {
+        "status": 400,
+        "request": {
+          "email": null
+        },
+        "body": {
+          "errors": {
+            "email": [
+              "This field may not be null."
+            ]
+          }
+        },
+        "semantics": [
+          "`email` cannot be null."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "msg": "Password Reset link send. Please check your Email",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore fields they do not know, such as `future_field`."
+        ]
+      },
+      "invalid_type": {
+        "numeric_msg": {
+          "status": 200,
+          "body": {
+            "msg": 5
+          },
+          "violations": [
+            {
+              "path": "msg",
+              "expected": "string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_msg": {
+          "status": 200,
+          "body": {},
+          "violations": [
+            {
+              "path": "msg",
+              "expected": "string",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "password_reset_confirm",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "POST",
+      "routes": {
+        "canonical": "/api/account/reset-password/MDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGEx/<token>/",
+        "legacy_aliases": [],
+        "route_template": "/api/account/reset-password/<uid>/<token>/"
+      },
+      "required_headers": {},
+      "success": {
+        "status": 200,
+        "request": {
+          "password": "synthetic-password-2"
+        },
+        "body": {
+          "msg": "Password Reset Successfully"
+        },
+        "semantics": [
+          "`<token>` stands for the token from the email. It works once."
+        ]
+      },
+      "error": {
+        "expired_or_used_token": {
+          "status": 400,
+          "request": {
+            "password": "synthetic-password-2"
+          },
+          "route": "/api/account/reset-password/MDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGEx/synthetic-token/",
+          "body": {
+            "errors": {
+              "non_field_errors": [
+                "Token is not Valid or Expired"
+              ]
+            }
+          },
+          "semantics": [
+            "The user must request a new link."
+          ]
+        },
+        "missing_password": {
+          "status": 400,
+          "request": {},
+          "body": {
+            "errors": {
+              "password": [
+                "This field is required."
+              ]
+            }
+          },
+          "semantics": [
+            "The token stays usable."
+          ]
+        }
+      },
+      "null": {
+        "status": 400,
+        "request": {
+          "password": null
+        },
+        "body": {
+          "errors": {
+            "password": [
+              "This field may not be null."
+            ]
+          }
+        },
+        "semantics": [
+          "`password` cannot be null."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "msg": "Password Reset Successfully",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore fields they do not know, such as `future_field`."
+        ]
+      },
+      "invalid_type": {
+        "numeric_msg": {
+          "status": 200,
+          "body": {
+            "msg": 5
+          },
+          "violations": [
+            {
+              "path": "msg",
+              "expected": "string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_msg": {
+          "status": 200,
+          "body": {},
+          "violations": [
+            {
+              "path": "msg",
+              "expected": "string",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "token_obtain",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "POST",
+      "routes": {
+        "canonical": "/api/account/obtain-token/",
+        "legacy_aliases": []
+      },
+      "required_headers": {},
+      "success": {
+        "status": 200,
+        "request": {
+          "email": "contract.user@example.test",
+          "password": "synthetic-password-1"
+        },
+        "body": {
+          "refresh": "<jwt>",
+          "access": "<jwt>"
+        },
+        "semantics": [
+          "The pair is at the top level here, not under `token` as in `email_login`."
+        ]
+      },
+      "error": {
+        "invalid_credentials": {
+          "status": 401,
+          "request": {
+            "email": "contract.user@example.test",
+            "password": "wrong-password"
+          },
+          "body": {
+            "detail": "No active account found with the given credentials"
+          },
+          "semantics": [
+            "Also returned for an inactive account; no `errors` wrapper."
+          ]
+        },
+        "missing_password": {
+          "status": 400,
+          "request": {
+            "email": "contract.user@example.test"
+          },
+          "body": {
+            "password": [
+              "This field is required."
+            ]
+          },
+          "semantics": [
+            "Field errors without an `errors` wrapper."
+          ]
+        }
+      },
+      "null": {
+        "status": 400,
+        "request": {
+          "email": null,
+          "password": "synthetic-password-1"
+        },
+        "body": {
+          "email": [
+            "This field may not be null."
+          ]
+        },
+        "semantics": [
+          "`email` cannot be null."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "refresh": "<jwt>",
+          "access": "<jwt>",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore fields they do not know, such as `future_field`."
+        ]
+      },
+      "invalid_type": {
+        "numeric_access": {
+          "status": 200,
+          "body": {
+            "refresh": "<jwt>",
+            "access": 5
+          },
+          "violations": [
+            {
+              "path": "access",
+              "expected": "string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_refresh": {
+          "status": 200,
+          "body": {
+            "access": "<jwt>"
+          },
+          "violations": [
+            {
+              "path": "refresh",
+              "expected": "string",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "token_refresh",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "POST",
+      "routes": {
+        "canonical": "/api/account/refresh-token/",
+        "legacy_aliases": []
+      },
+      "required_headers": {},
+      "success": {
+        "status": 200,
+        "request": {
+          "refresh": "<jwt>"
+        },
+        "body": {
+          "access": "<jwt>"
+        },
+        "semantics": [
+          "Only a new access token. The refresh token is not rotated, so the client keeps the one it has."
+        ]
+      },
+      "error": {
+        "invalid_token": {
+          "status": 401,
+          "request": {
+            "refresh": "not-a-token"
+          },
+          "body": {
+            "detail": "Token is invalid",
+            "code": "token_not_valid"
+          },
+          "semantics": [
+            "The session is over; the user must sign in again."
+          ]
+        },
+        "logged_out_token": {
+          "status": 401,
+          "request": {
+            "refresh": "<jwt>"
+          },
+          "body": {
+            "detail": "Token is blacklisted",
+            "code": "token_not_valid"
+          },
+          "semantics": [
+            "A refresh token cannot be used after `logout`."
+          ]
+        },
+        "missing_refresh": {
+          "status": 400,
+          "request": {},
+          "body": {
+            "refresh": [
+              "This field is required."
+            ]
+          },
+          "semantics": [
+            "Field errors without an `errors` wrapper."
+          ]
+        }
+      },
+      "null": {
+        "status": 400,
+        "request": {
+          "refresh": null
+        },
+        "body": {
+          "refresh": [
+            "This field may not be null."
+          ]
+        },
+        "semantics": [
+          "`refresh` cannot be null."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "access": "<jwt>",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore fields they do not know, such as `future_field`."
+        ]
+      },
+      "invalid_type": {
+        "null_access": {
+          "status": 200,
+          "body": {
+            "access": null
+          },
+          "violations": [
+            {
+              "path": "access",
+              "expected": "string",
+              "actual": "null"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_access": {
+          "status": 200,
+          "body": {},
+          "violations": [
+            {
+              "path": "access",
+              "expected": "string",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "logout",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "POST",
+      "routes": {
+        "canonical": "/api/account/logout/",
+        "legacy_aliases": []
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>"
+      },
+      "success": {
+        "status": 200,
+        "request": {
+          "refresh": "<jwt>"
+        },
+        "body": {
+          "msg": "Successfully logged out"
+        },
+        "semantics": [
+          "The refresh token is blacklisted. The access token works until it expires."
+        ]
+      },
+      "error": {
+        "invalid_token": {
+          "status": 400,
+          "request": {
+            "refresh": "not-a-token"
+          },
+          "body": {
+            "error": "Invalid token"
+          },
+          "semantics": [
+            "Also returned for a token that was already logged out."
+          ]
+        },
+        "token_of_another_user": {
+          "status": 400,
+          "request": {
+            "refresh": "<jwt>"
+          },
+          "body": {
+            "error": "Invalid token"
+          },
+          "semantics": [
+            "One user cannot end another user's session."
+          ]
+        },
+        "unauthenticated": {
+          "status": 401,
+          "headers_absent": [
+            "Authorization"
+          ],
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        }
+      },
+      "null": {
+        "status": 400,
+        "request": {
+          "refresh": null
+        },
+        "body": {
+          "error": "Invalid token"
+        },
+        "semantics": [
+          "A null or missing `refresh` is refused like any other bad token."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "msg": "Successfully logged out",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore fields they do not know, such as `future_field`."
+        ]
+      },
+      "invalid_type": {
+        "numeric_msg": {
+          "status": 200,
+          "body": {
+            "msg": 5
+          },
+          "violations": [
+            {
+              "path": "msg",
+              "expected": "string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_msg": {
+          "status": 200,
+          "body": {},
+          "violations": [
+            {
+              "path": "msg",
+              "expected": "string",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "google_login",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "POST",
+      "routes": {
+        "canonical": "/api/account/google-login/",
+        "legacy_aliases": []
+      },
+      "required_headers": {},
+      "success": {
+        "status": 200,
+        "request": {
+          "token": "<google-id-token>"
+        },
+        "body": {
+          "token": {
+            "refresh": "<jwt>",
+            "access": "<jwt>"
+          },
+          "msg": "Login Successful"
+        },
+        "semantics": [
+          "Same body as `email_login`. The first sign-in creates the account."
+        ]
+      },
+      "error": {
+        "rejected_token": {
+          "status": 400,
+          "request": {
+            "token": "<google-id-token>"
+          },
+          "body": {
+            "error": "Invalid Google token"
+          },
+          "semantics": [
+            "No `errors` wrapper: the view builds this body itself."
+          ]
+        },
+        "google_unreachable": {
+          "status": 503,
+          "request": {
+            "token": "<google-id-token>"
+          },
+          "body": {
+            "error": "Connection error with Google servers. Please try again."
+          },
+          "semantics": [
+            "Temporary; the client may retry."
+          ]
+        }
+      },
+      "null": {
+        "status": 400,
+        "request": {
+          "token": null
+        },
+        "body": {
+          "error": "Token is required"
+        },
+        "semantics": [
+          "A null, empty or missing `token`."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "token": {
+            "refresh": "<jwt>",
+            "access": "<jwt>"
+          },
+          "msg": "Login Successful",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore fields they do not know, such as `future_field`."
+        ]
+      },
+      "invalid_type": {
+        "null_token": {
+          "status": 200,
+          "body": {
+            "token": null,
+            "msg": "Login Successful"
+          },
+          "violations": [
+            {
+              "path": "token",
+              "expected": "object",
+              "actual": "null"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_access": {
+          "status": 200,
+          "body": {
+            "token": {
+              "refresh": "<jwt>"
+            },
+            "msg": "Login Successful"
+          },
+          "violations": [
+            {
+              "path": "token.access",
+              "expected": "string",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "numeric_msg": {
+          "status": 200,
+          "body": {
+            "token": {
+              "refresh": "<jwt>",
+              "access": "<jwt>"
+            },
+            "msg": 5
+          },
+          "violations": [
+            {
+              "path": "msg",
+              "expected": "string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "email_verify",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "GET",
+      "routes": {
+        "canonical": "/api/account/verify-email/MDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGEx/<token>/",
+        "legacy_aliases": [],
+        "route_template": "/api/account/verify-email/<uid>/<token>/"
+      },
+      "required_headers": {},
+      "optional_success_keys": [
+        "token"
+      ],
+      "success": {
+        "status": 200,
+        "body": {
+          "token": {
+            "refresh": "<jwt>",
+            "access": "<jwt>"
+          },
+          "msg": "Email verified successfully"
+        },
+        "semantics": [
+          "`<token>` stands for the token from the email. Opening the link signs the user in."
+        ]
+      },
+      "error": {
+        "expired_or_used_token": {
+          "status": 400,
+          "route": "/api/account/verify-email/MDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGEx/synthetic-token/",
+          "body": {
+            "error": "Token is not valid or expired"
+          },
+          "semantics": [
+            "The user must request a new link with `verification_resend`."
+          ]
+        },
+        "undecodable_uid": {
+          "status": 400,
+          "route": "/api/account/verify-email/__4/synthetic-token/",
+          "body": {
+            "error": "Invalid token"
+          },
+          "semantics": [
+            "`uid` is not text."
+          ]
+        },
+        "unknown_user": {
+          "status": 404,
+          "route": "/api/account/verify-email/MDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGI5/synthetic-token/",
+          "body": {
+            "error": "User not found"
+          },
+          "semantics": [
+            "The account was deleted."
+          ]
+        }
+      },
+      "null": {
+        "status": 200,
+        "body": {
+          "msg": "Email already verified"
+        },
+        "semantics": [
+          "`token` is omitted, not null, when the email was verified before; the user signs in as usual."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "token": {
+            "refresh": "<jwt>",
+            "access": "<jwt>"
+          },
+          "msg": "Email verified successfully",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore fields they do not know, such as `future_field`."
+        ]
+      },
+      "invalid_type": {
+        "null_token": {
+          "status": 200,
+          "body": {
+            "token": null,
+            "msg": "Email verified successfully"
+          },
+          "violations": [
+            {
+              "path": "token",
+              "expected": "object",
+              "actual": "null"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_refresh": {
+          "status": 200,
+          "body": {
+            "token": {
+              "access": "<jwt>"
+            },
+            "msg": "Email verified successfully"
+          },
+          "violations": [
+            {
+              "path": "token.refresh",
+              "expected": "string",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "numeric_msg": {
+          "status": 200,
+          "body": {
+            "token": {
+              "refresh": "<jwt>",
+              "access": "<jwt>"
+            },
+            "msg": 5
+          },
+          "violations": [
+            {
+              "path": "msg",
+              "expected": "string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "verification_resend",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "POST",
+      "routes": {
+        "canonical": "/api/account/resend-verification/",
+        "legacy_aliases": []
+      },
+      "required_headers": {},
+      "null_matches_success": true,
+      "success": {
+        "status": 200,
+        "request": {
+          "email": " Contract.User@Example.test "
+        },
+        "body": {
+          "msg": "If an unverified account exists for that email, a verification link has been sent."
+        },
+        "semantics": [
+          "The email is trimmed and lower-cased first."
+        ]
+      },
+      "error": {
+        "email_not_sent": {
+          "status": 503,
+          "request": {
+            "email": "contract.user@example.test"
+          },
+          "body": {
+            "errors": {
+              "non_field_errors": [
+                "Unable to send the verification email right now. Please try again later."
+              ]
+            }
+          },
+          "semantics": [
+            "Only an unverified account can get this answer."
+          ]
+        }
+      },
+      "null": {
+        "status": 200,
+        "request": {
+          "email": ""
+        },
+        "body": {
+          "msg": "If an unverified account exists for that email, a verification link has been sent."
+        },
+        "semantics": [
+          "An empty, unknown or already verified email gets the success body on purpose, so the answer does not reveal whether an account exists."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "msg": "If an unverified account exists for that email, a verification link has been sent.",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore fields they do not know, such as `future_field`."
+        ]
+      },
+      "invalid_type": {
+        "numeric_msg": {
+          "status": 200,
+          "body": {
+            "msg": 5
+          },
+          "violations": [
+            {
+              "path": "msg",
+              "expected": "string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_msg": {
+          "status": 200,
+          "body": {},
+          "violations": [
+            {
+              "path": "msg",
+              "expected": "string",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    },
+    {
+      "id": "account_delete",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "POST",
+      "routes": {
+        "canonical": "/api/account/delete/",
+        "legacy_aliases": []
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>"
+      },
+      "success": {
+        "status": 200,
+        "request": {
+          "password": "synthetic-password-1"
+        },
+        "body": {
+          "status": "deleted",
+          "msg": "Your account and its data were deleted."
+        },
+        "semantics": [
+          "Permanent. Every refresh token stops working."
+        ]
+      },
+      "error": {
+        "wrong_password": {
+          "status": 403,
+          "request": {
+            "password": "wrong-password"
+          },
+          "body": {
+            "code": "account_deletion_refused",
+            "reason": "reauthentication_failed",
+            "message": "The password is incorrect."
+          },
+          "semantics": [
+            "Clients branch on `reason`."
+          ]
+        },
+        "active_subscription": {
+          "status": 409,
+          "request": {
+            "password": "synthetic-password-1"
+          },
+          "body": {
+            "code": "account_deletion_refused",
+            "reason": "active_subscription",
+            "message": "You have an active subscription. Cancel it first (Account > Billing), then delete your account."
+          },
+          "semantics": [
+            "Checked before the password."
+          ]
+        },
+        "google_sign_in_too_old": {
+          "status": 403,
+          "request": {
+            "google_id_token": "<google-id-token>"
+          },
+          "body": {
+            "code": "account_deletion_refused",
+            "reason": "reauthentication_stale",
+            "message": "Sign in with Google again to confirm; that sign-in is too old."
+          },
+          "semantics": [
+            "Google-only accounts must send a sign-in from the last 10 minutes."
+          ]
+        },
+        "google_unreachable": {
+          "status": 503,
+          "request": {
+            "google_id_token": "<google-id-token>"
+          },
+          "body": {
+            "code": "account_deletion_refused",
+            "reason": "google_unavailable",
+            "message": "Could not reach Google. Please try again."
+          },
+          "semantics": [
+            "Temporary; nothing was deleted."
+          ]
+        },
+        "rate_limited": {
+          "status": 429,
+          "request": {
+            "password": "wrong-password"
+          },
+          "throttle_rate": "1/hour",
+          "response_headers": {
+            "Retry-After": "3600"
+          },
+          "body": {
+            "code": "limit_exceeded",
+            "reason": "rate_limited",
+            "message": "Too many requests. Try again in 3600 seconds.",
+            "cta": "wait",
+            "resets_at": "2026-01-15T13:00:00+00:00"
+          },
+          "semantics": [
+            "The limit also slows password guessing."
+          ]
+        },
+        "unauthenticated": {
+          "status": 401,
+          "headers_absent": [
+            "Authorization"
+          ],
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        }
+      },
+      "null": {
+        "status": 400,
+        "request": {
+          "password": null
+        },
+        "body": {
+          "code": "account_deletion_refused",
+          "reason": "credentials_required",
+          "message": "Enter your password to delete your account."
+        },
+        "semantics": [
+          "A null or missing password deletes nothing."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "status": "deleted",
+          "msg": "Your account and its data were deleted.",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore fields they do not know, such as `future_field`."
+        ]
+      },
+      "invalid_type": {
+        "wrong_status": {
+          "status": 200,
+          "body": {
+            "status": true,
+            "msg": "Your account and its data were deleted."
+          },
+          "violations": [
+            {
+              "path": "status",
+              "expected": "string",
+              "actual": "boolean"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_msg": {
+          "status": 200,
+          "body": {
+            "status": "deleted"
+          },
+          "violations": [
+            {
+              "path": "msg",
+              "expected": "string",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      }
+    }
+  ]
+}

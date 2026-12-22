@@ -163,3 +163,46 @@ class FolderDeleteMultiStatusResponseSerializer(serializers.Serializer):
     success = serializers.BooleanField()
     files_deleted = serializers.IntegerField(min_value=0, required=False)
     files_remaining = serializers.IntegerField(required=False)
+
+
+class FolderFileSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    path = serializers.CharField()
+    name = serializers.CharField()
+    created_date = serializers.DateTimeField()
+    folder_id = serializers.UUIDField()
+
+
+class FolderFilesResponseSerializer(serializers.Serializer):
+    folder_name = serializers.CharField()
+    files = FolderFileSerializer(many=True)
+
+
+class FoundFileSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    path = serializers.CharField()
+    name = serializers.CharField()
+    created_date = serializers.DateTimeField()
+
+
+class FileSearchResponseSerializer(serializers.Serializer):
+    files = FoundFileSerializer(many=True)
+
+
+class StorageInfoResponseSerializer(serializers.Serializer):
+    """Sizes in bytes."""
+
+    used_space = serializers.FloatField(min_value=0)
+    remaining_space = serializers.FloatField(min_value=0)
+    allowed_space = serializers.FloatField(min_value=0)
+    message = serializers.CharField()
+
+
+class MoveFileInputSerializer(serializers.Serializer):
+    file_id = serializers.UUIDField()
+    new_folder_id = serializers.UUIDField()
+
+
+class MoveFileResponseSerializer(serializers.Serializer):
+    success = serializers.BooleanField()
+    message = serializers.CharField()

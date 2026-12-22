@@ -1,0 +1,877 @@
+{
+  "contract": "http",
+  "version": "v1",
+  "description": "Subscription state, checkout, cancellation and the Paddle webhook.",
+  "operations": [
+    {
+      "id": "billing_subscription",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "GET",
+      "routes": {
+        "canonical": "/api/billing/subscription/",
+        "legacy_aliases": []
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>"
+      },
+      "success": {
+        "status": 200,
+        "body": {
+          "checkout_pending": false,
+          "subscription": {
+            "plan_slug": "pro",
+            "status": "active",
+            "billing_cycle": "monthly",
+            "current_period_end": "2026-02-15T12:00:00Z",
+            "cancel_at_period_end": false
+          }
+        },
+        "semantics": [
+          "The Paddle subscription as last reported by a webhook. Limits and usage come from `plans_me`."
+        ]
+      },
+      "error": {
+        "unauthenticated": {
+          "status": 401,
+          "headers_absent": [
+            "Authorization"
+          ],
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        }
+      },
+      "null": {
+        "status": 200,
+        "body": {
+          "checkout_pending": false,
+          "subscription": null
+        },
+        "semantics": [
+          "`subscription` is null, never omitted, for a user who has not subscribed."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "checkout_pending": false,
+          "subscription": {
+            "plan_slug": "pro",
+            "status": "active",
+            "billing_cycle": "monthly",
+            "current_period_end": "2026-02-15T12:00:00Z",
+            "cancel_at_period_end": false
+          },
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore fields they do not know, such as `future_field`."
+        ]
+      },
+      "invalid_type": {
+        "missing_subscription": {
+          "status": 200,
+          "body": {
+            "checkout_pending": false
+          },
+          "violations": [
+            {
+              "path": "subscription",
+              "expected": "object",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "string_checkout_pending": {
+          "status": 200,
+          "body": {
+            "checkout_pending": "false",
+            "subscription": {
+              "plan_slug": "pro",
+              "status": "active",
+              "billing_cycle": "monthly",
+              "current_period_end": "2026-02-15T12:00:00Z",
+              "cancel_at_period_end": false
+            }
+          },
+          "violations": [
+            {
+              "path": "checkout_pending",
+              "expected": "boolean",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "null_plan_slug": {
+          "status": 200,
+          "body": {
+            "checkout_pending": false,
+            "subscription": {
+              "plan_slug": null,
+              "status": "active",
+              "billing_cycle": "monthly",
+              "current_period_end": "2026-02-15T12:00:00Z",
+              "cancel_at_period_end": false
+            }
+          },
+          "violations": [
+            {
+              "path": "subscription.plan_slug",
+              "expected": "string",
+              "actual": "null"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "numeric_period_end": {
+          "status": 200,
+          "body": {
+            "checkout_pending": false,
+            "subscription": {
+              "plan_slug": "pro",
+              "status": "active",
+              "billing_cycle": "monthly",
+              "current_period_end": 1771156800,
+              "cancel_at_period_end": false
+            }
+          },
+          "violations": [
+            {
+              "path": "subscription.current_period_end",
+              "expected": "iso-datetime-string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "null_cancel_flag": {
+          "status": 200,
+          "body": {
+            "checkout_pending": false,
+            "subscription": {
+              "plan_slug": "pro",
+              "status": "active",
+              "billing_cycle": "monthly",
+              "current_period_end": "2026-02-15T12:00:00Z",
+              "cancel_at_period_end": null
+            }
+          },
+          "violations": [
+            {
+              "path": "subscription.cancel_at_period_end",
+              "expected": "boolean",
+              "actual": "null"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      },
+      "variants": {
+        "cancel_scheduled": {
+          "status": 200,
+          "body": {
+            "checkout_pending": false,
+            "subscription": {
+              "plan_slug": "pro",
+              "status": "active",
+              "billing_cycle": "monthly",
+              "current_period_end": "2026-02-15T12:00:00Z",
+              "cancel_at_period_end": true
+            }
+          },
+          "semantics": [
+            "Still active until `current_period_end`; show the end date, not a renewal."
+          ]
+        },
+        "paused_without_period_end": {
+          "status": 200,
+          "body": {
+            "checkout_pending": false,
+            "subscription": {
+              "plan_slug": "pro",
+              "status": "paused",
+              "billing_cycle": "monthly",
+              "current_period_end": null,
+              "cancel_at_period_end": false
+            }
+          },
+          "semantics": [
+            "`current_period_end` can be null."
+          ]
+        },
+        "checkout_pending": {
+          "status": 200,
+          "body": {
+            "checkout_pending": true,
+            "subscription": null
+          },
+          "semantics": [
+            "A checkout is open. An expired one is not reported."
+          ]
+        }
+      }
+    },
+    {
+      "id": "billing_checkout",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "POST",
+      "routes": {
+        "canonical": "/api/billing/checkout/",
+        "legacy_aliases": []
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>"
+      },
+      "success": {
+        "status": 200,
+        "request": {
+          "plan_code": "pro",
+          "billing_cycle": "monthly"
+        },
+        "body": {
+          "checkout_id": "00000000-0000-4000-8000-0000000000aa",
+          "environment": "sandbox",
+          "client_token": "test_noop_client_token",
+          "price_id": "pri_contract_pro_monthly",
+          "email": "contract.user@example.test",
+          "user_id": "00000000-0000-4000-8000-0000000000a1"
+        },
+        "semantics": [
+          "Values for Paddle.js. `user_id` must reach Paddle as `custom_data.user_id`, or the webhook cannot match the payment.",
+          "`checkout_id` is generated by the server; tests normalize it."
+        ]
+      },
+      "error": {
+        "plan_not_for_sale": {
+          "status": 400,
+          "request": {
+            "plan_code": "free",
+            "billing_cycle": "monthly"
+          },
+          "body": {
+            "plan_code": [
+              "This plan cannot be purchased."
+            ]
+          },
+          "semantics": [
+            "A free, inactive or unknown plan."
+          ]
+        },
+        "invalid_cycle": {
+          "status": 400,
+          "request": {
+            "plan_code": "pro",
+            "billing_cycle": "weekly"
+          },
+          "body": {
+            "billing_cycle": [
+              "\"weekly\" is not a valid choice."
+            ]
+          },
+          "semantics": [
+            "Only `monthly` and `annual`."
+          ]
+        },
+        "subscription_active": {
+          "status": 409,
+          "request": {
+            "plan_code": "pro",
+            "billing_cycle": "monthly"
+          },
+          "body": {
+            "code": "subscription_active",
+            "error": "Manage your existing subscription before starting another."
+          },
+          "semantics": [
+            "One subscription per user, also while it is past due or paused."
+          ]
+        },
+        "checkout_pending": {
+          "status": 409,
+          "request": {
+            "plan_code": "pro",
+            "billing_cycle": "monthly"
+          },
+          "body": {
+            "code": "checkout_pending",
+            "error": "A checkout is already in progress."
+          },
+          "semantics": [
+            "Release the earlier checkout, or wait until it expires (30 minutes)."
+          ]
+        },
+        "plan_not_synced": {
+          "status": 503,
+          "request": {
+            "plan_code": "pro",
+            "billing_cycle": "monthly"
+          },
+          "body": {
+            "error": "This plan is not synced with Paddle yet. Run `manage.py setup_billing`."
+          },
+          "semantics": [
+            "The plan has no Paddle price."
+          ]
+        },
+        "unauthenticated": {
+          "status": 401,
+          "headers_absent": [
+            "Authorization"
+          ],
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        }
+      },
+      "null": {
+        "status": 400,
+        "request": {
+          "plan_code": null
+        },
+        "body": {
+          "plan_code": [
+            "This field may not be null."
+          ]
+        },
+        "semantics": [
+          "`plan_code` cannot be null."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "checkout_id": "00000000-0000-4000-8000-0000000000aa",
+          "environment": "sandbox",
+          "client_token": "test_noop_client_token",
+          "price_id": "pri_contract_pro_monthly",
+          "email": "contract.user@example.test",
+          "user_id": "00000000-0000-4000-8000-0000000000a1",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore fields they do not know, such as `future_field`."
+        ]
+      },
+      "invalid_type": {
+        "null_client_token": {
+          "status": 200,
+          "body": {
+            "checkout_id": "00000000-0000-4000-8000-0000000000aa",
+            "environment": "sandbox",
+            "client_token": null,
+            "price_id": "pri_contract_pro_monthly",
+            "email": "contract.user@example.test",
+            "user_id": "00000000-0000-4000-8000-0000000000a1"
+          },
+          "violations": [
+            {
+              "path": "client_token",
+              "expected": "string",
+              "actual": "null"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_price_id": {
+          "status": 200,
+          "body": {
+            "checkout_id": "00000000-0000-4000-8000-0000000000aa",
+            "environment": "sandbox",
+            "client_token": "test_noop_client_token",
+            "email": "contract.user@example.test",
+            "user_id": "00000000-0000-4000-8000-0000000000a1"
+          },
+          "violations": [
+            {
+              "path": "price_id",
+              "expected": "string",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "numeric_user_id": {
+          "status": 200,
+          "body": {
+            "checkout_id": "00000000-0000-4000-8000-0000000000aa",
+            "environment": "sandbox",
+            "client_token": "test_noop_client_token",
+            "price_id": "pri_contract_pro_monthly",
+            "email": "contract.user@example.test",
+            "user_id": 17
+          },
+          "violations": [
+            {
+              "path": "user_id",
+              "expected": "uuid-string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "null_checkout_id": {
+          "status": 200,
+          "body": {
+            "checkout_id": null,
+            "environment": "sandbox",
+            "client_token": "test_noop_client_token",
+            "price_id": "pri_contract_pro_monthly",
+            "email": "contract.user@example.test",
+            "user_id": "00000000-0000-4000-8000-0000000000a1"
+          },
+          "violations": [
+            {
+              "path": "checkout_id",
+              "expected": "uuid-string",
+              "actual": "null"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      },
+      "variants": {
+        "annual": {
+          "status": 200,
+          "request": {
+            "plan_code": "pro",
+            "billing_cycle": "annual"
+          },
+          "body": {
+            "checkout_id": "00000000-0000-4000-8000-0000000000aa",
+            "environment": "sandbox",
+            "client_token": "test_noop_client_token",
+            "price_id": "pri_contract_pro_annual",
+            "email": "contract.user@example.test",
+            "user_id": "00000000-0000-4000-8000-0000000000a1"
+          },
+          "semantics": [
+            "The cycle selects the price."
+          ]
+        }
+      }
+    },
+    {
+      "id": "billing_checkout_release",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "POST",
+      "routes": {
+        "canonical": "/api/billing/checkout/release/",
+        "legacy_aliases": []
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>"
+      },
+      "response_kind": "no_content",
+      "success": {
+        "status": 204,
+        "request": {
+          "checkout_id": "00000000-0000-4000-8000-0000000000aa"
+        },
+        "body": null,
+        "semantics": [
+          "No body. The next checkout can start at once."
+        ]
+      },
+      "error": {
+        "not_a_uuid": {
+          "status": 400,
+          "request": {
+            "checkout_id": "nope"
+          },
+          "body": {
+            "checkout_id": [
+              "Must be a valid UUID."
+            ]
+          },
+          "semantics": [
+            "Field error."
+          ]
+        },
+        "unauthenticated": {
+          "status": 401,
+          "headers_absent": [
+            "Authorization"
+          ],
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        }
+      },
+      "null": {
+        "status": 400,
+        "request": {
+          "checkout_id": null
+        },
+        "body": {
+          "checkout_id": [
+            "This field may not be null."
+          ]
+        },
+        "semantics": [
+          "`checkout_id` cannot be null."
+        ]
+      },
+      "variants": {
+        "unknown_checkout": {
+          "status": 204,
+          "request": {
+            "checkout_id": "00000000-0000-4000-8000-0000000000ab"
+          },
+          "body": null,
+          "semantics": [
+            "An unknown or already released checkout is not an error, so releasing twice is safe."
+          ]
+        }
+      }
+    },
+    {
+      "id": "billing_cancel",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "POST",
+      "routes": {
+        "canonical": "/api/billing/cancel/",
+        "legacy_aliases": []
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>"
+      },
+      "success": {
+        "status": 200,
+        "body": {
+          "msg": "Subscription will cancel at the end of the current period."
+        },
+        "semantics": [
+          "Access continues until `current_period_end`."
+        ]
+      },
+      "error": {
+        "payment_provider_failed": {
+          "status": 502,
+          "body": {
+            "error": "Cancellation failed. Try again."
+          },
+          "semantics": [
+            "Paddle refused or could not be reached; the subscription is unchanged."
+          ]
+        },
+        "unauthenticated": {
+          "status": 401,
+          "headers_absent": [
+            "Authorization"
+          ],
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        }
+      },
+      "null": {
+        "status": 400,
+        "body": {
+          "error": "No active subscription to cancel."
+        },
+        "semantics": [
+          "The user has no subscription."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "msg": "Subscription will cancel at the end of the current period.",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore fields they do not know, such as `future_field`."
+        ]
+      },
+      "invalid_type": {
+        "numeric_msg": {
+          "status": 200,
+          "body": {
+            "msg": 5
+          },
+          "violations": [
+            {
+              "path": "msg",
+              "expected": "string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_msg": {
+          "status": 200,
+          "body": {},
+          "violations": [
+            {
+              "path": "msg",
+              "expected": "string",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      },
+      "variants": {
+        "already_canceled": {
+          "status": 400,
+          "body": {
+            "error": "No active subscription to cancel."
+          },
+          "semantics": [
+            "Only an active or trialing subscription can be canceled here."
+          ]
+        }
+      }
+    },
+    {
+      "id": "billing_webhook",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "POST",
+      "routes": {
+        "canonical": "/api/billing/webhook/",
+        "legacy_aliases": []
+      },
+      "required_headers": {
+        "Paddle-Signature": "<signature>"
+      },
+      "success": {
+        "status": 200,
+        "request": {
+          "event_id": "evt_contract_1",
+          "event_type": "subscription.activated",
+          "occurred_at": "2026-01-15T11:59:00Z",
+          "data": {
+            "id": "sub_contract_1",
+            "status": "active",
+            "customer_id": "ctm_contract_1",
+            "custom_data": {
+              "user_id": "00000000-0000-4000-8000-0000000000a1"
+            },
+            "items": [
+              {
+                "price": {
+                  "id": "pri_contract_pro_monthly"
+                }
+              }
+            ],
+            "current_billing_period": {
+              "ends_at": "2026-02-15T12:00:00Z"
+            }
+          }
+        },
+        "body": {
+          "ok": true
+        },
+        "semantics": [
+          "Paddle calls this, not a client. A 200 stops its retries."
+        ]
+      },
+      "error": {
+        "bad_signature": {
+          "status": 400,
+          "request": {
+            "event_id": "evt_contract_1",
+            "event_type": "subscription.activated",
+            "occurred_at": "2026-01-15T11:59:00Z",
+            "data": {
+              "id": "sub_contract_1",
+              "status": "active",
+              "customer_id": "ctm_contract_1",
+              "custom_data": {
+                "user_id": "00000000-0000-4000-8000-0000000000a1"
+              },
+              "items": [
+                {
+                  "price": {
+                    "id": "pri_contract_pro_monthly"
+                  }
+                }
+              ],
+              "current_billing_period": {
+                "ends_at": "2026-02-15T12:00:00Z"
+              }
+            }
+          },
+          "body": {
+            "error": "invalid signature"
+          },
+          "semantics": [
+            "Nothing is read from the body before the signature is checked."
+          ]
+        },
+        "not_an_event": {
+          "status": 400,
+          "request": [
+            "not",
+            "an",
+            "event"
+          ],
+          "body": {
+            "error": "invalid payload"
+          },
+          "semantics": [
+            "Not an object with an `event_type`."
+          ]
+        },
+        "timestamp_without_offset": {
+          "status": 400,
+          "request": {
+            "event_id": "evt_contract_1",
+            "event_type": "subscription.activated",
+            "occurred_at": "2026-01-15T11:59:00",
+            "data": {
+              "id": "sub_contract_1",
+              "status": "active",
+              "customer_id": "ctm_contract_1",
+              "custom_data": {
+                "user_id": "00000000-0000-4000-8000-0000000000a1"
+              },
+              "items": [
+                {
+                  "price": {
+                    "id": "pri_contract_pro_monthly"
+                  }
+                }
+              ],
+              "current_billing_period": {
+                "ends_at": "2026-02-15T12:00:00Z"
+              }
+            }
+          },
+          "body": {
+            "error": "invalid event metadata"
+          },
+          "semantics": [
+            "Events are ordered by time, so a time without an offset is refused."
+          ]
+        }
+      },
+      "null": {
+        "status": 400,
+        "request": {
+          "event_id": "evt_contract_1",
+          "event_type": "subscription.activated",
+          "occurred_at": "2026-01-15T11:59:00Z",
+          "data": null
+        },
+        "body": {
+          "error": "invalid event metadata"
+        },
+        "semantics": [
+          "`data` cannot be null."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "ok": true,
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore fields they do not know, such as `future_field`."
+        ]
+      },
+      "invalid_type": {
+        "string_ok": {
+          "status": 200,
+          "body": {
+            "ok": "true"
+          },
+          "violations": [
+            {
+              "path": "ok",
+              "expected": "boolean",
+              "actual": "string"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_ok": {
+          "status": 200,
+          "body": {},
+          "violations": [
+            {
+              "path": "ok",
+              "expected": "boolean",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      },
+      "variants": {
+        "other_event": {
+          "status": 200,
+          "request": {
+            "event_id": "evt_contract_2",
+            "event_type": "transaction.completed",
+            "occurred_at": "2026-01-15T11:59:00Z",
+            "data": {}
+          },
+          "body": {
+            "ok": true
+          },
+          "semantics": [
+            "Other events are accepted and ignored."
+          ]
+        },
+        "unknown_user": {
+          "status": 200,
+          "request": {
+            "event_id": "evt_contract_1",
+            "event_type": "subscription.activated",
+            "occurred_at": "2026-01-15T11:59:00Z",
+            "data": {
+              "id": "sub_contract_1",
+              "status": "active",
+              "customer_id": "ctm_contract_1",
+              "custom_data": {
+                "user_id": "00000000-0000-4000-8000-0000000000b9"
+              },
+              "items": [
+                {
+                  "price": {
+                    "id": "pri_contract_pro_monthly"
+                  }
+                }
+              ],
+              "current_billing_period": {
+                "ends_at": "2026-02-15T12:00:00Z"
+              }
+            }
+          },
+          "body": {
+            "ok": true
+          },
+          "semantics": [
+            "Accepted so that Paddle stops retrying; no access is granted."
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -4,7 +4,7 @@ import uuid
 
 from django.db.models import Q
 from django.utils.timezone import now
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
@@ -14,7 +14,9 @@ from rest_framework.views import APIView
 from core.api_schema import (
     DetailErrorSerializer,
     ErrorMessageSerializer,
+    ErrorOrDetailSerializer,
     LimitExceededSerializer,
+    MessageSerializer,
 )
 from integrations.registry import get_storage
 from plans.services import LimitExceeded, get_plan_for, lock_user_storage
@@ -23,15 +25,20 @@ from .models import File, Folder
 from .serializers import (
     FileDeleteResponseSerializer,
     FileListResponseSerializer,
+    FileSearchResponseSerializer,
     FileSerializer,
     FileUpdateResponseSerializer,
     FileUploadResponseSerializer,
     FolderCreateBadRequestSerializer,
     FolderDeleteMultiStatusResponseSerializer,
     FolderDeleteResponseSerializer,
+    FolderFilesResponseSerializer,
     FolderResponseSerializer,
     FolderSerializer,
     FolderUpdateResponseSerializer,
+    MoveFileInputSerializer,
+    MoveFileResponseSerializer,
+    StorageInfoResponseSerializer,
 )
 from .utils import storage_info
 from .utils import storage_key_from_path as _storage_key_from_path
@@ -367,6 +374,14 @@ class FolderAPIView(APIView):
 class SearchFilesAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        parameters=[
+            OpenApiParameter("query", str, description="Part of the file name, any case."),
+            OpenApiParameter("order", str, description="Sort by name.", enum=["asc", "desc"]),
+            OpenApiParameter("keyword", str, description="`latest`: only the three newest files.", enum=["latest"]),
+        ],
+        responses={200: FileSearchResponseSerializer, 401: DetailErrorSerializer, 404: MessageSerializer},
+    )
     def get(self, request):
         user_id = _user_id(request)
         search_query = request.query_params.get("query", "").strip()
@@ -392,6 +407,7 @@ class SearchFilesAPIView(APIView):
 class StorageInfoAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(responses={200: StorageInfoResponseSerializer, 401: DetailErrorSerializer})
     def get(self, request):
         space_info = storage_info(request.user)
         return Response(
@@ -408,6 +424,15 @@ class StorageInfoAPIView(APIView):
 class MoveFileAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        request=MoveFileInputSerializer,
+        responses={
+            200: MoveFileResponseSerializer,
+            400: ErrorOrDetailSerializer,
+            401: DetailErrorSerializer,
+            404: ErrorMessageSerializer,
+        },
+    )
     def post(self, request):
         user_id = _user_id(request)
         file_id = request.data.get("file_id")
@@ -439,6 +464,10 @@ class MoveFileAPIView(APIView):
 class FolderFilesAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        parameters=[OpenApiParameter("folder_id", str, required=True)],
+        responses={200: FolderFilesResponseSerializer, 401: DetailErrorSerializer, 404: ErrorMessageSerializer},
+    )
     def get(self, request):
         user_id = _user_id(request)
         folder_id = request.query_params.get("folder_id")

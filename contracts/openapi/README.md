@@ -3,7 +3,7 @@
 | Path | What it is |
 | --- | --- |
 | `v1/openapi.json` | The OpenAPI 3.0 document generated from the code by drf-spectacular (`core/openapi.py`). Never edit it by hand. |
-| `v1/coverage.json` | Every operation in the document: `modeled` (21 canonical operations with explicit response schemas, mapped to the K1 operation in `contracts/http/v1/` that records their real bodies), `aliases` (9 legacy routes routed to the same view as a modeled canonical operation), or `pending` (29 operations with the reason each is not modeled yet). |
+| `v1/coverage.json` | Every operation in the document: `modeled` (43 canonical operations with explicit response schemas, mapped to the K1 operation in `contracts/http/v1/` that records their real bodies), `aliases` (14 legacy routes routed to the same view as a modeled canonical operation), or `pending` (the two chat stream routes, whose contract is `contracts/chat/v1/`). |
 | `releases/manifest.json` | The supported backend releases, each with its baseline document and SHA-256. |
 | `releases/<id>.json` | The OpenAPI document of that release. |
 

@@ -13,6 +13,10 @@ Every identifier, e-mail address, token and date is synthetic. Never add custome
 | `public_catalog.json` | `plans_list`, `billing_catalog` |
 | `my_plan_and_quota.json` | `plans_me`, `summary_create`, `chat_limit_refusal` |
 | `files_and_sync.json` | `sync_status`, `sync_changes`, `sync_content`, `sync_push`, `sync_screenshot_upload_url`, `sync_screenshot_commit`, `sync_screenshot_image_url`, `files_list`, `files_upload`, `files_update`, `files_delete`, `folders_list`, `folders_create`, `folders_update`, `folders_delete` |
+| `account.json` | `signup`, `profile_update`, `password_change`, `password_reset_request`, `password_reset_confirm`, `token_obtain`, `token_refresh`, `logout`, `google_login`, `email_verify`, `verification_resend`, `account_delete` |
+| `billing.json` | `billing_subscription`, `billing_checkout`, `billing_checkout_release`, `billing_cancel`, `billing_webhook` |
+| `library_tools.json` | `folder_files`, `file_move`, `files_search`, `storage_info` |
+| `token_limit.json` | `token_limit` |
 | `manifest.json` | Exact `bytes` and `sha256` of every file above, plus each file's operation ids |
 
 ## Operation record
@@ -31,6 +35,9 @@ Each file is `{contract, version, description, operations[]}`. An operation hold
 | `null` | Nullable and empty states: a `null` field, an empty list, an omitted key, or a rejected `null` input. |
 | `extra_field` | The `success` body plus additive unknown fields that a tolerant client must ignore. |
 | `invalid_type` | Synthetic negative bodies, each with `violations` (`path`, `expected` predicate, `actual` type). They are never produced by the server. |
+| `optional_success_keys` | Keys of `success` that a real response can omit (only `email_verify`, whose `null` sample omits `token`). Every other key is required. |
+| `null_matches_success` | Set when an empty input gets the success body on purpose (only `verification_resend`, so the answer never reveals whether an account exists). |
+| `response_kind: "no_content"` | The success is a 204 without a body (only `billing_checkout_release`), so there is no `extra_field` or `invalid_type`. |
 | `variants` | Optional extra named samples (outcomes, zero limit, empty library, and so on). |
 
 `semantics` states what the client may rely on; read it with the body. Samples may carry `clock`, `plan`, `throttle_rate` and `response_headers` as setup hints for the test that replays them.
@@ -64,6 +71,8 @@ sha256sum contracts/http/v1/*.json                              # compare with m
 2. every operation has the required metadata, resolvable canonical and legacy routes, and distinct `success`, `error`, `null`, `extra_field` and `invalid_type` samples;
 3. the real Django/DRF views (with real serializers, in-memory providers and a pinned clock) render exactly the recorded `success`, `error`, `null` and variant samples, and each legacy alias renders the same body as its canonical route.
 
+`tests/contracts/test_http_contracts_recorded.py` does the same for `account.json`, `billing.json`, `library_tools.json` and `token_limit.json`, and fails when a sample in those files is not compared with a real response.
+
 After editing a fixture, regenerate the manifest entry (`bytes`, `sha256`) in the same commit. A digest change is a contract change and needs a reviewer who owns the affected clients.
 
 ## Contract notes the examples pin down
@@ -74,6 +83,9 @@ After editing a fixture, regenerate the manifest entry (`bytes`, `sha256`) in th
 - `/api/plans/me/` `usage.*.resets_at` is JSON `null` when nothing is counted; the quota `429` body **omits** `resets_at` when waiting does not help (a zero limit, `max_file_size`, `storage_limit`, or `sync_not_available`).
 - Plan limit `429` (`code: limit_exceeded`, reason `daily_*_limit` / `max_file_size` / `storage_limit`, cta `upgrade` or `wait`) and throttling `429` (reason `rate_limited`, cta `wait`, `Retry-After` header) share one envelope and differ by `reason`.
 - `/api/files/folders/` `GET` returns a bare JSON array; `/api/files/files/` `GET` returns `{"files": […]}`. Unfiled files on `GET` use the nil UUID, never `null`; on `POST /api/files/files/`, the unrefreshed `File(folder_id=0)` default currently renders `"0"` until read back via `GET`. List order is not guaranteed for folders and for the billing catalog. Every file and folder verb (`GET`, `POST`, `PATCH`, `DELETE`) serves identical bodies on canonical `/api/files/...` and legacy `/api/userspace/...` routes.
+- Account errors come in two shapes. Field and DRF errors are under `errors`; `google_login`, `email_verify` and `logout` refusals built by the view are a bare `{"error": …}`. `token_obtain` and `token_refresh` are simplejwt's own bodies without `errors`.
+- `files_search` answers "no match" with a 404 and `message`, not an empty list. `folder_files` answers an empty folder with an empty list.
+- `billing_subscription` sends `subscription: null` for a user who never subscribed. `billing_checkout` refuses with 409 and a `code`: `subscription_active` or `checkout_pending`.
 - Sync timestamps are integer epoch milliseconds, not ISO strings. A stale push is HTTP 200 with `status: "stale"` and the winning `item`. `/api/sync/content/` omits tombstones and pending uploads; `/api/sync/screenshots/<id>/image-url/` returns 404 `not_found` for deleted or pending screenshots.
 
 ## Consumers (K2 and K3)

@@ -2,6 +2,37 @@
   "contract": "http",
   "version": "v1",
   "fixtures": {
+    "account.json": {
+      "bytes": 41322,
+      "sha256": "cfee75cd475428c75fd5557324cab64bc3981d24fc2d727844a814cbc5d78e92",
+      "description": "Sign-up, verification, tokens, passwords, Google sign-in, profile edits and account deletion.",
+      "operations": [
+        "signup",
+        "profile_update",
+        "password_change",
+        "password_reset_request",
+        "password_reset_confirm",
+        "token_obtain",
+        "token_refresh",
+        "logout",
+        "google_login",
+        "email_verify",
+        "verification_resend",
+        "account_delete"
+      ]
+    },
+    "billing.json": {
+      "bytes": 25264,
+      "sha256": "5334dd7c887e587ce34633e35279f082fe41e02d7de5e6337bffe6f82821a711",
+      "description": "Subscription state, checkout, cancellation and the Paddle webhook.",
+      "operations": [
+        "billing_subscription",
+        "billing_checkout",
+        "billing_checkout_release",
+        "billing_cancel",
+        "billing_webhook"
+      ]
+    },
     "email_login.json": {
       "bytes": 5120,
       "sha256": "67a067f387971c22c96ce2de6888e7a9828d8e40d3f2d2a621ecfbede84ba595",
@@ -32,6 +63,17 @@
         "folders_delete"
       ]
     },
+    "library_tools.json": {
+      "bytes": 20511,
+      "sha256": "17d1f8c83bfdff33b64c06ad02c44b6d9a01c8661f6a210426724fd61e641b71",
+      "description": "Folder contents, moving and searching files, and storage use.",
+      "operations": [
+        "folder_files",
+        "file_move",
+        "files_search",
+        "storage_info"
+      ]
+    },
     "my_plan_and_quota.json": {
       "bytes": 25574,
       "sha256": "8b24df271319481271d8020f18952dd1734efb276230b8d237492e9aec06bcc3",
@@ -57,6 +99,14 @@
       "operations": [
         "plans_list",
         "billing_catalog"
+      ]
+    },
+    "token_limit.json": {
+      "bytes": 3502,
+      "sha256": "b1b7ff9b7a3a5fb3a004c2607f5bcbe0f0418bc1b1c08100b857c4116d1dee88",
+      "description": "Transcript token budget for the caller's plan.",
+      "operations": [
+        "token_limit"
       ]
     }
   }
