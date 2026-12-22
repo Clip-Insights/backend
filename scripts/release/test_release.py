@@ -7,6 +7,7 @@ throwaway repository and the container engine is a recorded fake.
 import io
 import hashlib
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -14,6 +15,7 @@ import unittest
 from contextlib import redirect_stderr
 from copy import deepcopy
 from pathlib import Path
+from unittest.mock import patch
 
 import gate
 import qualify_image as qi
@@ -24,8 +26,14 @@ WORKFLOWS = HERE.parents[1] / ".github" / "workflows"
 POLICY = json.loads((HERE / "policy.json").read_text(encoding="utf-8"))
 
 
+def clean_git_env():
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
 def sh(repo, *args):
-    return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+    return subprocess.run(
+        ["git", *args], cwd=repo, env=clean_git_env(), check=True, capture_output=True, text=True
+    ).stdout.strip()
 
 
 def make_repo(root: Path, previous: str) -> dict[str, str]:
@@ -155,6 +163,26 @@ class GateTests(RepoCase):
         payload["total_count"] = 150
         with self.assertRaisesRegex(gate.GateError, "paginated"):
             self.gate(b, payload)
+
+    def test_ambient_git_dir_in_linked_worktree_is_not_mutated(self):
+        with tempfile.TemporaryDirectory() as outer:
+            main_repo = Path(outer) / "main"
+            wt = Path(outer) / "wt"
+            sh(outer, "-c", "init.defaultBranch=main", "init", "-q", str(main_repo))
+            sh(main_repo, "config", "user.name", "Original Dev")
+            sh(main_repo, "config", "user.email", "orig@example.invalid")
+            (main_repo / "README.md").write_text("hi\n")
+            sh(main_repo, "add", "README.md")
+            sh(main_repo, "commit", "-qm", "init")
+            sh(main_repo, "worktree", "add", "-q", "-b", "wt", str(wt))
+            wt_git_dir = sh(wt, "rev-parse", "--absolute-git-dir")
+            config_path = main_repo / ".git" / "config"
+            before = config_path.read_bytes()
+            with tempfile.TemporaryDirectory() as inner, patch.dict(os.environ, {"GIT_DIR": wt_git_dir, "GIT_WORK_TREE": str(wt)}):
+                inner_sha = make_repo(Path(inner), self.prev)
+                result = gate.gate(inner_sha["b"], runs(run("backend-verify", inner_sha["b"])), POLICY, "main", Path(inner))
+                self.assertEqual(result["source_sha"], inner_sha["b"])
+            self.assertEqual(config_path.read_bytes(), before)
 
 
 class EvidenceTests(RepoCase):

@@ -153,21 +153,29 @@ class PolicyTests(unittest.TestCase):
         self.assertIn("Manual", review.evidence_status(manual, tree, []))
 
     def test_real_git_merge_identity_rename_and_failed_verification(self):
+        self._exercise_real_git_flow()
+
+    def _clean_git_env(self, extra=None):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        if extra:
+            env.update(extra)
+        return env
+
+    def _exercise_real_git_flow(self):
+        git_identity = {
+            "GIT_AUTHOR_NAME": "test",
+            "GIT_COMMITTER_NAME": "test",
+            "GIT_AUTHOR_EMAIL": "test@example.invalid",
+            "GIT_COMMITTER_EMAIL": "test@example.invalid",
+        }
+
         def git(*args):
-            return subprocess.check_output(["git", *args], text=True).strip()
+            return subprocess.check_output(["git", *args], env=self._clean_git_env(git_identity), text=True).strip()
 
         with (
             tempfile.TemporaryDirectory() as root,
             chdir(root),
-            patch.dict(
-                os.environ,
-                {
-                    "GIT_AUTHOR_NAME": "test",
-                    "GIT_COMMITTER_NAME": "test",
-                    "GIT_AUTHOR_EMAIL": "test@example.invalid",
-                    "GIT_COMMITTER_EMAIL": "test@example.invalid",
-                },
-            ),
+            patch.dict(os.environ, self._clean_git_env(git_identity), clear=True),
         ):
             git("init", "-q", "-b", "main")
             Path("scripts").mkdir()
@@ -210,6 +218,27 @@ class PolicyTests(unittest.TestCase):
             output = json.loads(Path("out.json").read_text())
             self.assertEqual((output["pr"], output["verify"], output["tested"]), (42, "failure", merge))
             self.assertIn("no successful result", Path("summary").read_text())
+
+    def test_ambient_git_dir_in_linked_worktree_is_not_mutated(self):
+        clean = self._clean_git_env()
+        with tempfile.TemporaryDirectory() as outer:
+            main_repo = Path(outer) / "main"
+            wt = Path(outer) / "wt"
+            subprocess.run(["git", "-c", "init.defaultBranch=main", "init", "-q", str(main_repo)], env=clean, check=True)
+            subprocess.run(["git", "-C", str(main_repo), "config", "user.name", "Original Dev"], env=clean, check=True)
+            subprocess.run(["git", "-C", str(main_repo), "config", "user.email", "orig@example.invalid"], env=clean, check=True)
+            (main_repo / "README.md").write_text("hi\n")
+            subprocess.run(["git", "-C", str(main_repo), "add", "README.md"], env=clean, check=True)
+            subprocess.run(["git", "-C", str(main_repo), "commit", "-qm", "init"], env=clean, check=True)
+            subprocess.run(["git", "-C", str(main_repo), "worktree", "add", "-q", "-b", "wt", str(wt)], env=clean, check=True)
+            wt_git_dir = subprocess.check_output(
+                ["git", "-C", str(wt), "rev-parse", "--absolute-git-dir"], env=clean, text=True
+            ).strip()
+            config_path = main_repo / ".git" / "config"
+            before = config_path.read_bytes()
+            with patch.dict(os.environ, {"GIT_DIR": wt_git_dir, "GIT_WORK_TREE": str(wt)}):
+                self._exercise_real_git_flow()
+            self.assertEqual(config_path.read_bytes(), before)
 
 
 class ModelTests(unittest.TestCase):

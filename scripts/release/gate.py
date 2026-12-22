@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -39,7 +40,8 @@ def load_json(path: str | Path) -> Any:
 
 
 def git(*args: str, repo: Path = ROOT) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, check=False)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    return subprocess.run(["git", *args], cwd=repo, env=env, capture_output=True, text=True, check=False)
 
 
 def require_sha(value: str, what: str) -> str:
@@ -176,9 +178,10 @@ def evidence(gate_result: dict[str, Any], image: dict[str, Any], rehearsal: dict
     previous = previous_release(policy, sha, repo)
     check_rehearsal(rehearsal, previous["commit"])
     try:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         digest = subprocess.run(
             [sys.executable, "-B", str(ROOT / "tests/upgrades/manifest.py"), "digest",
-             "--repo", str(repo), "--commit", sha], text=True, capture_output=True, check=True,
+             "--repo", str(repo), "--commit", sha], text=True, capture_output=True, env=env, check=True,
         )
     except subprocess.CalledProcessError as exc:
         raise GateError(f"cannot compute candidate migrations digest for {sha}: {exc.stderr.strip()}") from exc

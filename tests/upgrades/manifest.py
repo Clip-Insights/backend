@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -69,9 +70,14 @@ def migration_files_from_directory(root: Path) -> dict[str, bytes]:
     return found
 
 
+def _clean_git_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
 def _git(repo: Path, *args: str) -> bytes:
     result = subprocess.run(
         ["git", "-C", str(repo), *args],
+        env=_clean_git_env(),
         capture_output=True,
         check=False,
     )
@@ -84,6 +90,7 @@ def _git(repo: Path, *args: str) -> bytes:
 def git_commit_exists(repo: Path, ref: str) -> bool:
     result = subprocess.run(
         ["git", "-C", str(repo), "cat-file", "-e", f"{ref}^{{commit}}"],
+        env=_clean_git_env(),
         capture_output=True,
         check=False,
     )
@@ -204,6 +211,7 @@ def resolve_trusted_baseline_manifest(
         resolved_base = _git(repo, "rev-parse", f"{base_rev}^{{commit}}").decode("utf-8").strip()
         check = subprocess.run(
             ["git", "-C", str(repo), "cat-file", "-e", f"{resolved_base}:{BASELINE_RELPATH}"],
+            env=_clean_git_env(),
             capture_output=True,
             check=False,
         )
@@ -290,6 +298,7 @@ def extract_git_commit_tree(repo: Path, commit: str, dest: Path) -> None:
     dest.mkdir(parents=True, exist_ok=True)
     archive = subprocess.Popen(
         ["git", "-C", str(repo), "archive", "--format=tar", commit],
+        env=_clean_git_env(),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
