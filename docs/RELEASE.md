@@ -92,6 +92,6 @@ Record each rehearsal here with the date, operator, revisions involved, commands
 ## Open release risks
 
 - **Deployment path.** On 21 December 2026 the global Cloud Build trigger in project `clipinsights-502012` built, pushed and deployed on main independently of GitHub verification. [cloudbuild.yaml](../cloudbuild.yaml) makes it wait for the required checks and refuse unapplied migrations. It does not wait for the release candidate workflow, and manual deploys are not gated. The local image ID alone cannot establish what Cloud Run serves.
-- **Previous release.** Cloud Run served `clipinsights-00048-v2c` at `23e1895` with 100% traffic at observation. The baseline records its registry digest. Recheck traffic and schema compatibility before selecting a rollback target.
+- **Previous release.** On 22 December 2026 Cloud Run served `clipinsights-00055-fjp` at `56722a7` with 100% traffic at observation. The baseline records its registry digest. Recheck traffic and schema compatibility before selecting a rollback target.
 - **Build inputs.** Python and uv versions are pinned. Base image tags and apt repositories can change. Always compare the final registry digest before routing traffic.
 - **Production settings.** An isolated local arm64 build passed the deployment check at ERROR level on 21 December 2026 with 39 warnings. Review the schema warnings and Django settings for HSTS, HTTPS redirects, session cookies and CSRF cookies with the service owner before release.
