@@ -5,10 +5,14 @@ last-credit concurrency, failed-AI-request billing recovery, duplicate and
 out-of-order Paddle webhook handling, and cross-surface entitlement agreement
 across activation, renewal grace, scheduled cancellation, expiry, and downgrade.
 
-Scenarios whose safe invariant is not yet guaranteed by production code are
-marked `@pytest.mark.xfail(strict=True, reason="I1 policy pending: ...")` so
-that fixing the behaviour turns them into XPASS failures and forces the marker
-to be removed.
+Daily AI limits are a soft cap (maintainer decision, 21 December 2026): requests
+admitted while a credit remains may all finish and are all charged, and the next
+request is refused.
+
+Scenarios whose decided behaviour is not yet guaranteed by production code are
+marked `@pytest.mark.xfail(strict=True, reason="I1 fix pending: ...")` so that
+fixing the behaviour turns them into XPASS failures and forces the marker to be
+removed.
 """
 import hashlib
 import hmac
@@ -282,18 +286,12 @@ class LastCreditRaceTests(APITransactionTestCase):
         for _ in range(self.limit - 1):
             UsageEvent.objects.create(user=self.user, kind=UsageEvent.KIND_SUMMARY)
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "I1 policy pending: is the daily limit a hard cap under concurrent requests "
-            "(atomic reservation), or is one overshoot acceptable?"
-        ),
-    )
-    def test_concurrent_requests_for_last_summary_credit_enforce_hard_cap(self):
+    def test_overlapping_requests_for_last_summary_credit_follow_the_soft_cap(self):
         """Scenario 2 (Last-credit race): two concurrent SummaryView requests for 1 remaining credit.
 
-        Invariant: at most one generation succeeds, at most `limit` UsageEvents are
-        recorded, and the losing request receives a 429 LimitExceeded response.
+        Soft cap: both were admitted while a credit remained, so both succeed and
+        each is charged once, one over the limit. The next request is refused with
+        429 before it reaches the provider and is not charged.
         Uses a threading.Barrier inside the stubbed LLM provider so both threads
         pass `enforce_daily_limit` before either calls `record_usage` (no sleeps).
         """
@@ -308,9 +306,8 @@ class LastCreditRaceTests(APITransactionTestCase):
                 try:
                     barrier.wait()
                 except threading.BrokenBarrierError:
-                    # A future atomic-reservation fix rejects the peer with 429
-                    # before it reaches the provider; the peer aborts the barrier
-                    # so this winner proceeds immediately instead of timing out.
+                    # The peer was refused before reaching the provider and aborted
+                    # the barrier; finish now so the status assertion reports it.
                     pass
                 return VideoSummary(summary="Concurrent summary.", keypoints=["Point 1"])
 
@@ -350,21 +347,21 @@ class LastCreditRaceTests(APITransactionTestCase):
 
         self.assertEqual(errors, [], f"Worker thread raised: {errors!r}")
 
-        r1, r2 = results["t1"], results["t2"]
-        statuses = sorted([r1.status_code, r2.status_code])
-        recorded = UsageEvent.objects.filter(user=self.user, kind=UsageEvent.KIND_SUMMARY).count()
-        self.assertEqual(
-            statuses,
-            [200, 429],
-            f"Expected [200, 429] with at most {self.limit} events, got statuses={statuses}, recorded={recorded}",
-        )
+        def recorded() -> int:
+            return UsageEvent.objects.filter(user=self.user, kind=UsageEvent.KIND_SUMMARY).count()
 
-        loser = r1 if r1.status_code == 429 else r2
-        self.assertEqual(loser.json()["code"], "limit_exceeded")
-        self.assertEqual(loser.json()["reason"], "daily_summary_limit")
+        self.assertEqual([results["t1"].status_code, results["t2"].status_code], [200, 200])
+        self.assertEqual(recorded(), self.limit + 1)
 
-        self.assertLessEqual(recorded, self.limit)
-        self.assertEqual(recorded, self.limit)
+        client = APIClient()
+        client.force_authenticate(user=User.objects.get(pk=self.user.pk))
+        with patch("videos.services.summarize.get_llm") as get_llm:
+            refused = client.post(reverse("summary"), SYNTHETIC_SUMMARY_PAYLOAD, format="json")
+        self.assertEqual(refused.status_code, 429)
+        self.assertEqual(refused.json()["code"], "limit_exceeded")
+        self.assertEqual(refused.json()["reason"], "daily_summary_limit")
+        get_llm.assert_not_called()
+        self.assertEqual(recorded(), self.limit + 1)
 
 
 # --------------------------------------------------------------------------- #
@@ -598,8 +595,8 @@ class BillingWebhookInvariantTests(APITestCase):
     @pytest.mark.xfail(
         strict=True,
         reason=(
-            "I1 policy pending: ordering rule for out-of-order Paddle events "
-            "(event_id/occurred_at persistence or reconciliation)"
+            "I1 fix pending: Paddle events are applied in delivery order; "
+            "event_id and occurred_at are parsed but not stored or compared"
         ),
     )
     def test_delayed_older_activation_cannot_restore_canceled_subscription(self):
