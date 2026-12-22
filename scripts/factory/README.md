@@ -47,3 +47,16 @@ Keep this directory, the template and AI workflow in sync across the four reposi
 ## Governance and weekly metrics
 
 [governance.json](governance.json) records the critical scenarios and their tests, active exceptions, intermittent tests, escaped incidents and the runbooks whose links must resolve. [metrics.py](metrics.py) validates it (`python3 -B scripts/factory/metrics.py validate`) pins the release approvers and the scenario inventory, and turns `gh api` workflow runs into the weekly review (`summarize`). Both are offline and use only the standard library. [test_metrics.py](test_metrics.py) runs with the other factory tests in `./scripts/verify` and in CI. See [docs/OPERATIONS.md](../../docs/OPERATIONS.md).
+
+### Critical scenario mappings
+
+`REQUIRED_TESTS` in [metrics.py](metrics.py) holds each repository's scenarios and the tests every scenario must list at least. `validate` compares them with [governance.json](governance.json) as exact text, so repointing, swapping or collapsing scenarios in the record fails. A scenario may list more tests, and new scenarios may be added to the record.
+
+To rename, move or replace a required test:
+
+1. Read the new test and confirm that it covers the scenario.
+2. Change the reference in `REQUIRED_TESTS` and in `governance.json`, in the same PR. A reference is `path` or `path::test name`; for a Python method it is `path::Class::test_name`.
+3. Copy `metrics.py`, `test_metrics.py` and this file to the other three repositories.
+4. Run `./scripts/verify`.
+
+Limits: the check establishes that a listed file or test name exists, not that it runs, passes or asserts the behavior. A skipped or emptied test still satisfies it, and so do extra assertions removed from a required file. Each repository validates only its own mapping, so nothing here detects drift between the four copies of `metrics.py`. A change to `metrics.py` and `governance.json` together can still weaken a mapping; human review is the control for that.

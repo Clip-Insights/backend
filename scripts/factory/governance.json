@@ -16,7 +16,9 @@
   },
   "critical_scenarios": {
     "Tests never reach a non-loopback database or network": [
-      "core/test_isolation.py"
+      "core/test_isolation.py::test_refuses_a_database_host_that_is_not_loopback",
+      "core/test_isolation.py::test_refuses_when_another_network_interface_exists",
+      "core/test_isolation.py::test_direct_pytest_stops_before_any_connection"
     ],
     "Quota and billing invariants (I1)": [
       "tests/invariants/test_quota_billing.py",
@@ -32,24 +34,29 @@
       "account/test_deletion.py"
     ],
     "Chat stream wire format and usage accounting on both routes": [
-      "videos/test_chat_contract.py"
+      "videos/test_chat_contract.py::ChatStreamContractViewTests::test_emitted_current_fixtures_match_both_routes",
+      "videos/test_chat_contract.py::ChatStreamContractViewTests::test_usage_is_recorded_after_provider_finishes_and_before_done"
     ],
     "HTTP and OpenAPI compatibility with released clients": [
       "tests/contracts/test_http_contracts.py",
-      "tests/contracts/test_openapi.py"
+      "tests/contracts/test_openapi.py::test_tracked_document_matches_generated_schema",
+      "tests/contracts/test_openapi.py::test_candidate_is_compatible_with_every_supported_release"
     ],
     "Expand/contract migrations upgrade from the previous release (I3)": [
-      "tests/test_migration_rehearsal.py",
+      "tests/test_migration_rehearsal.py::test_immutability_fails_on_edited_migration_and_names_the_file",
       "tests/invariants/test_schema_compatibility.py"
     ],
     "Vendor imports stay behind integrations/": [
-      "tests/architecture/test_boundaries.py"
+      "tests/architecture/test_boundaries.py::VendorImportRuleTests::test_production_code_has_no_direct_vendor_sdk_imports"
     ],
     "Release gate refuses unverified SHAs and unqualified images": [
-      "scripts/release/test_release.py"
+      "scripts/release/test_release.py::GateTests::test_refuses_missing_failed_pending_or_foreign_checks",
+      "scripts/release/test_release.py::QualifyImageTests::test_each_defect_fails_its_own_check"
     ],
     "Paid-plan sync of notes and screenshots": [
-      "sync/tests.py"
+      "sync/tests.py::GatingTests::test_free_user_without_data_is_refused_everywhere",
+      "sync/tests.py::NotePushTests::test_last_write_wins",
+      "sync/tests.py::ScreenshotUploadTests::test_full_upload_flow"
     ]
   },
   "active_exceptions": [

@@ -25,46 +25,167 @@ GOVERNANCE = Path(__file__).with_name("governance.json")
 # Pinned here, so that a change to governance.json alone cannot replace who approves a release
 # or drop a critical scenario. This file is identical in all four repositories.
 RELEASE_APPROVERS = ("anaswaleedtahir", "zubayr-ahmad")
-CRITICAL_SCENARIOS = {
-    "backend": (
-        "Tests never reach a non-loopback database or network",
-        "Quota and billing invariants (I1)",
-        "Per-user ownership and account deletion",
-        "Chat stream wire format and usage accounting on both routes",
-        "HTTP and OpenAPI compatibility with released clients",
-        "Expand/contract migrations upgrade from the previous release (I3)",
-        "Vendor imports stay behind integrations/",
-        "Release gate refuses unverified SHAs and unqualified images",
-        "Paid-plan sync of notes and screenshots",
-    ),
-    "web-app": (
-        "Email and Google sign-in, 401 refresh, legacy token migration, auth guards, and password recovery",
-        "Pro annual handoff preservation, explicit checkout confirmation, duplicate-checkout protection, and paused/past-due billing alignment",
-        "File and folder CRUD, keyboard retry on failed delete, sidebar counts, storage usage, and AI allowance display",
-        "Pinned backend HTTP contracts, service-layer HTTP isolation, and production build environment guards",
-        "Real-browser Playwright verification of sign-in, library, error recovery, and layout against the built SPA",
-        "Offline release qualification, sync-vercel promotion gate, read-only live probe classification, and factory governance",
-    ),
-    "main-site": (
-        "Anonymous plan and billing catalog validation, fallback on unavailable catalogs, and Pro annual dashboard handoff compatibility",
-        "Velite content schema parsing, article metadata, and frontmatter validation",
-        "Canonical URLs, legacy WordPress and policy redirects, and public site origin configuration",
-        "Pure lib/ helpers stay free of runtime imports from #site/content, .velite, lib/content-index, and next/*",
-        "Offline release qualification, read-only live probe classification, and factory governance",
-    ),
-    "chrome-extension": (
-        "Interrupted chat preserves partial text and reconciles usage",
-        "Chat and HTTP responses match the pinned backend contracts",
-        "Storage frame refuses ports that fail the nonce handshake",
-        "Panel writes reach ClipInsightsDB in the extension origin",
-        "Legacy YouTubeNotesDatabase migration stays compatible",
-        "Outbox settles only when updatedAt still matches and never loses pending edits",
-        "Retention never deletes pending, error or synced records",
-        "Tokens stay out of page-readable storage and expire safely",
-        "Plan limits and rolling usage windows",
-        "Packaged manifest keeps MV3 and the exact permissions",
-        "Release gate refuses unverified SHAs and unqualified archives",
-    ),
+# The scenario inventory and the least each scenario must list, kept apart from governance.json
+# so that editing the record alone cannot repoint a scenario at unrelated tests. A record may
+# list more. To rename, move or replace a required test, change it here and in governance.json
+# in one reviewed change, and copy this file to the other three repositories (README.md).
+REQUIRED_TESTS = {
+    "backend": {
+        "Tests never reach a non-loopback database or network": (
+            "core/test_isolation.py::test_refuses_a_database_host_that_is_not_loopback",
+            "core/test_isolation.py::test_refuses_when_another_network_interface_exists",
+            "core/test_isolation.py::test_direct_pytest_stops_before_any_connection",
+        ),
+        "Quota and billing invariants (I1)": (
+            "tests/invariants/test_quota_billing.py",
+            "tests/invariants/test_quota_billing_i1.py",
+            "tests/invariants/test_paddle_event_order.py",
+            "tests/invariants/test_quota_soft_cap_i1.py",
+            "tests/invariants/test_quota_concurrency.py",
+            "tests/invariants/test_subscription_policy.py",
+        ),
+        "Per-user ownership and account deletion": (
+            "tests/invariants/test_ownership.py",
+            "tests/invariants/test_deletion_retries.py",
+            "account/test_deletion.py",
+        ),
+        "Chat stream wire format and usage accounting on both routes": (
+            "videos/test_chat_contract.py::ChatStreamContractViewTests::test_emitted_current_fixtures_match_both_routes",
+            "videos/test_chat_contract.py::ChatStreamContractViewTests::test_usage_is_recorded_after_provider_finishes_and_before_done",
+        ),
+        "HTTP and OpenAPI compatibility with released clients": (
+            "tests/contracts/test_http_contracts.py",
+            "tests/contracts/test_openapi.py::test_tracked_document_matches_generated_schema",
+            "tests/contracts/test_openapi.py::test_candidate_is_compatible_with_every_supported_release",
+        ),
+        "Expand/contract migrations upgrade from the previous release (I3)": (
+            "tests/test_migration_rehearsal.py::test_immutability_fails_on_edited_migration_and_names_the_file",
+            "tests/invariants/test_schema_compatibility.py",
+        ),
+        "Vendor imports stay behind integrations/": (
+            "tests/architecture/test_boundaries.py::VendorImportRuleTests::test_production_code_has_no_direct_vendor_sdk_imports",
+        ),
+        "Release gate refuses unverified SHAs and unqualified images": (
+            "scripts/release/test_release.py::GateTests::test_refuses_missing_failed_pending_or_foreign_checks",
+            "scripts/release/test_release.py::QualifyImageTests::test_each_defect_fails_its_own_check",
+        ),
+        "Paid-plan sync of notes and screenshots": (
+            "sync/tests.py::GatingTests::test_free_user_without_data_is_refused_everywhere",
+            "sync/tests.py::NotePushTests::test_last_write_wins",
+            "sync/tests.py::ScreenshotUploadTests::test_full_upload_flow",
+        ),
+    },
+    "web-app": {
+        "Email and Google sign-in, 401 refresh, legacy token migration, auth guards, and password recovery": (
+            "src/context/AuthContext.test.jsx::coalesces concurrent 401s into one refresh and retries each request once",
+            "src/context/AuthContext.test.jsx::decrypts legacy tokens once, re-stores the refresh token in plain form and keeps the user signed in",
+            "src/services/authService.test.js",
+            "src/components/Auth/AuthGuard.test.jsx",
+            "src/components/Auth/GoogleAuthButton.test.jsx",
+            "src/pages/Signup/Signup.test.jsx",
+            "src/pages/ResetPassword/Recovery.test.jsx",
+        ),
+        "Pro annual handoff preservation, explicit checkout confirmation, duplicate-checkout protection, and paused/past-due billing alignment": (
+            "src/pages/Pricing/Handoff.test.jsx",
+            "src/pages/Pricing/Pricing.test.jsx::prevents a second purchase for any plan while payment activation is pending",
+            "src/pages/Login/PlanFlow.test.jsx",
+            "src/hooks/usePlanActivation.test.jsx",
+            "src/services/billingService.test.js",
+            "src/services/paddle.test.js",
+            "src/utils/planSelection.test.js",
+        ),
+        "File and folder CRUD, keyboard retry on failed delete, sidebar counts, storage usage, and AI allowance display": (
+            "src/pages/Files/Files.test.jsx::keeps sidebar counts and storage unchanged on failure and updates both on keyboard retry",
+            "src/pages/Folders/Folders.test.jsx",
+            "src/services/fileService.test.js",
+            "src/hooks/useLibrary.test.jsx",
+            "src/context/AccountUsageContext.test.jsx",
+            "src/components/Sidebar/Sidebar.test.jsx",
+        ),
+        "Pinned backend HTTP contracts, service-layer HTTP isolation, and production build environment guards": (
+            "src/services/httpContracts.test.jsx",
+            "src/services/httpContracts.typecheck.test.ts",
+            "src/test/architecture.test.js",
+            "src/config/buildEnv.test.js",
+        ),
+        "Real-browser Playwright verification of sign-in, library, error recovery, and layout against the built SPA": (
+            "e2e/dashboard-files.spec.js::loads authenticated library, uploads, renames, moves, rejects quota 429, and recovers cleanly",
+            "e2e/dashboard-files.spec.js::strict host isolation aborts and records unexpected external host requests",
+        ),
+        "Offline release qualification, sync-vercel promotion gate, read-only live probe classification, and factory governance": (
+            "scripts/release.test.mjs",
+            "scripts/factory/test_review.py",
+            "scripts/factory/test_metrics.py",
+        ),
+    },
+    "main-site": {
+        "Anonymous plan and billing catalog validation, fallback on unavailable catalogs, and Pro annual dashboard handoff compatibility": (
+            "lib/pricing.test.ts::does not substitute invented prices when the plan service fails",
+            "lib/handoff.test.mjs",
+        ),
+        "Velite content schema parsing, article metadata, and frontmatter validation": (
+            "lib/content.test.ts",
+            "lib/article.test.ts",
+            "lib/frontmatter.test.mjs",
+        ),
+        "Canonical URLs, legacy WordPress and policy redirects, and public site origin configuration": (
+            "lib/redirects.test.ts",
+            "lib/wp-redirects.test.mjs",
+            "lib/seo.test.ts",
+            "lib/site.test.ts",
+        ),
+        "Pure lib/ helpers stay free of runtime imports from #site/content, .velite, lib/content-index, and next/*": (
+            "lib/architecture.test.ts",
+        ),
+        "Offline release qualification, read-only live probe classification, and factory governance": (
+            "scripts/release.test.mjs",
+            "scripts/factory/test_review.py",
+            "scripts/factory/test_metrics.py",
+        ),
+    },
+    "chrome-extension": {
+        "Interrupted chat preserves partial text and reconciles usage": (
+            "src/features/chat/useChat.test.ts::marks unexpected EOF as interrupted, preserves partial text, and reconciles usage",
+            "src/core/api/sse.test.ts",
+            "scripts/chat-matrix.test.mjs",
+            "e2e/isolated/extension.spec.ts::3. failed chat stream renders partial answer and error visibly separate",
+        ),
+        "Chat and HTTP responses match the pinned backend contracts": (
+            "src/core/api/client.test.ts",
+            "src/core/api/contracts.test.ts",
+        ),
+        "Storage frame refuses ports that fail the nonce handshake": (
+            "src/background/storageNonce.test.ts",
+            "src/core/storage/protocol.test.ts::rejects a wrong, missing, short or differently typed nonce",
+            "e2e/frame.spec.ts::a page script cannot talk to the storage frame",
+        ),
+        "Panel writes reach ClipInsightsDB in the extension origin": (
+            "e2e/storage.spec.ts::panel writes land in ClipInsightsDB, readable by the service worker",
+            "e2e/isolated/extension.spec.ts::1. note capture through the real UI lands in ClipInsightsDB visible to the service worker",
+        ),
+        "Legacy YouTubeNotesDatabase migration stays compatible": (
+            "src/core/storage/legacy/mapping.test.ts",
+            "e2e/migration.spec.ts::old notes, screenshots and insights move to ClipInsightsDB; a re-run is a no-op",
+        ),
+        "Outbox settles only when updatedAt still matches and never loses pending edits": (
+            "src/background/sync/db.test.ts::rejects a stale update acknowledgement when revision B superseded A, and keeps B pending after reopen",
+            "src/background/sync/db.test.ts::never overwrites or deletes a newer pending local edit when a stale server item or delete arrives",
+            "src/background/sync/engine.test.ts",
+            "src/background/sync/rules.test.ts",
+        ),
+        "Retention never deletes pending, error or synced records": ("src/core/storage/retention.test.ts",),
+        "Tokens stay out of page-readable storage and expire safely": (
+            "src/core/auth/tokens.test.ts",
+            "src/core/auth/session.test.ts",
+            "src/architecture.test.ts::rejects direct localStorage access in src/core/auth/** outside the approved migration file",
+        ),
+        "Plan limits and rolling usage windows": ("src/core/limits/limitService.test.ts",),
+        "Packaged manifest keeps MV3 and the exact permissions": (
+            "src/manifest.test.ts",
+            "scripts/verify-artifact.test.mjs::fails when an extra host_permission is added",
+        ),
+        "Release gate refuses unverified SHAs and unqualified archives": ("scripts/release/release.test.mjs",),
+    },
 }
 # How far ahead `expires` may be. Renewing needs a reviewed change each time.
 MAX_DAYS = {"active_exceptions": 120, "intermittent_tests": 30}
@@ -264,8 +385,8 @@ def validate(governance, root, today):
     if type(version) is not int or version != 1:
         errors.append("schema_version must be 1.")
     repository = governance.get("repository")
-    if not isinstance(repository, str) or repository not in CRITICAL_SCENARIOS:
-        errors.append(f"repository must be one of {', '.join(CRITICAL_SCENARIOS)}.")
+    if not isinstance(repository, str) or repository not in REQUIRED_TESTS:
+        errors.append(f"repository must be one of {', '.join(REQUIRED_TESTS)}.")
         repository = None
     github = governance.get("github_repository")
     if not isinstance(github, str) or not re.fullmatch(r"[\w.-]+/[\w.-]+", github):
@@ -300,9 +421,15 @@ def validate(governance, root, today):
     if not isinstance(scenarios, dict) or not scenarios:
         errors.append("critical_scenarios must map at least one scenario to its tests.")
         scenarios = {}
-    for scenario in CRITICAL_SCENARIOS.get(repository, ()):
+    for scenario, required in REQUIRED_TESTS.get(repository, {}).items():
         if scenario not in scenarios:
             errors.append(f"critical_scenarios must include {scenario!r}, which scripts/factory/metrics.py pins.")
+        elif isinstance(scenarios[scenario], list):
+            for reference in required:
+                if reference not in scenarios[scenario]:
+                    errors.append(
+                        f"Critical scenario {scenario!r} must list {reference!r}, which scripts/factory/metrics.py requires."
+                    )
     for scenario, tests in scenarios.items():
         if not isinstance(tests, list) or not tests:
             errors.append(f"Critical scenario {scenario!r} needs at least one test path.")
