@@ -2,17 +2,17 @@
   "schema_version": 1,
   "description": "The backend release last verified in production. Release evidence rehearses migrations from this commit. Update it in its own reviewed change after a newer revision is verified on Cloud Run; do not assume main is deployed.",
   "baseline": {
-    "id": "2026-12-21-prod-00048",
-    "commit": "23e18955d77e04a908c01a35e42a28f78f57f4f0",
-    "recorded_on": "2026-12-21",
+    "id": "2026-12-22-prod-00055",
+    "commit": "56722a7b07dd2e4ecb71379490c7ccf51536a15b",
+    "recorded_on": "2026-12-22",
     "provenance": {
-      "source": "Cloud Run service traffic and revision labels, Cloud Build 662d41a1-f8b9-4f9f-a38c-bf609b8b718c",
-      "evidence": "Observed 100% of service traffic on clipinsights-00048-v2c on 2026-12-21. The revision commit-sha label matches the successful Cloud Build source and backend-verify run 50857714838.",
+      "source": "Cloud Run service traffic and revision labels, Cloud Build 7a7ad546-53fa-447d-88ed-df3caf366a3c",
+      "evidence": "Observed 100% of service traffic on clipinsights-00055-fjp on 2026-12-22. The revision commit-sha label matches the Cloud Build source and backend-verify run 51150496234.",
       "cloud_run_service": "clipinsights",
       "cloud_run_region": "europe-west1",
       "deployment_verification_status": "serving_100_percent_at_observation",
-      "revision": "clipinsights-00048-v2c",
-      "image_digest": "sha256:da7da49df991a83c196bd3c4db6080154b6c9d8aa0162b03531cc7adfcce90aa"
+      "revision": "clipinsights-00055-fjp",
+      "image_digest": "sha256:a55fa6da14b8d2fe10b595a773da2877a948f3a909187c2fbd96dcc887c78398"
     }
   }
 }
