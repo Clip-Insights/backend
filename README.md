@@ -45,7 +45,7 @@ uv tool install prek==0.6.1   # once per machine
 
 [`./scripts/bootstrap`](./scripts/bootstrap) installs the locked dependencies, builds the isolated test image and registers the hooks. [`./scripts/verify`](./scripts/verify) gives the same verdict as the `backend-verify` job in CI. [`./scripts/test-backend`](./scripts/test-backend) runs pytest in a container with no network against a throwaway database. **Never run plain `pytest`**: it and `manage.py test` refuse to start, because `.env` may point at the hosted cluster.
 
-To run the server, create `.env` as the [development guide](./docs/DEVELOPMENT.md) describes, confirm that `DATABASE_HOST` is local, then:
+To run the server, create `.env` as the [development guide](./docs/DEVELOPMENT.md) describes, confirm that the database host Django will use is local (the guide shows how; shell variables override `.env`), then:
 
 ```bash
 uv run python manage.py migrate

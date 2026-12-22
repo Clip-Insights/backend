@@ -30,7 +30,10 @@ A database is only needed to run the server locally: CockroachDB **v25.1+** (pgv
 # 2. Create your environment file (see the table below)
 #    Set the keys in .env. There is no committed example file.
 
-# 3. Check that DATABASE_HOST in .env is local, then apply migrations
+# 3. Print the database host Django will really use. Shell variables override .env,
+#    so reading .env is not enough. Continue only if it is localhost or 127.0.0.1.
+DJANGO_SETTINGS_MODULE=core.settings uv run python -c \
+  "from django.conf import settings; print(settings.DATABASES['default']['HOST'])"
 uv run python manage.py migrate
 
 # 4. Run the dev server
@@ -87,7 +90,7 @@ Plain `pytest` and `manage.py test` refuse to run outside that container. `core/
 | `Refusing to configure a test database: … Run the backend tests with …` | Plain `pytest`, `manage.py test`, an IDE runner, or an exported `DJANGO_SETTINGS_MODULE` | Use `./scripts/test-backend <path> -k <name>`. Unset `DJANGO_SETTINGS_MODULE` and `PYTEST_ADDOPTS` |
 | `Install Docker or set CONTAINER_ENGINE=podman.` and exit 2 | No container engine on `PATH` | Start Docker Desktop or OrbStack, or `export CONTAINER_ENGINE=podman` |
 | `Run ./scripts/test-backend --prepare first.` and exit 2 | The test image for the current lock and pins was never built | `./scripts/test-backend --prepare` |
-| `makemigrations failed` | A model changed without a migration | Write the migration and review it. Do not run `makemigrations` on the host unless `DATABASE_HOST` is local |
+| `makemigrations failed` | A model changed without a migration | Write the migration and review it. Do not run `makemigrations` on the host unless the host printed in [Setup](#setup) step 3 is local |
 | The OpenAPI test reports a stale document | Serializers or views changed | `./scripts/test-backend --export-openapi`, then review the diff |
 | A chat or HTTP contract test fails after a fixture edit | The manifest digest no longer matches | Restore the fixture, or add a new versioned fixture and update `manifest.json` in a reviewed contract change. Then update the client pins |
 | `governance.json` errors from `./scripts/verify --fast` | An exception expired or a runbook link broke | `python3 -B scripts/factory/metrics.py validate` lists each problem. See [OPERATIONS.md](OPERATIONS.md) |
@@ -122,7 +125,7 @@ docker run -p 8080:8080 --env-file .env clip-insights-be
   integrations/   # provider registry + one subpackage per external service
   utils/          # shared utilities (logger)
   contracts/      # versioned chat, HTTP and OpenAPI contracts
-  tests/          # cross-app invariants, contracts, architecture rules, upgrade rehearsal
+  tests/          # cross-app invariants, contracts, architecture rules
   scripts/        # bootstrap, verify, test-backend, release and factory tooling
   docs/           # runbooks, invariants and design notes
   manage.py, Dockerfile, entrypoint.sh, pyproject.toml, uv.lock
