@@ -110,12 +110,14 @@ class WebhookEventTests(TestCase):
         UserPlan.objects.filter(user=self.user).update(expires_at=now() - timedelta(hours=1))
         self.assertEqual(effective_plan(self.user).slug, "free")
 
-    def test_unknown_user_or_price_is_skipped(self):
+    def test_unknown_user_is_skipped_and_unknown_price_grants_nothing(self):
         self.assertFalse(apply_test_event(
             "subscription.created", self._event_data(custom_data={"user_id": None})))
-        self.assertFalse(apply_test_event(
+        # Recorded, so that a replay can apply it once the price is mapped.
+        self.assertTrue(apply_test_event(
             "subscription.created", self._event_data(items=[{"price": {"id": "pri_unknown"}}])))
         self.assertFalse(Subscription.objects.exists())
+        self.assertEqual(effective_plan(self.user).slug, "free")
 
 
 class BillingEndpointTests(TestCase):

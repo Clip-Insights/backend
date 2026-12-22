@@ -70,13 +70,22 @@ class CheckoutLease(models.Model):
 
 
 class SubscriptionEvent(models.Model):
-    """Only verified ordering metadata, never the payment payload."""
+    """One verified Paddle subscription event: the facts that decide access, never the raw payload.
+
+    Rows are append-only. `billing.services` derives each subscription's state
+    from all of them, so the result does not depend on delivery order. `plan`
+    is resolved when the event arrives because a price id can be retired later;
+    it stays null while the price is unknown.
+    """
 
     event_id = models.CharField(primary_key=True, max_length=64)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     subscription_id = models.CharField(max_length=64)
     occurred_at = models.DateTimeField()
-    applied = models.BooleanField(default=False)
-
-    class Meta:
-        indexes = [models.Index(fields=["user", "applied", "-occurred_at"], name="billing_event_latest")]
+    status = models.CharField(max_length=16, choices=Subscription.STATUS_CHOICES)
+    price_id = models.CharField(max_length=64, blank=True, default="")
+    plan = models.ForeignKey("plans.Plan", on_delete=models.PROTECT, null=True, related_name="+")
+    billing_cycle = models.CharField(max_length=8, choices=Subscription.CYCLE_CHOICES, blank=True, default="")
+    customer_id = models.CharField(max_length=64, blank=True, default="")
+    current_period_end = models.DateTimeField(null=True)
+    cancel_at_period_end = models.BooleanField(default=False)

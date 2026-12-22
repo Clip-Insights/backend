@@ -3,7 +3,9 @@
 Run `./scripts/verify` for the full isolated suite. To repeat these checks alone, run the following from the repository root.
 
 ```sh
-./scripts/test-backend tests/invariants/test_quota_billing_i1.py tests/invariants/test_quota_soft_cap_i1.py tests/invariants/test_subscription_policy.py
+./scripts/test-backend tests/invariants/test_quota_billing.py tests/invariants/test_quota_billing_i1.py \
+  tests/invariants/test_quota_soft_cap_i1.py tests/invariants/test_paddle_event_order.py \
+  tests/invariants/test_subscription_policy.py
 ```
 
 The tests use synthetic users, a fixed clock, offline model and payment providers, and independent connections for the concurrent cases. They require no live checkout.
@@ -17,7 +19,7 @@ The rolling 24-hour cutoff includes the boundary. An event still counts at exact
 - The usage counter in `/api/plans/me/` reports the next decrease in usage.
 - A 429 reports the boundary after which a credit is available. When the user has exceeded a limit through overlap or a downgrade, several events may need to expire first. A zero allowance has no time-based reset.
 
-[Quota boundary and failure tests](../tests/invariants/test_quota_billing_i1.py) cover provider errors, disconnects, ledger failures and reduced limits. [Overlap tests](../tests/invariants/test_quota_soft_cap_i1.py) interleave chat streams and coordinate summary requests across two connections, then check charges and the next refusal.
+[Quota boundary and failure tests](../tests/invariants/test_quota_billing.py) cover the cutoff, provider errors and the last credit. [Further cases](../tests/invariants/test_quota_billing_i1.py) cover disconnects, ledger failures and reduced limits. [Overlap tests](../tests/invariants/test_quota_soft_cap_i1.py) interleave chat streams and coordinate summary requests across two connections, then check charges and the next refusal.
 
 ## One active Paddle subscription per user
 
@@ -29,8 +31,16 @@ The guard coordinates application requests. An already issued Paddle overlay can
 
 ## Event ordering and rollout
 
-[Paddle documents at-least-once delivery](https://developer.paddle.com/webhooks/about/how-webhooks-work/). After signature verification, the service records the event ID, user, subscription ID, occurrence time and whether it applied the event. It stores no raw webhook payload. The receipt and entitlement updates commit together. A repeated ID has no effect. Older events cannot supersede newer applied events. At equal timestamps only a cancellation for the same subscription can supersede an earlier state. Canceled subscriptions cannot reactivate. A replacement can take over after cancellation, and old subscription IDs cannot change it.
+[Paddle documents at-least-once delivery](https://developer.paddle.com/webhooks/about/how-webhooks-work/), in no guaranteed order. After signature verification, the service appends each `subscription.*` event to `billing.SubscriptionEvent`: event ID, user, subscription ID, occurrence time, status, price and plan, customer ID, period end and scheduled cancellation. It stores no raw payload. In the same transaction it recomputes access from all recorded events, so the result depends on which events arrived, not on their order.
 
-Pre-migration rows use their local update time until the first ordered event. Check provider history for delayed events during rollout. Active or trialing events missing a valid period end cannot grant permanent access. [Subscription policy tests](../tests/invariants/test_subscription_policy.py) exercise these guards, renewal replay, stale cancellation, simultaneous first delivery, and checkout races.
+1. **Per subscription:** a cancellation is final. Otherwise the event with the latest `occurred_at` decides, and the event ID settles equal timestamps.
+2. **Per user:** the first subscription that is not canceled is current. A second one is recorded but does not replace access. It takes over when the first is canceled, whichever event arrives first.
+3. **No change, no write:** a replay, an older event or a conflicting subscription leaves the entitlement, a requested cancellation and any newer checkout untouched.
+
+An active event with an unknown price grants nothing, but stays recorded. Run `manage.py setup_billing`, then replay the event in Paddle to apply it. A cancellation, pause or past-due event with an unknown price still applies. Active or trialing events without a valid period end are not recorded.
+
+A subscription row written before the event table existed becomes a baseline event at its last local update. Older events cannot change that subscription, and older events of other subscriptions are ignored because the history before the baseline is unknown. Check provider history for delayed events during rollout.
+
+[Event order tests](../tests/invariants/test_paddle_event_order.py) deliver every permutation of each scenario and then replay every event. [Subscription policy tests](../tests/invariants/test_subscription_policy.py) cover renewal replay, stale cancellation, simultaneous first delivery and checkout races.
 
 Apply the additive billing migration before enabling the new backend, then deploy the dashboard. Older dashboards can leave an abandoned checkout blocked until timeout. If reverting, keep both tables and their records. Reconcile Paddle state before resuming an older handler that lacks ordering protection.

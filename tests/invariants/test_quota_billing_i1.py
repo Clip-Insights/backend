@@ -163,46 +163,8 @@ def deliver(client: APIClient, envelope: dict):
     return response
 
 
-# --------------------------------------------------------------------------- #
-# Rolling window: explicit cutoff and the meaning of each reset field
-# --------------------------------------------------------------------------- #
-class RollingWindowCutoffTests(APITestCase):
-    """Window is `created_at >= now - 24h`: an event still counts at exactly +24h."""
-
-    def setUp(self):
-        self.user = make_user("i1-window@example.test")
-        self.event = seed_event(self.user, UsageEvent.KIND_SUMMARY, T0)
-
-    def test_event_counts_until_exactly_24h_and_drops_one_microsecond_later(self):
-        for at, expected in (
-            (T0 + USAGE_WINDOW - US, 1),
-            (T0 + USAGE_WINDOW, 1),  # inclusive boundary (current policy)
-            (T0 + USAGE_WINDOW + US, 0),
-        ):
-            with self.subTest(offset=at - T0), frozen_clock(at):
-                self.assertEqual(usage_in_window(self.user, UsageEvent.KIND_SUMMARY), expected)
-                summary = usage_summary(self.user, Plan.objects.get(slug=Plan.FREE))
-                self.assertEqual(summary[UsageEvent.KIND_SUMMARY]["used"], expected)
-
-    def test_both_reset_fields_name_event_plus_window_when_not_over_limit(self):
-        plan = plan_with(Plan.FREE, daily_summaries=1)
-        with frozen_clock(T0 + timedelta(hours=1)):
-            summary = usage_summary(self.user, plan)[UsageEvent.KIND_SUMMARY]
-            with self.assertRaises(LimitExceeded) as ctx:
-                enforce_daily_limit(self.user, plan, UsageEvent.KIND_SUMMARY)
-        expected = (T0 + USAGE_WINDOW).isoformat()
-        self.assertEqual(summary["resets_at"], expected)
-        self.assertEqual(ctx.exception.detail["resets_at"], expected)
-
-    def test_allowance_returns_one_microsecond_after_the_advertised_reset(self):
-        """Pins the current inclusive cutoff: blocked at `resets_at`, allowed just after."""
-        plan = plan_with(Plan.FREE, daily_summaries=1)
-        with frozen_clock(T0 + USAGE_WINDOW), self.assertRaises(LimitExceeded):
-            enforce_daily_limit(self.user, plan, UsageEvent.KIND_SUMMARY)
-        with frozen_clock(T0 + USAGE_WINDOW + US):
-            enforce_daily_limit(self.user, plan, UsageEvent.KIND_SUMMARY)
-
-
+# Rolling-window cutoff, provider failures and replayed activation are pinned in
+# test_quota_billing.py. This module keeps the cases that file does not assert.
 class LoweredLimitSurplusTests(APITestCase):
     """Limit lowered below current usage: the counter's next decrease and the next credit differ."""
 
@@ -285,30 +247,6 @@ class FailedAIRequestChargingTests(APITestCase):
             body = b"".join(response.streaming_content)
         return response, body
 
-    def test_chat_failures_before_and_after_a_token_then_success_charge_once(self):
-        attempts = [
-            (ScriptedLLM(chat_error=RuntimeError("before first token")), False),
-            (ScriptedLLM(tokens=["partial"], chat_error=RuntimeError("after a token")), False),
-            (ScriptedLLM(tokens=["ok"]), True),
-        ]
-        for llm, succeeds in attempts:
-            response, body = self._chat(llm)
-            self.assertEqual(response.status_code, status.HTTP_200_OK)
-            self.assertEqual(b"data: [DONE]\n\n" in body, succeeds)
-            self.assertEqual(llm.chat_calls, 1)
-            self.assertEqual(self._count(UsageEvent.KIND_CHAT), int(succeeds))
-
-    def test_failed_chat_does_not_consume_the_last_credit(self):
-        limit = Plan.objects.get(slug=Plan.FREE).daily_chat_messages
-        for _ in range(limit - 1):
-            seed_event(self.user, UsageEvent.KIND_CHAT, T0 - timedelta(hours=1))
-        with frozen_clock(T0):
-            self._chat(ScriptedLLM(tokens=["x"], chat_error=RuntimeError("drop")))
-            response, body = self._chat(ScriptedLLM(tokens=["ok"]))
-            self.assertTrue(body.endswith(b"data: [DONE]\n\n"))
-            refused = self.client.post(reverse("chat"), CHAT_PAYLOAD, format="json")
-        self.assertEqual(self._count(UsageEvent.KIND_CHAT), limit)
-        self.assertEqual(refused.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
 
     def test_client_disconnect_mid_stream_is_not_charged_current_behavior(self):
         """Current behavior, pending a policy decision (provider cost is still incurred)."""
@@ -324,19 +262,6 @@ class FailedAIRequestChargingTests(APITestCase):
                 response.close()
         self.assertEqual(self._count(UsageEvent.KIND_CHAT), 0)
 
-    def test_summary_provider_failure_then_success_charges_once(self):
-        failing = ScriptedLLM(summary_error=RuntimeError("provider 503"))
-        with patch("videos.services.summarize.get_llm", return_value=failing):
-            failed = self.client.post(reverse("summary"), SUMMARY_PAYLOAD, format="json")
-        self.assertEqual(failed.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
-        self.assertEqual(self._count(UsageEvent.KIND_SUMMARY), 0)
-
-        ok = ScriptedLLM()
-        with patch("videos.services.summarize.get_llm", return_value=ok):
-            succeeded = self.client.post(reverse("summary"), SUMMARY_PAYLOAD, format="json")
-        self.assertEqual(succeeded.status_code, status.HTTP_200_OK)
-        self.assertEqual((failing.summary_calls, ok.summary_calls), (1, 1))
-        self.assertEqual(self._count(UsageEvent.KIND_SUMMARY), 1)
 
     def test_summary_usage_write_failure_returns_error_and_records_nothing(self):
         with (
@@ -346,21 +271,6 @@ class FailedAIRequestChargingTests(APITestCase):
             response = self.client.post(reverse("summary"), SUMMARY_PAYLOAD, format="json")
         self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
         self.assertEqual(self._count(UsageEvent.KIND_SUMMARY), 0)
-
-    def test_failed_summary_does_not_consume_the_last_credit(self):
-        limit = Plan.objects.get(slug=Plan.FREE).daily_summaries
-        for _ in range(limit - 1):
-            seed_event(self.user, UsageEvent.KIND_SUMMARY, T0 - timedelta(hours=1))
-        with frozen_clock(T0):
-            with patch("videos.services.summarize.get_llm",
-                       return_value=ScriptedLLM(summary_error=RuntimeError("timeout"))):
-                self.client.post(reverse("summary"), SUMMARY_PAYLOAD, format="json")
-            with patch("videos.services.summarize.get_llm", return_value=ScriptedLLM()):
-                ok = self.client.post(reverse("summary"), SUMMARY_PAYLOAD, format="json")
-            refused = self.client.post(reverse("summary"), SUMMARY_PAYLOAD, format="json")
-        self.assertEqual(ok.status_code, status.HTTP_200_OK)
-        self.assertEqual(refused.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
-        self.assertEqual(self._count(UsageEvent.KIND_SUMMARY), limit)
 
 
 # --------------------------------------------------------------------------- #
@@ -386,21 +296,6 @@ class _BillingCase(TestCase):
 
 
 class DuplicatePaymentDeliveryTests(_BillingCase):
-    def test_replayed_activation_keeps_one_subscription_and_original_expiry(self):
-        envelope = subscription_event(self.user, self.pro_price, ends_at=self.ends_at)
-        with frozen_clock(T0):
-            first = deliver(self.client, envelope)
-            after_first = self._snapshot()
-            second = deliver(self.client, envelope)
-            after_second = self._snapshot()
-            effective = get_plan_for(reload(self.user))
-
-        self.assertEqual((first.status_code, second.status_code), (200, 200))
-        self.assertEqual(after_first, after_second)
-        self.assertEqual(len(after_second["subscriptions"]), 1)
-        self.assertEqual(len(after_second["user_plans"]), 1)
-        self.assertEqual(after_second["user_plans"][0]["expires_at"], self.ends_at + RENEWAL_GRACE)
-        self.assertEqual(effective.slug, Plan.PRO)
 
     def test_replayed_cancellation_is_idempotent(self):
         with frozen_clock(T0):
