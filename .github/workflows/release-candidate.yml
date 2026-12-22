@@ -73,18 +73,18 @@ jobs:
 
       - name: Rehearse migrations from the previous release
         env:
-          CLIP_CONTRACT_BASE: ${{ github.event.workflow_run.head_sha }}
           CLIP_TEST_REPORT_DIR: ${{ runner.temp }}/release-evidence
         run: |
-          baseline=$(python3 tests/upgrades/manifest.py resolve-commit --repo . --base-rev "$SHA")
-          git cat-file -e "$baseline^{commit}"
+          CLIP_CONTRACT_BASE=$(jq -er .baseline.commit scripts/release/previous_release.json)
+          export CLIP_CONTRACT_BASE
+          git cat-file -e "$CLIP_CONTRACT_BASE^{commit}"
           ./scripts/bootstrap --no-hooks
-          ./scripts/test-backend --upgrade-rehearsal --force
+          ./scripts/test-backend --rehearse-migrations
 
       - name: Write release evidence
         run: |
           python3 -B scripts/release/gate.py evidence --gate "$OUT/gate.json" --image "$OUT/image.json" \
-            --rehearsal "$OUT/upgrade-rehearsal.json" --out "$OUT/release-evidence.json"
+            --rehearsal "$OUT/migration-rehearsal.json" --out "$OUT/release-evidence.json"
 
       - name: Upload release evidence
         if: always()

@@ -5,7 +5,6 @@ throwaway repository and the container engine is a recorded fake.
 """
 
 import io
-import hashlib
 import json
 import os
 import re
@@ -49,7 +48,7 @@ def make_repo(root: Path, previous: str) -> dict[str, str]:
         "contracts/openapi/v1/openapi.json": "{}\n",
         "contracts/http/v1/examples.json": "{}\n",
         "contracts/chat/v1/frames.json": "{}\n",
-        "tests/upgrades/baseline.json": json.dumps({"baseline": {
+        "scripts/release/previous_release.json": json.dumps({"baseline": {
             "id": "prod", "commit": previous,
             "provenance": {"deployment_verification_status": "recorded_pending_attestation"}}}),
     }
@@ -190,9 +189,10 @@ class EvidenceTests(RepoCase):
         b = self.sha["b"]
         gate_result = self.gate(b, runs(run("backend-verify", b)))
         image = {"source_sha": b, "result": "passed", "image_id": "sha256:" + "1" * 64, "checks": []}
-        rehearsal = {"status": "passed", "rehearsal_executed": True, "mode": "rehearsal_executed_forced",
-                     "baseline_commit": self.prev, "fresh_db_migrations_verified": True,
-                     "candidate_migrations_sha256": hashlib.sha256(b"").hexdigest()}
+        rehearsal = {"status": "passed", "candidate_revision": b, "base_revision": self.prev, "failures": [],
+                     "fresh_db_migrations_verified": True, "candidate_migrations_applied": 1,
+                     "models_seeded": 15, "old_models_total": 15,
+                     "old_inserts_ok": 15, "old_reads_ok": 15, "old_updates_ok": 15}
         return gate_result, image, rehearsal
 
     def evidence(self, gate_result, image, rehearsal):
@@ -229,10 +229,8 @@ class EvidenceTests(RepoCase):
             with self.subTest(message), self.assertRaisesRegex(gate.GateError, message):
                 self.evidence(gate_result, image, rehearsal)
 
-    def test_refuses_failed_check_and_stale_migration_report(self):
+    def test_refuses_failed_check(self):
         result, image, rehearsal = self.inputs()
-        with self.assertRaisesRegex(gate.GateError, "candidate migrations"):
-            self.evidence(result, image, dict(rehearsal, candidate_migrations_sha256="0" * 64))
         result["required_checks"][0]["conclusion"] = "failure"
         with self.assertRaisesRegex(gate.GateError, "unsuccessful"):
             self.evidence(result, image, rehearsal)
@@ -243,26 +241,92 @@ class EvidenceTests(RepoCase):
         with self.assertRaisesRegex(gate.GateError, "no passed required checks"):
             self.evidence(gate_result, image, rehearsal)
 
-    def test_migration_rehearsal_must_start_from_previous_release_and_pass(self):
-        mutations = {
-            "not the previous release": {"baseline_commit": self.sha["a"]},
-            "fresh database": {"fresh_db_migrations_verified": False},
-            "'failed'": {"status": "failed"},
-            "'inapplicable'": {"status": "inapplicable", "rehearsal_executed": False,
-                               "migration_changes_detected": True,
-                               "baseline_migrations_sha256": "x", "candidate_migrations_sha256": "y"},
-        }
-        for message, change in mutations.items():
+    def test_migration_rehearsal_must_have_run_on_this_revision_and_passed(self):
+        b = self.sha["b"]
+        mutations = [
+            ("ran on", {"candidate_revision": self.sha["a"]}),
+            ("ran on", {"candidate_revision": f"{b}-dirty"}),
+            ("ran on None", {"candidate_revision": None}),
+            ("not the previous release", {"base_revision": self.sha["a"]}),
+            ("fresh database", {"fresh_db_migrations_verified": False}),
+            ("fresh database", {"fresh_db_migrations_verified": "true"}),
+            ("'failed'", {"status": "failed"}),
+            ("'inapplicable'", {"status": "inapplicable"}),
+            ("not passed", {"failures": [{"phase": "old insert", "target": "x", "error": "y"}]}),
+            ("every previous model", {"old_models_total": 0, "models_seeded": 0, "old_inserts_ok": 0,
+                                      "old_reads_ok": 0, "old_updates_ok": 0}),
+            ("every previous model", {"old_updates_ok": 14}),
+        ]
+        for message, change in mutations:
             gate_result, image, rehearsal = self.inputs()
             rehearsal.update(change)
-            with self.subTest(message), self.assertRaisesRegex(gate.GateError, message):
+            with self.subTest(change=change), self.assertRaisesRegex(gate.GateError, message):
                 self.evidence(gate_result, image, rehearsal)
 
-    def test_unchanged_migrations_need_no_replay(self):
-        gate_result, image, rehearsal = self.inputs()
-        rehearsal.update(status="inapplicable", rehearsal_executed=False, migration_changes_detected=False,
-                         baseline_migrations_sha256=rehearsal["candidate_migrations_sha256"])
-        self.assertEqual(self.evidence(gate_result, image, rehearsal)["migrations"]["status"], "inapplicable")
+
+class TestLauncherTests(unittest.TestCase):
+    """./scripts/test-backend against a recorded container engine: what it mounts, and when it stops."""
+
+    ENGINE = """#!/bin/sh
+[ "$1" = run ] || exit 0
+for arg in "$@"; do
+  case "$arg" in
+    *:/suite:Z) cp -R "${arg%:/suite:Z}/.contract-base/." "$RECORD" ;;
+    *:/report:Z) [ -z "$REPORT" ] || echo "$REPORT" > "${arg%:/report:Z}/migration-rehearsal.json" ;;
+  esac
+done
+exit "${ENGINE_EXIT:-0}"
+"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.source, self.clone, self.record = root / "source", root / "clone", root / "record"
+        self.record.mkdir()
+        self.reports = root / "reports"
+        self.engine = root / "engine"
+        self.engine.write_text(self.ENGINE)
+        self.engine.chmod(0o755)
+        self.source.mkdir()
+        make_repo(self.source, "0" * 40)
+        for name in ("scripts/test-backend", "scripts/isolation/Containerfile", "pyproject.toml", ".cockroach-image"):
+            target = self.source / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((HERE.parents[1] / name).read_bytes())
+        (self.source / "scripts/test-backend").chmod(0o755)
+        sh(self.source, "add", "-A")
+        sh(self.source, "commit", "-qm", "launcher")
+        # What actions/checkout gives a workflow by default: one commit, no main history.
+        sh(root, "clone", "-q", "--depth=1", f"file://{self.source}", str(self.clone))
+        sh(self.clone, "update-ref", "-d", "refs/remotes/origin/main")
+
+    def launch(self, *args, **env):
+        return subprocess.run(
+            ["./scripts/test-backend", *args], cwd=self.clone, capture_output=True, text=True,
+            env={**clean_git_env(), "CONTAINER_ENGINE": str(self.engine), "RECORD": str(self.record), **env},
+        )
+
+    def test_focused_tests_run_in_a_shallow_clone_without_a_base_revision(self):
+        result = self.launch("videos/test_chat_contract.py")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.record / "REVISION").exists())
+
+    def test_report_names_the_tested_commit_and_marks_edited_files(self):
+        self.launch("--rehearse-migrations")
+        head = sh(self.clone, "rev-parse", "HEAD")
+        self.assertEqual((self.record / "CANDIDATE").read_text().strip(), head)
+        (self.clone / "new_migration.py").write_text("x = 1\n")
+        self.launch("--rehearse-migrations")
+        self.assertEqual((self.record / "CANDIDATE").read_text().strip(), f"{head}-dirty")
+
+    def test_a_run_without_a_report_leaves_no_earlier_report(self):
+        report = self.reports / "migration-rehearsal.json"
+        env = {"CLIP_TEST_REPORT_DIR": str(self.reports)}
+        self.assertEqual(self.launch("--rehearse-migrations", REPORT="{}", **env).returncode, 0)
+        self.assertTrue(report.exists())
+        self.assertEqual(self.launch("--rehearse-migrations", ENGINE_EXIT="1", **env).returncode, 1)
+        self.assertFalse(report.exists())
 
 
 SHA = "a" * 40

@@ -19,7 +19,9 @@
       "core/test_isolation.py"
     ],
     "Quota and billing invariants (I1)": [
+      "tests/invariants/test_quota_billing.py",
       "tests/invariants/test_quota_billing_i1.py",
+      "tests/invariants/test_paddle_event_order.py",
       "tests/invariants/test_quota_soft_cap_i1.py",
       "tests/invariants/test_quota_concurrency.py",
       "tests/invariants/test_subscription_policy.py"
@@ -37,7 +39,8 @@
       "tests/contracts/test_openapi.py"
     ],
     "Expand/contract migrations upgrade from the previous release (I3)": [
-      "tests/upgrades/test_upgrade_invariants.py"
+      "tests/test_migration_rehearsal.py",
+      "tests/invariants/test_schema_compatibility.py"
     ],
     "Vendor imports stay behind integrations/": [
       "tests/architecture/test_boundaries.py"

@@ -1,5 +1,7 @@
 """Management command that runs the I3 migration rehearsal against the isolated DB."""
+import json
 import os
+from dataclasses import asdict
 from pathlib import Path
 
 from django.conf import settings
@@ -20,7 +22,9 @@ class Command(BaseCommand):
             help="Directory containing REVISION and archived base migration files.",
         )
 
-    def handle(self, *args, base: Path, **options):
+        parser.add_argument("--report", type=Path, help="Write the result as JSON for release evidence.")
+
+    def handle(self, *args, base: Path, report: Path | None, **options):
         # Refuse to run outside the isolated test container even if invoked
         # without core.settings_test.
         try:
@@ -29,6 +33,15 @@ class Command(BaseCommand):
             raise CommandError(str(error)) from None
 
         result = run_rehearsal(base, Path(settings.BASE_DIR))
+        if report:
+            # The launcher records the tested commit, or marks it dirty, next to the base files.
+            candidate = base / "CANDIDATE"
+            report.write_text(json.dumps({
+                "schema_version": 2,
+                "status": "passed" if result.ok else "failed",
+                "candidate_revision": candidate.read_text().strip() if candidate.is_file() else "unknown",
+                **asdict(result),
+            }, indent=2) + "\n", encoding="utf-8")
 
         self.stdout.write(
             f"migration-rehearsal: base={result.base_revision[:12]} "

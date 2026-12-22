@@ -104,7 +104,7 @@ A test that fails and passes on the same SHA is treated as a defect, not as nois
 When a regression reaches production:
 
 1. Restore service first, following the recovery drill in [RELEASE.md](RELEASE.md).
-2. Write the smallest reproducible failure at the layer that should have caught it: a unit test, an invariant in `tests/invariants/`, a contract fixture in `contracts/`, or an upgrade check in `tests/upgrades/`.
+2. Write the smallest reproducible failure at the layer that should have caught it: a unit test, an invariant in `tests/invariants/`, a contract fixture in `contracts/`, or a schema check in `tests/invariants/test_schema_compatibility.py`.
 3. Prove it: the test fails on the faulty revision and passes with the fix. Put both results in the PR's verification section.
 4. Record the incident in `escaped_incidents` with `id`, `date`, `summary` and `regression_test`.
 5. When the failure cannot be reproduced deterministically (provider behavior, timing, infrastructure), record `detection_gap` and the `operational_detection` that would catch it again, such as a Cloud Run log query or a scheduled check. `gcloud run services logs read clipinsights --region europe-west1` reads the backend logs.

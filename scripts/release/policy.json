@@ -22,7 +22,7 @@
       "app": "github-actions"
     }
   ],
-  "previous_release_record": "tests/upgrades/baseline.json",
+  "previous_release_record": "scripts/release/previous_release.json",
   "checks": [
     {
       "id": "local-verify",

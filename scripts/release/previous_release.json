@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Trusted prior backend release baseline for I3 migration upgrade rehearsal. Do not assume origin/main is deployed; update this record only after a newer revision is verified deployed to Cloud Run.",
+  "description": "The backend release last verified in production. Release evidence rehearses migrations from this commit. Update it in its own reviewed change after a newer revision is verified on Cloud Run; do not assume main is deployed.",
   "baseline": {
     "id": "2026-12-21-prod-00048",
     "commit": "23e18955d77e04a908c01a35e42a28f78f57f4f0",
@@ -13,20 +13,6 @@
       "deployment_verification_status": "serving_100_percent_at_observation",
       "revision": "clipinsights-00048-v2c",
       "image_digest": "sha256:da7da49df991a83c196bd3c4db6080154b6c9d8aa0162b03531cc7adfcce90aa"
-    },
-    "migrations_sha256": "b93a5da3b6d2af726e6a63ed3b618ba6a08be8ad52f53f7a2e3a1cc503ee3a43",
-    "app_labels": {
-      "files": "userspace",
-      "videos": "textutils"
-    },
-    "leaf_migrations": {
-      "account": "0005_role_flag_db_defaults",
-      "analytics": "0001_initial",
-      "billing": "0001_initial",
-      "plans": "0005_plan_cloud_sync",
-      "sync": "0002_read_only_clock_and_deletion_queue",
-      "textutils": "0002_remove_cache_layers",
-      "userspace": "0001_initial"
     }
   }
 }

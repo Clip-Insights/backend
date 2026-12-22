@@ -19,7 +19,7 @@ Read this file, then [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for setup and [d
 | `integrations/` | Swappable external services (Protocol plus an env-driven registry) |
 | `utils/` | Shared non-integration utilities (logger) |
 | `contracts/` | Versioned wire contracts shared with the clients |
-| `tests/` | Cross-app invariants, contracts, architecture rules and upgrade rehearsal |
+| `tests/` | Cross-app invariants, contracts, architecture rules |
 | `scripts/` | `bootstrap`, `verify`, `test-backend`, release and factory tooling |
 | `docs/` | Runbooks, invariants and design notes |
 
@@ -36,7 +36,7 @@ uv tool install prek==0.6.1          # once per machine
 ./scripts/test-backend <path> -k <name>   # pytest, isolated
 ```
 
-Run tests only through `./scripts/test-backend`. **Never run plain `pytest` or `manage.py test`**: they refuse to start outside the isolated container, because `.env` may point at the hosted CockroachDB cluster. Before any other `manage.py` command that touches the database (`migrate`, `makemigrations`, `shell`), check that `DATABASE_HOST` in `.env` is local. If it is not, stop and ask.
+Run tests only through `./scripts/test-backend`. **Never run plain `pytest` or `manage.py test`**: they refuse to start outside the isolated container, because `.env` may point at the hosted CockroachDB cluster. Before any other `manage.py` command that touches the database (`migrate`, `makemigrations`, `shell`), print the host Django will use, as [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#setup) shows. Shell variables override `.env`, so reading `.env` is not enough. If the host is not local, stop and ask.
 
 No production credential is needed to bootstrap, verify or run the suite.
 
@@ -48,7 +48,7 @@ No production credential is needed to bootstrap, verify or run the suite.
 | HTTP examples the clients pin | [contracts/http/v1](contracts/http/v1/README.md) | `tests/contracts/test_http_contracts.py` |
 | OpenAPI document and release compatibility (K2) | [contracts/openapi](contracts/openapi/README.md), `contracts/openapi/v1/openapi.json` | `tests/contracts/test_openapi.py` |
 | Quota and billing invariants (I1) | [docs/I1_QUOTA_BILLING_INVARIANTS.md](docs/I1_QUOTA_BILLING_INVARIANTS.md) | `tests/invariants/` |
-| Expand/contract migrations and upgrade rehearsal (I3) | [docs/UPGRADE_REHEARSAL.md](docs/UPGRADE_REHEARSAL.md) | `tests/upgrades/test_upgrade_invariants.py` |
+| Expand/contract migrations and upgrade rehearsal (I3) | [docs/UPGRADE_REHEARSAL.md](docs/UPGRADE_REHEARSAL.md) | `rehearse_migrations` in `./scripts/verify`, `tests/test_migration_rehearsal.py`, `tests/invariants/test_schema_compatibility.py` |
 | Release evidence and recovery (L1, L2) | [docs/RELEASE.md](docs/RELEASE.md) | `scripts/release/test_release.py` |
 | Metrics, exceptions, flaky tests and incidents (L3) | [docs/OPERATIONS.md](docs/OPERATIONS.md), [scripts/factory/governance.json](scripts/factory/governance.json) | `scripts/factory/test_metrics.py` |
 

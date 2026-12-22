@@ -144,20 +144,21 @@ def previous_release(policy: dict[str, Any], sha: str, repo: Path = ROOT) -> dic
             "image_digest": baseline.get("provenance", {}).get("image_digest")}
 
 
-def check_rehearsal(rehearsal: dict[str, Any], previous_commit: str) -> None:
-    """Migrations must upgrade from the previous release, or provably not change."""
-    if rehearsal.get("baseline_commit") != previous_commit:
-        raise GateError(f"migration rehearsal started from {rehearsal.get('baseline_commit')}, "
+def check_rehearsal(rehearsal: dict[str, Any], sha: str, previous_commit: str) -> None:
+    """The rehearsal ran on exactly this revision, from the previous release, and passed."""
+    if rehearsal.get("candidate_revision") != sha:
+        raise GateError(f"migration rehearsal ran on {rehearsal.get('candidate_revision')!r}, not {sha}")
+    if rehearsal.get("base_revision") != previous_commit:
+        raise GateError(f"migration rehearsal started from {rehearsal.get('base_revision')}, "
                         f"not the previous release {previous_commit}")
-    if not rehearsal.get("fresh_db_migrations_verified"):
+    if rehearsal.get("status") != "passed" or rehearsal.get("failures") != []:
+        raise GateError(f"migration rehearsal is {rehearsal.get('status')!r}, not passed")
+    if rehearsal.get("fresh_db_migrations_verified") is not True:
         raise GateError("migration rehearsal did not verify a fresh database")
-    status = rehearsal.get("status")
-    if status == "passed" and rehearsal.get("rehearsal_executed"):
-        return
-    unchanged = rehearsal.get("candidate_migrations_sha256") == rehearsal.get("baseline_migrations_sha256")
-    if status == "inapplicable" and unchanged and not rehearsal.get("migration_changes_detected"):
-        return
-    raise GateError(f"migration rehearsal is {status!r} ({rehearsal.get('mode')}), not passed")
+    total = rehearsal.get("old_models_total")
+    exercised = [rehearsal.get(key) for key in ("models_seeded", "old_inserts_ok", "old_reads_ok", "old_updates_ok")]
+    if not isinstance(total, int) or total <= 0 or exercised != [total] * 4:
+        raise GateError(f"migration rehearsal did not exercise every previous model: {exercised} of {total}")
 
 
 def evidence(gate_result: dict[str, Any], image: dict[str, Any], rehearsal: dict[str, Any],
@@ -176,18 +177,7 @@ def evidence(gate_result: dict[str, Any], image: dict[str, Any], rehearsal: dict
     if not DIGEST.match(image.get("image_id", "")):
         raise GateError(f"image identifier {image.get('image_id')!r} is not a sha256 digest")
     previous = previous_release(policy, sha, repo)
-    check_rehearsal(rehearsal, previous["commit"])
-    try:
-        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-        digest = subprocess.run(
-            [sys.executable, "-B", str(ROOT / "tests/upgrades/manifest.py"), "digest",
-             "--repo", str(repo), "--commit", sha], text=True, capture_output=True, env=env, check=True,
-        )
-    except subprocess.CalledProcessError as exc:
-        raise GateError(f"cannot compute candidate migrations digest for {sha}: {exc.stderr.strip()}") from exc
-    expected = json.loads(digest.stdout)["migrations_sha256"]
-    if rehearsal.get("candidate_migrations_sha256") != expected:
-        raise GateError("migration rehearsal does not match the candidate migrations")
+    check_rehearsal(rehearsal, sha, previous["commit"])
     return {
         "schema_version": 1,
         "repository": policy["repository"],
@@ -199,8 +189,9 @@ def evidence(gate_result: dict[str, Any], image: dict[str, Any], rehearsal: dict
         "contracts": {"openapi": tree_digest(["contracts/openapi"], sha, repo),
                       "http": tree_digest(["contracts/http"], sha, repo),
                       "chat": tree_digest(["contracts/chat"], sha, repo)},
-        "migrations": {"candidate_migrations_sha256": expected, "mode": rehearsal.get("mode"), "status": rehearsal["status"],
-                       "baseline_commit": rehearsal.get("baseline_commit")},
+        "migrations": {"status": rehearsal["status"], "base_revision": rehearsal["base_revision"],
+                       "candidate_migrations_applied": rehearsal.get("candidate_migrations_applied"),
+                       "previous_models_exercised": rehearsal["old_models_total"]},
         "artifact": {"kind": "container-image", "image_id": image["image_id"],
                      "registry_digest": image.get("registry_digest"), "checks": image.get("checks", [])},
         "target": policy["target"],
@@ -224,7 +215,7 @@ def main(argv: list[str] | None = None) -> int:
     e = sub.add_parser("evidence")
     e.add_argument("--gate", required=True)
     e.add_argument("--image", required=True, help="JSON written by qualify_image.py")
-    e.add_argument("--rehearsal", required=True, help="upgrade-rehearsal.json from ./scripts/test-backend")
+    e.add_argument("--rehearsal", required=True, help="migration-rehearsal.json from ./scripts/test-backend")
     e.add_argument("--out", required=True)
     args = parser.parse_args(argv)
     policy = load_json(POLICY_PATH)
