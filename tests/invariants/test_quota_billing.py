@@ -8,11 +8,6 @@ across activation, renewal grace, scheduled cancellation, expiry, and downgrade.
 Daily AI limits are a soft cap (maintainer decision, 21 December 2026): requests
 admitted while a credit remains may all finish and are all charged, and the next
 request is refused.
-
-Scenarios whose decided behaviour is not yet guaranteed by production code are
-marked `@pytest.mark.xfail(strict=True, reason="I1 fix pending: ...")` so that
-fixing the behaviour turns them into XPASS failures and forces the marker to be
-removed.
 """
 import hashlib
 import hmac
@@ -25,7 +20,6 @@ from datetime import datetime, timedelta, timezone
 from io import StringIO
 from unittest.mock import patch
 
-import pytest
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.management import call_command
@@ -522,11 +516,15 @@ class BillingWebhookInvariantTests(APITestCase):
         ends_at = BASE_TIME + timedelta(days=30)
         event_data = build_paddle_event_data(self.user, self.pro_map.paddle_price_id_monthly, ends_at=ends_at)
 
-        self.assertTrue(apply_subscription_event("subscription.created", event_data))
+        apply_subscription_event(
+            "subscription.created", event_data, event_id="evt_i1_dup", occurred_at=BASE_TIME
+        )
         first_sub = Subscription.objects.get(user=self.user)
         first_user_plan = UserPlan.objects.get(user=self.user)
 
-        self.assertTrue(apply_subscription_event("subscription.created", event_data))
+        apply_subscription_event(
+            "subscription.created", event_data, event_id="evt_i1_dup", occurred_at=BASE_TIME
+        )
 
         self.assertEqual(Subscription.objects.filter(user=self.user).count(), 1)
         self.assertEqual(Subscription.objects.count(), 1)
@@ -592,13 +590,6 @@ class BillingWebhookInvariantTests(APITestCase):
         self.assertEqual(second_user_plan.plan.slug, Plan.PRO)
         self.assertEqual(second_user_plan.expires_at, ends_at + RENEWAL_GRACE)
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "I1 fix pending: Paddle events are applied in delivery order; "
-            "event_id and occurred_at are parsed but not stored or compared"
-        ),
-    )
     def test_delayed_older_activation_cannot_restore_canceled_subscription(self):
         """Scenario 5 (Delayed payment event): an older activation arriving after cancellation must not restore access.
 
@@ -746,6 +737,8 @@ class ActivationAndExpiryAgreementTests(APITestCase):
                         ends_at=period_end,
                         sub_status="active",
                     ),
+                    event_id="evt_i1_lifecycle_1",
+                    occurred_at=BASE_TIME,
                 )
             )
             self._assert_surfaces_agree(Plan.PRO, MODE_ENABLED)
@@ -789,6 +782,8 @@ class ActivationAndExpiryAgreementTests(APITestCase):
                         sub_status="active",
                         scheduled_change={"action": "cancel"},
                     ),
+                    event_id="evt_i1_lifecycle_2",
+                    occurred_at=BASE_TIME + timedelta(days=15),
                 )
             )
             self.assertTrue(Subscription.objects.get(user=self.user).cancel_at_period_end)
@@ -821,6 +816,8 @@ class ActivationAndExpiryAgreementTests(APITestCase):
                         ends_at=reactivate_at + timedelta(days=30),
                         sub_status="active",
                     ),
+                    event_id="evt_i1_lifecycle_3",
+                    occurred_at=reactivate_at,
                 )
             )
             sync_body = self._assert_surfaces_agree(Plan.PRO, MODE_ENABLED)
@@ -838,6 +835,8 @@ class ActivationAndExpiryAgreementTests(APITestCase):
                         ends_at=reactivate_at + timedelta(days=30),
                         sub_status="canceled",
                     ),
+                    event_id="evt_i1_lifecycle_4",
+                    occurred_at=downgrade_at,
                 )
             )
             sync_body = self._assert_surfaces_agree(Plan.FREE, MODE_READ_ONLY)
@@ -858,6 +857,8 @@ class ActivationAndExpiryAgreementTests(APITestCase):
                     ends_at=period_end,
                     sub_status="active",
                 ),
+                event_id="evt_i1_lifecycle_5",
+                occurred_at=BASE_TIME,
             )
             self._assert_surfaces_agree(Plan.PRO, MODE_ENABLED)
 
@@ -877,6 +878,8 @@ class ActivationAndExpiryAgreementTests(APITestCase):
                     ends_at=reactivate_at + timedelta(days=30),
                     sub_status="active",
                 ),
+                event_id="evt_i1_lifecycle_6",
+                occurred_at=reactivate_at,
             )
             self._assert_surfaces_agree(Plan.PRO, MODE_ENABLED)
 
@@ -889,5 +892,7 @@ class ActivationAndExpiryAgreementTests(APITestCase):
                     ends_at=reactivate_at + timedelta(days=30),
                     sub_status="canceled",
                 ),
+                event_id="evt_i1_lifecycle_7",
+                occurred_at=reactivate_at + timedelta(days=1),
             )
             self._assert_surfaces_agree(Plan.FREE, MODE_UNAVAILABLE)

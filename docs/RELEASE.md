@@ -1,0 +1,87 @@
+# Release evidence and recovery
+
+How a merged revision becomes a Cloud Run release candidate, which checks run where, and how to recover. Confirmed release approvers (promotion and rollback): `@anaswaleedtahir` and `@zubayr-ahmad` (recorded 21 December 2026; verification contact `@zubayr-ahmad`, see [policy.json](../scripts/release/policy.json)). These checks do not deploy. The existing Cloud Build trigger can still promote automatically; confirm GCP IAM and trigger enforcement before relying on automated gates. Check contacts are for triage and confer no deployment authority on their own.
+
+## Which checks run where
+
+[scripts/release/policy.json](../scripts/release/policy.json) lists every check with its trigger, kind and owner. Offline tests in `scripts/release/test_release.py` enforce the separation below and run in `./scripts/verify --fast`.
+
+| Trigger | What runs | On failure |
+| --- | --- | --- |
+| Commit and push | prek hooks, `./scripts/verify` | Explain the rule and how to reproduce it. |
+| Pull request | `backend-verify` (offline, no secrets) | Block merge. |
+| Default branch | [Release candidate](../.github/workflows/release-candidate.yml) after `Verify` succeeds on a push to `main` | Hold promotion. |
+| Scheduled | [Scheduled checks](../.github/workflows/scheduled.yml): dependency advisories, live `/health/` | The named owner triages. Provider incidents are separate from code regressions. Never blocks a merge. |
+| Release | Image qualification, migration rehearsal from the previous release | Hold the release until verified or resolved by the release owner. |
+
+Scheduled live qualification policy (confirmed 21 December 2026): use existing approved test accounts where configured, with **no paid calls**. Currently no test-account variables or secrets are configured in GitHub Actions, so authenticated and sandbox checks remain disabled until configured:
+
+- `live-model-eval` (`@anaswaleedtahir`): disabled by release policy — no paid calls in scheduled qualification. Model wording never becomes a required assertion.
+- `live-billing-sandbox` (`@abdullahdotnet`): approved only for an existing configured Paddle sandbox test account with no paid calls; currently unconfigured in GitHub Actions.
+- `live-authenticated-smoke` (`@zubayr-ahmad`): approved for existing configured read-only test accounts with no paid calls; currently unconfigured in GitHub Actions.
+- `randomized-order` (`@zubayr-ahmad`): needs a reviewed order-randomizing pytest plugin.
+
+To enable one, record the inputs, set `enabled` to `true` in a reviewed PR, add its job to `scheduled.yml` with a timeout, and keep its credentials out of every pull request workflow. `python3 -B scripts/release/scheduled.py require <id>` exits 78 until all of that is true. `live-health` runs only when the repository variable `CLIP_LIVE_API_ORIGIN` is set to an origin listed in `policy.json` (currently `https://clipinsights-159611886407.europe-west1.run.app`). It sends at most three GET requests with a 10-second timeout.
+
+## Release evidence
+
+The release candidate workflow runs on the exact SHA of a successful `Verify` push run. It holds a read-only token and no deployment credentials.
+
+1. `gate.py gate` refuses the SHA unless it is the current tip of `origin/main` and the latest `backend-verify` run from GitHub Actions on that SHA completed successfully. A re-run that failed after a success holds the release. Missing, pending, skipped or same-named checks from another app also hold it.
+2. The image is built with `SOURCE_REVISION=<sha>`, which sets the `org.opencontainers.image.revision` label. The CockroachDB certificate download happens here, in release setup, and never in offline tests.
+3. `qualify_image.py` runs the image with `--network none` and checks the revision label, non-root user and entrypoint, installed packages against `uv export --frozen --no-dev`, a parseable certificate at `/app/root.crt`, the absence of `.env` files, and `manage.py check --deploy` under `DJANGO_ENV=production` with a fresh synthetic secret and an unresolvable database host.
+4. `./scripts/test-backend --rehearse-migrations` upgrades an empty database from the previous release commit in [previous_release.json](../scripts/release/previous_release.json) to the candidate, then checks that the previous release's models still read and write ([migration rehearsal](UPGRADE_REHEARSAL.md)).
+5. `gate.py evidence` writes `release-evidence.json`. It refuses mismatched SHAs, a failed or unidentified image, or a rehearsal that did not run on this commit from the previous release. The record holds the source SHA, required check run IDs, Python and uv pins, `uv.lock` and Dockerfile digests, contract tree digests, the image ID, the target and the previous known-good release.
+
+Download `release-evidence-<sha>` from the workflow run. Promote only an image whose ID matches `artifact.image_id`.
+
+## Production migrations
+
+Merging to `main` deploys automatically, and no step applies migrations. Since 22 December 2026 the Cloud Build trigger runs Build, Push, **Check migrations**, then Deploy. The check runs `python manage.py migrate --check --plan` from the new image, against production, in a read-only session. If a migration is unapplied or the database can't be reached, the build fails before Deploy and the current revision keeps serving. It never applies anything.
+
+A release approver applies additive migrations **before** merging:
+
+1. Check out the reviewed commit of the pull request, with a `.env` that points at production.
+2. Run `uv run python manage.py migrate --plan` and confirm that it lists only the expected migrations.
+3. Run `uv run python manage.py migrate <app> <migration>`, then merge.
+
+If the check stops a deploy, the build log lists the missing migrations. Apply them the same way, then rerun the build for the merged commit:
+
+```sh
+gcloud builds triggers run 8e0ed1b2-35c5-4d32-989d-8363865b1749 --region=global --sha=<merged-sha>
+```
+
+The step is stored in the trigger, not in this repository. Deploying by hand with `gcloud run` skips it.
+
+## Reproduce locally
+
+```sh
+python3 -B -m unittest discover -s scripts/release -p 'test_*.py'   # offline, no Docker or database
+python3 -B scripts/release/scheduled.py describe                      # owners and status
+python3 -B scripts/release/gate.py gate --sha <sha> --check-runs runs.json --out gate.json
+python3 -B scripts/release/qualify_image.py <image> --sha <sha> --lock-export lock.txt --out image.json
+```
+
+`runs.json` is the body of `gh api repos/Clip-Insights/backend/commits/<sha>/check-runs`. Fetch `origin/main` first.
+
+## Recovery drill
+
+Cloud Run keeps earlier revisions. Rolling back moves traffic. It does not revert migrations or data.
+
+```sh
+gcloud run revisions list --service clipinsights --region europe-west1          # read-only
+gcloud run services describe clipinsights --region europe-west1 --format='value(status.traffic)'
+# Only an approved release owner (@anaswaleedtahir or @zubayr-ahmad), after deciding the previous image is compatible with the current schema:
+gcloud run services update-traffic clipinsights --region europe-west1 --to-revisions <previous-revision>=100
+```
+
+After moving traffic, check `/health/`, then one existing read and one write with the controlled account once `live-authenticated-smoke` exists. Migrations in this repository are additive. If a migration is not, the release owner must confirm that the previous image can run against the new schema before releasing. Restore data only through a rehearsed, authorized CockroachDB procedure. None exists yet.
+
+Record each rehearsal here with the date, operator, revisions involved, commands run and the time to recover. **No rehearsal has been recorded.**
+
+## Open release risks
+
+- **Deployment path.** On 21 December 2026 the global Cloud Build trigger in project `clipinsights-502012` built, pushed and deployed on main independently of GitHub verification. Since 22 December it also refuses images with unapplied migrations, but it still does not wait for GitHub checks. Hold promotion until the host requires the verified SHA and qualified registry digest across automated and manual paths. The local image ID alone cannot establish what Cloud Run serves.
+- **Previous release.** Cloud Run served `clipinsights-00048-v2c` at `23e1895` with 100% traffic at observation. The baseline records its registry digest. Recheck traffic and schema compatibility before selecting a rollback target.
+- **Build inputs.** Python and uv versions are pinned. Base image tags and apt repositories can change. Always compare the final registry digest before routing traffic.
+- **Production settings.** An isolated local arm64 build passed the deployment check at ERROR level on 21 December 2026 with 39 warnings. Review the schema warnings and Django settings for HSTS, HTTPS redirects, session cookies and CSRF cookies with the service owner before release.

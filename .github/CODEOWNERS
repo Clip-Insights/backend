@@ -1,11 +1,18 @@
 # Verification mechanism and test isolation. Application code has no owners here.
 /.github/                 @zubayr-ahmad
 /scripts/                 @zubayr-ahmad
+/scripts/release/         @zubayr-ahmad @anaswaleedtahir
 /prek.toml                @zubayr-ahmad
 /.tool-versions           @zubayr-ahmad
 /.python-version          @zubayr-ahmad
 /.cockroach-image         @zubayr-ahmad
 /docs/VALIDATION.md       @zubayr-ahmad
+/docs/RELEASE.md          @zubayr-ahmad @anaswaleedtahir
+# Runbooks and L3 governance: release approvers review them.
+/AGENTS.md                @zubayr-ahmad @anaswaleedtahir
+/docs/OPERATIONS.md       @zubayr-ahmad @anaswaleedtahir
+/scripts/factory/governance.json @zubayr-ahmad @anaswaleedtahir
+/Dockerfile               @zubayr-ahmad
 # These keep tests away from the production database.
 /conftest.py              @zubayr-ahmad @anaswaleedtahir
 /core/isolation.py        @zubayr-ahmad @anaswaleedtahir

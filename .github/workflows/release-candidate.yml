@@ -1,0 +1,112 @@
+name: Release candidate
+
+# Prepares release evidence for a merged revision (plan L1). It never pushes an
+# image, deploys or changes Cloud Run, and it holds no deployment credentials.
+# Promotion stays manual: see docs/RELEASE.md.
+on:
+  workflow_run:
+    workflows: [Verify]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  checks: read
+
+concurrency:
+  group: release-candidate
+  cancel-in-progress: false
+
+jobs:
+  qualify:
+    name: Qualify Cloud Run image
+    # Only a successful Verify run triggered by a push to main, so the SHA is merged.
+    if: github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Checkout the verified revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Gate on default branch and required checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          OUT=$RUNNER_TEMP/release-evidence
+          echo "OUT=$OUT" >> "$GITHUB_ENV"
+          mkdir -p "$OUT"
+          MAIN_SHA=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)
+          test "$MAIN_SHA" = "$SHA"
+          git update-ref refs/release/main "$MAIN_SHA"
+          gh api --paginate "repos/$REPO/commits/$SHA/check-runs?per_page=100" --jq '.check_runs[]' |
+            jq -s '{total_count: length, check_runs: .}' > "$OUT/check-runs.json"
+          python3 -B scripts/release/gate.py gate --sha "$SHA" --ref refs/release/main \
+            --check-runs "$OUT/check-runs.json" --out "$OUT/gate.json"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: .tool-versions
+
+      - name: Export the locked production dependencies
+        run: |
+          uv python install "$(cat .python-version)"
+          uv tool install "prek==$(awk '$1 == "prek" { print $2 }' .tool-versions)"
+          uv export --frozen --no-dev --no-hashes --no-emit-project --no-header > "$OUT/lock-export.txt"
+
+      # The build downloads the CockroachDB certificate. That network access stays
+      # here, in release setup, and never in the offline test suite.
+      - name: Build the image from the verified revision
+        run: docker build --pull --build-arg "SOURCE_REVISION=$SHA" -t "clipinsights-release:$SHA" .
+
+      - name: Qualify the image offline
+        run: |
+          python3 -B scripts/release/qualify_image.py "clipinsights-release:$SHA" --sha "$SHA" \
+            --lock-export "$OUT/lock-export.txt" --out "$OUT/image.json"
+
+      - name: Rehearse migrations from the previous release
+        env:
+          CLIP_TEST_REPORT_DIR: ${{ runner.temp }}/release-evidence
+        run: |
+          CLIP_CONTRACT_BASE=$(jq -er .baseline.commit scripts/release/previous_release.json)
+          export CLIP_CONTRACT_BASE
+          git cat-file -e "$CLIP_CONTRACT_BASE^{commit}"
+          ./scripts/bootstrap --no-hooks
+          ./scripts/test-backend --rehearse-migrations
+
+      - name: Write release evidence
+        run: |
+          python3 -B scripts/release/gate.py evidence --gate "$OUT/gate.json" --image "$OUT/image.json" \
+            --rehearsal "$OUT/migration-rehearsal.json" --out "$OUT/release-evidence.json"
+
+      - name: Upload release evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-evidence-${{ github.event.workflow_run.head_sha }}
+          path: ${{ runner.temp }}/release-evidence/*.json
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Write job summary
+        if: always()
+        run: |
+          {
+            echo "### Release candidate"
+            echo "- **SHA:** \`$SHA\`"
+            echo "- **Result:** \`${{ job.status }}\`"
+            if [[ -f $OUT/release-evidence.json ]]; then
+              jq -r '"- **Image ID:** `\(.artifact.image_id)`\n- **Previous known good:** `\(.previous_known_good.commit)` (\(.previous_known_good.status))\n- **Open risks:** \(.open_risks | length)"' "$OUT/release-evidence.json"
+            else
+              echo "- **Promotion:** hold. Evidence is incomplete; read the failed step."
+            fi
+            echo "- **Release approvers:** $(jq -r '.release_approvers | map("@" + .) | join(", ")' scripts/release/policy.json)"
+            echo "- **Verification contact:** @$(jq -r .verification_contact scripts/release/policy.json)"
+          } >> "$GITHUB_STEP_SUMMARY"

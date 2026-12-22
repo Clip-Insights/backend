@@ -76,11 +76,21 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      - name: Upload migration rehearsal report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-migration-rehearsal
+          path: ${{ runner.temp }}/reports/migration-rehearsal.json
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Write job summary
         if: always()
         env:
           OUTCOME: ${{ steps.verify.outcome }}
           REPORT: ${{ runner.temp }}/reports/junit.xml
+          REHEARSAL: ${{ runner.temp }}/reports/migration-rehearsal.json
         run: |
           {
             echo "### backend-verify"
@@ -95,6 +105,9 @@ jobs:
           t, f, e, s = total("tests"), total("failures"), total("errors"), total("skipped")
           print(f"- **Tests:** {t} collected, {t - f - e - s} passed, {f} failed, {e} errors, {s} skipped")
           PY
+            fi
+            if [[ -f $REHEARSAL ]]; then
+              jq -r '"- **Migration rehearsal:** `\(.status)`, \(.candidate_migrations_applied) new since `\(.base_revision[:12])`"' "$REHEARSAL"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 

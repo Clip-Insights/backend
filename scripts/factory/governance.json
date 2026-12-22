@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "repository": "backend",
+  "github_repository": "Clip-Insights/backend",
+  "release_approvers": [
+    "anaswaleedtahir",
+    "zubayr-ahmad"
+  ],
+  "verification_contact": "zubayr-ahmad",
+  "required_check": "backend-verify",
+  "targets_status": "establish_after_first_two_weeks",
+  "flake_policy": {
+    "retry_until_green_allowed": false,
+    "preserve_first_attempt_failures": true,
+    "require_owner_repro_expiry_replacement": true
+  },
+  "critical_scenarios": {
+    "Tests never reach a non-loopback database or network": [
+      "core/test_isolation.py"
+    ],
+    "Quota and billing invariants (I1)": [
+      "tests/invariants/test_quota_billing.py",
+      "tests/invariants/test_quota_billing_i1.py",
+      "tests/invariants/test_paddle_event_order.py",
+      "tests/invariants/test_quota_soft_cap_i1.py",
+      "tests/invariants/test_quota_concurrency.py",
+      "tests/invariants/test_subscription_policy.py"
+    ],
+    "Per-user ownership and account deletion": [
+      "tests/invariants/test_ownership.py",
+      "tests/invariants/test_deletion_retries.py",
+      "account/test_deletion.py"
+    ],
+    "Chat stream wire format and usage accounting on both routes": [
+      "videos/test_chat_contract.py"
+    ],
+    "HTTP and OpenAPI compatibility with released clients": [
+      "tests/contracts/test_http_contracts.py",
+      "tests/contracts/test_openapi.py"
+    ],
+    "Expand/contract migrations upgrade from the previous release (I3)": [
+      "tests/test_migration_rehearsal.py",
+      "tests/invariants/test_schema_compatibility.py"
+    ],
+    "Vendor imports stay behind integrations/": [
+      "tests/architecture/test_boundaries.py"
+    ],
+    "Release gate refuses unverified SHAs and unqualified images": [
+      "scripts/release/test_release.py"
+    ],
+    "Paid-plan sync of notes and screenshots": [
+      "sync/tests.py"
+    ]
+  },
+  "active_exceptions": [
+    {
+      "id": "boundary-yt-dlp-transcribe",
+      "owner": "@anaswaleedtahir",
+      "reason": "videos/services/transcribe.py imports yt_dlp directly: YouTube audio download has no provider in integrations/ yet. Recorded in KNOWN_EXCEPTIONS in tests/architecture/test_boundaries.py.",
+      "issue": "Clip-Insights/backend#69 (R1 follow-up: extract yt_dlp media adapter)",
+      "expires": "2027-03-31",
+      "replacement_coverage": "tests/architecture/test_boundaries.py fails on any other vendor import, on a stale entry and once this entry expires."
+    },
+    {
+      "id": "registry-ga4-provider-skip",
+      "owner": "@zubayr-ahmad",
+      "reason": "integrations/test_registry.py skips importing integrations.analytics.ga4 because google-analytics-data is not a dependency in pyproject.toml. The skip ends by itself once the module can be imported.",
+      "issue": "Clip-Insights/backend#7 (move the Google service account credentials out of the repository before ga4 is re-enabled)",
+      "expires": "2027-03-31",
+      "replacement_coverage": "integrations/test_registry.py imports every other registered provider. Tests force ANALYTICS_PROVIDER=noop (core/isolation.py), and the skip reason is printed in every ./scripts/verify run."
+    }
+  ],
+  "intermittent_tests": [],
+  "escaped_incidents": [
+    {
+      "id": "embeddings-package-untracked",
+      "date": "2026-12-17",
+      "summary": "integrations/embeddings/ was never committed (.gitignore *embeddings*) and was excluded from gcloud uploads (.gcloudignore, 11 July 2026). Chat caught the retrieval error and silently answered from the first 4,000 transcript characters. Recorded in docs/VALIDATION.md.",
+      "regression_test": "integrations/test_embedding_providers.py::test_gemini_defaults_match_the_stored_production_key",
+      "detection_gap": "Chat still catches retrieval errors and falls back to a transcript slice, so a missing or misconfigured provider in a deployed image does not fail a request.",
+      "operational_detection": "Before deploying, compare EMBEDDING_PROVIDER, EMBEDDING_MODEL and EMBEDDING_DIMENSIONS in Cloud Run with the stored key models/gemini-embedding-001@768, and read the Cloud Run logs for retrieval errors after release (docs/OPERATIONS.md)."
+    }
+  ],
+  "runbooks": [
+    "README.md",
+    "AGENTS.md",
+    "docs/DEVELOPMENT.md",
+    "docs/VALIDATION.md",
+    "docs/RELEASE.md",
+    "docs/OPERATIONS.md",
+    "docs/UPGRADE_REHEARSAL.md",
+    "docs/I1_QUOTA_BILLING_INVARIANTS.md",
+    ".github/pull_request_template.md",
+    "scripts/factory/README.md"
+  ]
+}

@@ -105,6 +105,8 @@ class RehearsalResult:
     new_models_total: int = 0
     new_writes_ok: int = 0
     new_reads_ok: int = 0
+    # True only when this run started from an empty database and left no migration unapplied.
+    fresh_db_migrations_verified: bool = False
     duration_seconds: float = 0.0
     failures: list[RehearsalFailure] = field(default_factory=list)
 
@@ -832,6 +834,16 @@ def run_rehearsal(
 
     # (b) Compute base leaf targets and migrate the fresh DB to that prior schema.
     executor = MigrationExecutor(connection)
+    if executor.loader.applied_migrations:
+        result.failures.append(
+            RehearsalFailure(
+                phase="setup",
+                target=str(connection.settings_dict["NAME"]),
+                error="the rehearsal needs an empty database, but migrations are already applied",
+            )
+        )
+        result.duration_seconds = time.monotonic() - started
+        return result
     graph_deps = {
         key: {parent.key for parent in node.parents}
         for key, node in executor.loader.graph.node_map.items()
@@ -1068,5 +1080,8 @@ def run_rehearsal(
                 RehearsalFailure(phase="new read", target=label, error=_format_db_error(exc))
             )
 
+    executor = MigrationExecutor(connection)
+    unapplied = executor.migration_plan(executor.loader.graph.leaf_nodes())
+    result.fresh_db_migrations_verified = result.ok and not unapplied
     result.duration_seconds = time.monotonic() - started
     return result

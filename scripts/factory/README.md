@@ -21,7 +21,7 @@ Use a repository-relative test path without a line number. A reference to an exi
 2. Open **AI review** in Actions for the same PR head. Compare the base and description digest with the first report. Treat outdated, missing, skipped and **Unreviewed** results as missing evidence. A green workflow means the reporter ran. Read the findings and the assessment for each numbered criterion. A high-risk finding can increase review priority. A model response cannot lower the policy risk or override a failed check.
 3. Send reproducible failures back to the author. On each push or description edit, use the new reports. Before merging, check compatibility and recovery. Existing approval rules remain in force.
 
-Risk is high for changes to verification, deployments, contracts, dependencies, migrations, the sensitive paths in [policy.json](policy.json), unknown scope, or changes above 30 paths or 1,000 added and deleted lines. Both sides of a rename count. Small Markdown-only changes under `docs/` or to the top-level README or CONTRIBUTING file are low. Other changes are medium. These are starting thresholds. Confirm the actual effects, including sensitive behavior in unexpected paths.
+Risk is high for changes to verification, deployments, contracts, dependencies, migrations, the sensitive paths in [policy.json](policy.json), unknown scope, or changes above 30 paths or 1,000 added and deleted lines. Both sides of a rename count. When every path matches the repository’s `test_path` pattern, product path rules alone do not raise risk above medium. Shared rules and size limits still apply. Small Markdown-only changes under `docs/` or to the top-level README or CONTRIBUTING file are low. Other changes are medium. These are starting thresholds. Confirm the actual effects, including sensitive behavior in unexpected paths.
 
 ## Run locally
 
@@ -43,3 +43,7 @@ Enabling this sends the repository name, PR title, numbered criteria with eviden
 Only trusted default-branch code runs in the [pull_request_target](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) job. Do not check out the candidate, install its dependencies, read its artifacts or execute generated output there. Forks, drafts, missing configuration, more than 60 files, inputs over 48,000 bytes, missing patches, stale revisions, refusals and invalid outputs require manual review. Raw patches and API responses stay out of the reports.
 
 Keep this directory, the template and AI workflow in sync across the four repositories when changing shared behavior. Each repository owns its policy, verifier and tests. No sibling checkout is required.
+
+## Governance and weekly metrics
+
+[governance.json](governance.json) records the critical scenarios and their tests, active exceptions, intermittent tests, escaped incidents and the runbooks whose links must resolve. [metrics.py](metrics.py) validates it (`python3 -B scripts/factory/metrics.py validate`) pins the release approvers and the scenario inventory, and turns `gh api` workflow runs into the weekly review (`summarize`). Both are offline and use only the standard library. [test_metrics.py](test_metrics.py) runs with the other factory tests in `./scripts/verify` and in CI. See [docs/OPERATIONS.md](../../docs/OPERATIONS.md).

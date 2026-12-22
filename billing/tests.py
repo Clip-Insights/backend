@@ -1,4 +1,5 @@
 import json
+from uuid import uuid4
 from datetime import timedelta
 from io import StringIO
 
@@ -23,6 +24,10 @@ def sync_paddle():
 
 def make_user(email="user@test.com"):
     return User.objects.create_user(email=email, name="Test User", password="StrongPass1!")
+
+
+def apply_test_event(event_type, data):
+    return apply_subscription_event(event_type, data, event_id=str(uuid4()), occurred_at=now())
 
 
 def effective_plan(user):
@@ -78,7 +83,7 @@ class WebhookEventTests(TestCase):
         return data
 
     def test_subscription_created_grants_entitlement(self):
-        self.assertTrue(apply_subscription_event("subscription.created", self._event_data()))
+        self.assertTrue(apply_test_event("subscription.created", self._event_data()))
         self.assertEqual(effective_plan(self.user).slug, "pro")
         sub = Subscription.objects.get(user=self.user)
         self.assertEqual((sub.plan.slug, sub.status, sub.billing_cycle), ("pro", "active", "monthly"))
@@ -87,30 +92,32 @@ class WebhookEventTests(TestCase):
 
     def test_annual_price_maps_to_annual_cycle(self):
         data = self._event_data(items=[{"price": {"id": self.pro_map.paddle_price_id_annual}}])
-        apply_subscription_event("subscription.created", data)
+        apply_test_event("subscription.created", data)
         self.assertEqual(Subscription.objects.get(user=self.user).billing_cycle, "annual")
 
     def test_canceled_event_reverts_to_free(self):
-        apply_subscription_event("subscription.created", self._event_data())
-        apply_subscription_event("subscription.canceled", self._event_data(status="canceled"))
+        apply_test_event("subscription.created", self._event_data())
+        apply_test_event("subscription.canceled", self._event_data(status="canceled"))
         self.assertEqual(effective_plan(self.user).slug, "free")
         self.assertEqual(Subscription.objects.get(user=self.user).status, "canceled")
 
     def test_expired_entitlement_falls_back_to_free(self):
         past = (now() - timedelta(days=1)).isoformat()
-        apply_subscription_event(
+        apply_test_event(
             "subscription.updated", self._event_data(current_billing_period={"ends_at": past}))
         # expires_at = yesterday + 2 days grace = tomorrow -> still pro
         self.assertEqual(effective_plan(self.user).slug, "pro")
         UserPlan.objects.filter(user=self.user).update(expires_at=now() - timedelta(hours=1))
         self.assertEqual(effective_plan(self.user).slug, "free")
 
-    def test_unknown_user_or_price_is_skipped(self):
-        self.assertFalse(apply_subscription_event(
+    def test_unknown_user_is_skipped_and_unknown_price_grants_nothing(self):
+        self.assertFalse(apply_test_event(
             "subscription.created", self._event_data(custom_data={"user_id": None})))
-        self.assertFalse(apply_subscription_event(
+        # Recorded, so that a replay can apply it once the price is mapped.
+        self.assertTrue(apply_test_event(
             "subscription.created", self._event_data(items=[{"price": {"id": "pri_unknown"}}])))
         self.assertFalse(Subscription.objects.exists())
+        self.assertEqual(effective_plan(self.user).slug, "free")
 
 
 class BillingEndpointTests(TestCase):
@@ -162,6 +169,7 @@ class BillingEndpointTests(TestCase):
     def test_webhook_applies_subscription_event(self):
         mapping = PaddlePlanMap.objects.get(plan__slug="pro")
         payload = {
+            "event_id": "evt_wh", "occurred_at": now().isoformat(),
             "event_type": "subscription.created",
             "data": {
                 "id": "sub_wh", "status": "active", "customer_id": "ctm_wh",
@@ -187,7 +195,7 @@ class BillingEndpointTests(TestCase):
 
     def test_cancel_active_subscription_schedules_cancellation(self):
         mapping = PaddlePlanMap.objects.get(plan__slug="pro")
-        apply_subscription_event("subscription.created", {
+        apply_test_event("subscription.created", {
             "id": "sub_c", "status": "active", "customer_id": "ctm_c",
             "custom_data": {"user_id": str(self.user.id)},
             "items": [{"price": {"id": mapping.paddle_price_id_monthly}}],

@@ -7,7 +7,7 @@ Covers:
   DecimalField bounds, overrides) and FK dependency ordering with cycle breaking.
 
 The end-to-end rehearsal against CockroachDB runs as a verify step in
-scripts/isolation/start.py, not as a pytest test.
+scripts/isolation/start.py, not as a pytest test. Only its refusals are tested here.
 """
 from datetime import date, datetime, timezone
 from decimal import Decimal
@@ -27,6 +27,7 @@ from core.migration_rehearsal import (
     compute_third_party_base_leaves,
     generate_field_value,
     order_models,
+    run_rehearsal,
 )
 
 
@@ -309,3 +310,27 @@ def test_order_models_rejects_non_nullable_cycle():
     ]
     with pytest.raises(RehearsalCycleError, match="app.A"):
         order_models(["app.A", "app.B"], deps)
+
+
+# --------------------------------------------------------------------------- #
+# 5. Refusals: nothing is reported as verified unless the rehearsal ran
+# --------------------------------------------------------------------------- #
+@pytest.mark.django_db
+def test_rehearsal_refuses_a_database_that_is_not_fresh(tmp_path):
+    base = tmp_path / "base"
+    _write(base, "REVISION", "a" * 40)
+    result = run_rehearsal(base, tmp_path)
+    assert [failure.phase for failure in result.failures] == ["setup"]
+    assert "empty database" in result.failures[0].error
+    assert result.fresh_db_migrations_verified is False
+
+
+def test_rehearsal_of_an_edited_applied_migration_verifies_nothing(tmp_path):
+    base, candidate = tmp_path / "base", tmp_path / "candidate"
+    _write(base, "REVISION", "a" * 40)
+    _write(base, "account/migrations/0001_initial.py", "operations = []\n")
+    _write(candidate, "account/migrations/0001_initial.py", "operations = []  # edited\n")
+    result = run_rehearsal(base, candidate)
+    assert [failure.phase for failure in result.failures] == ["immutability"]
+    assert result.fresh_db_migrations_verified is False
+    assert result.candidate_migrations_applied == 0

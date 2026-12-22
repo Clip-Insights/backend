@@ -5,6 +5,7 @@ create databases, then runs pytest with a small allowlisted environment.
 Arguments are passed to pytest unchanged. A leading `--verify` runs Django's
 system checks, the migration drift check, migration rehearsal on a separate
 fresh database, and pytest, printing a summary of the pytest run.
+`--rehearse-migrations` runs only the migration rehearsal.
 `--export-openapi` instead writes the OpenAPI document to the /export mount.
 """
 import os
@@ -85,49 +86,46 @@ def summarize(junit: Path) -> None:
     )
 
 
-def _reset_rehearsal_database() -> None:
+def rehearse_migrations(env: dict[str, str]) -> int:
+    """Rehearse the candidate migrations on a fresh database and keep the report."""
     setup = sql(
         f"DROP DATABASE IF EXISTS {REHEARSAL_NAME} CASCADE; "
         f"CREATE DATABASE {REHEARSAL_NAME} OWNER {USER};"
     )
     if setup.returncode != 0:
         fail(f"could not create the rehearsal database:\n{setup.stderr}")
-
-
-def _drop_rehearsal_database() -> None:
-    sql(f"DROP DATABASE IF EXISTS {REHEARSAL_NAME} CASCADE;")
+    report = RUN_DIR / "migration-rehearsal.json"
+    try:
+        return subprocess.run(
+            [*MANAGE, "rehearse_migrations", "--base", "/suite/.contract-base", "--report", str(report), SETTINGS],
+            env={**env, "CLIP_TEST_DB_NAME": REHEARSAL_NAME},
+            cwd="/suite",
+        ).returncode
+    finally:
+        sql(f"DROP DATABASE IF EXISTS {REHEARSAL_NAME} CASCADE;")
+        if report.exists() and REPORT_DIR.is_dir():
+            shutil.copyfile(report, REPORT_DIR / report.name)
 
 
 def verify(argv: list[str], env: dict[str, str]) -> int:
     junit = RUN_DIR / "junit.xml"
-    rehearsal_env = {**env, "CLIP_TEST_DB_NAME": REHEARSAL_NAME}
+
+    def run(*command: str) -> int:
+        return subprocess.run(command, env=env, cwd="/suite").returncode
+
     steps = [
-        ("django check", [*MANAGE, "check", "--fail-level", "WARNING", SETTINGS], env),
-        ("makemigrations", [*MANAGE, "makemigrations", "--check", "--dry-run", SETTINGS], env),
-        (
-            "migration rehearsal",
-            [*MANAGE, "rehearse_migrations", "--base", "/suite/.contract-base", SETTINGS],
-            rehearsal_env,
-        ),
-        (
-            "pytest",
-            [
-                sys.executable, "-m", "pytest", "-p", "no:cacheprovider",
-                f"--junitxml={junit}", "--durations=10", "-rfEs", *argv,
-            ],
-            env,
-        ),
+        ("django check", lambda: run(*MANAGE, "check", "--fail-level", "WARNING", SETTINGS)),
+        ("makemigrations", lambda: run(*MANAGE, "makemigrations", "--check", "--dry-run", SETTINGS)),
+        ("migration rehearsal", lambda: rehearse_migrations(env)),
+        ("pytest", lambda: run(
+            sys.executable, "-m", "pytest", "-p", "no:cacheprovider",
+            f"--junitxml={junit}", "--durations=10", "-rfEs", *argv,
+        )),
     ]
-    for name, command, step_env in steps:
+    for name, step in steps:
         print(f"test-backend: running {name}", flush=True)
-        if name == "migration rehearsal":
-            _reset_rehearsal_database()
-        try:
-            # Any non-zero code fails the step, including pytest's 5 (no tests collected).
-            code = subprocess.run(command, env=step_env, cwd="/suite").returncode
-        finally:
-            if name == "migration rehearsal":
-                _drop_rehearsal_database()
+        # Any non-zero code fails the step, including pytest's 5 (no tests collected).
+        code = step()
         if name == "pytest":
             summarize(junit)
             if junit.exists() and REPORT_DIR.is_dir():
@@ -190,6 +188,8 @@ def main(argv: list[str]) -> int:
         )
         if argv[:1] == ["--verify"]:
             return verify(argv[1:], env)
+        if argv == ["--rehearse-migrations"]:
+            return 1 if rehearse_migrations(env) else 0
         if argv == ["--export-openapi"]:
             return export_openapi(env)
         result = subprocess.run(

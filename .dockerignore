@@ -1,0 +1,17 @@
+.git
+.github
+.venv
+**/__pycache__
+.pytest_cache
+**/.env
+**/.env.*
+**/*.env
+**/*credentials*
+**/client_secrets.json
+analytics/*.json
+**/*.pem
+**/*.key
+**/*.sqlite3
+logs
+media/userspace
+media/temp

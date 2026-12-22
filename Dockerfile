@@ -1,7 +1,7 @@
 # ============================================================
 # Stage 1: Application dependencies
 # ============================================================
-FROM python:3.13-slim AS app-deps
+FROM python:3.13.18-slim AS app-deps
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
@@ -14,11 +14,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Download CockroachDB certificate
-RUN curl --create-dirs -o /root/.postgresql/root.crt \
+RUN curl --fail --max-time 60 --create-dirs -o /root/.postgresql/root.crt \
     "https://cockroachlabs.cloud/clusters/8b06e7de-f0ef-468b-a189-5914654f3c10/cert"
 
 # Install uv
-RUN pip install --no-cache-dir uv
+RUN pip install --no-cache-dir uv==0.13.15
 
 WORKDIR /app
 
@@ -41,7 +41,12 @@ RUN python -m compileall -q /opt/venv || true
 # ============================================================
 # Stage 2: Final production image
 # ============================================================
-FROM python:3.13-slim AS production
+FROM python:3.13.18-slim AS production
+
+# The release workflow passes the verified Git SHA; scripts/release/qualify_image.py
+# refuses an image whose label does not match the revision it is qualifying.
+ARG SOURCE_REVISION=unknown
+LABEL org.opencontainers.image.revision=$SOURCE_REVISION
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
