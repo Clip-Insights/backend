@@ -59,7 +59,7 @@ A contract change is a cross-repository change. Update the contract here first, 
 - **The API contract is fixed.** Preserve request and response shapes. Old URL paths stay as aliases in `core/urls.py` (`/api/userspace/`, `/api/textutils/`).
 - **Integrations are swappable through env vars.** Add a provider under `integrations/<category>/` and register it in `integrations/registry.py`. Do not import vendors in views; `tests/architecture/test_boundaries.py` fails on a new vendor import outside `integrations/`.
 - **The Django ORM database is fixed** (CockroachDB or Postgres). Only the vector store layer is swappable.
-- **Migrations are additive (expand, then contract).** The previous release must run against the new schema. Never edit an applied migration.
+- **Schema migrations are backwards-compatible (I3).** The previous release must run against the new schema. Never edit or delete an applied migration. Add columns nullable or with `db_default`; drop or rename them through expand/contract (`SeparateDatabaseAndState` first, drop in a later change). `./scripts/verify` checks this against the base revision (`origin/main` merge base, or `CLIP_CONTRACT_BASE` in CI).
 - **Usage is recorded once, after success.** A provider error or a disconnect before completion is not charged (I1).
 - **Minimal diff.** No plugin frameworks and no new dependencies unless necessary. Reuse existing patterns.
 - **App labels are preserved.** `files` uses `label="userspace"` and `videos` uses `label="textutils"` for migration history.

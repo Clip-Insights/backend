@@ -2,11 +2,10 @@
 
 Starts an in-memory CockroachDB on loopback, creates a test user that may only
 create databases, then runs pytest with a small allowlisted environment.
-Arguments are passed to pytest unchanged. A leading `--verify` first runs
-Django's system checks, the migration drift check, pytest on a fresh database,
-and the I3 migration upgrade rehearsal gate (full baseline->candidate replay
-when migrations changed or forced, or explicit no-migration evidence otherwise).
-`--upgrade-rehearsal [--force]` runs the upgrade rehearsal gate directly.
+Arguments are passed to pytest unchanged. A leading `--verify` runs Django's
+system checks, the migration drift check, migration rehearsal on a separate
+fresh database, pytest with a summary of the run, and the upgrade rehearsal
+gate. `--upgrade-rehearsal [--force]` runs that gate directly.
 `--export-openapi` instead writes the OpenAPI document to the /export mount.
 """
 import json
@@ -31,7 +30,8 @@ UPGRADE_PLAN = Path("/suite/.upgrade-base/plan.json")
 MANAGE = [sys.executable, "manage.py"]
 SETTINGS = "--settings=core.settings_test"
 HOST, PORT, HTTP_PORT = "127.0.0.1", "26257", "8080"
-USER, NAME, UPGRADE_DB_NAME = "clip_test", "clipinsights", "clipinsights_upgrade"
+USER, NAME = "clip_test", "clipinsights"
+REHEARSAL_NAME, UPGRADE_DB_NAME = "clip_rehearsal", "clipinsights_upgrade"
 READY_DEADLINE_SECONDS = 60
 
 
@@ -90,6 +90,19 @@ def summarize(junit: Path) -> None:
         f"test-backend: {collected} collected, {collected - failed - errors - skipped} passed, "
         f"{failed} failed, {errors} errors, {skipped} skipped, {duration:.1f}s"
     )
+
+
+def _reset_rehearsal_database() -> None:
+    setup = sql(
+        f"DROP DATABASE IF EXISTS {REHEARSAL_NAME} CASCADE; "
+        f"CREATE DATABASE {REHEARSAL_NAME} OWNER {USER};"
+    )
+    if setup.returncode != 0:
+        fail(f"could not create the rehearsal database:\n{setup.stderr}")
+
+
+def _drop_rehearsal_database() -> None:
+    sql(f"DROP DATABASE IF EXISTS {REHEARSAL_NAME} CASCADE;")
 
 
 def _copy_upgrade_report(report_path: Path) -> None:
@@ -202,18 +215,34 @@ def upgrade_rehearsal(env: dict[str, str]) -> int:
 
 def verify(argv: list[str], env: dict[str, str]) -> int:
     junit = RUN_DIR / "junit.xml"
+    rehearsal_env = {**env, "CLIP_TEST_DB_NAME": REHEARSAL_NAME}
     steps = [
-        ("django check", [*MANAGE, "check", "--fail-level", "WARNING", SETTINGS]),
-        ("makemigrations", [*MANAGE, "makemigrations", "--check", "--dry-run", SETTINGS]),
-        ("pytest", [
-            sys.executable, "-m", "pytest", "-p", "no:cacheprovider",
-            f"--junitxml={junit}", "--durations=10", "-rfEs", *argv,
-        ]),
+        ("django check", [*MANAGE, "check", "--fail-level", "WARNING", SETTINGS], env),
+        ("makemigrations", [*MANAGE, "makemigrations", "--check", "--dry-run", SETTINGS], env),
+        (
+            "migration rehearsal",
+            [*MANAGE, "rehearse_migrations", "--base", "/suite/.contract-base", SETTINGS],
+            rehearsal_env,
+        ),
+        (
+            "pytest",
+            [
+                sys.executable, "-m", "pytest", "-p", "no:cacheprovider",
+                f"--junitxml={junit}", "--durations=10", "-rfEs", *argv,
+            ],
+            env,
+        ),
     ]
-    for name, command in steps:
+    for name, command, step_env in steps:
         print(f"test-backend: running {name}", flush=True)
-        # Any non-zero code fails the step, including pytest's 5 (no tests collected).
-        code = subprocess.run(command, env=env, cwd="/suite").returncode
+        if name == "migration rehearsal":
+            _reset_rehearsal_database()
+        try:
+            # Any non-zero code fails the step, including pytest's 5 (no tests collected).
+            code = subprocess.run(command, env=step_env, cwd="/suite").returncode
+        finally:
+            if name == "migration rehearsal":
+                _drop_rehearsal_database()
         if name == "pytest":
             summarize(junit)
             if junit.exists() and REPORT_DIR.is_dir():
