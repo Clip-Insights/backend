@@ -10,9 +10,10 @@ steps:
     name: gcr.io/cloud-builders/docker
     args: [push, "$_AR_HOSTNAME/$_AR_PROJECT_ID/$_AR_REPOSITORY/$REPO_NAME/$_SERVICE_NAME:$COMMIT_SHA"]
 
+  # Runs in the image being released because the cloud-sdk image has no python3.
   - id: Wait for GitHub checks
-    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
-    entrypoint: python3
+    name: "$_AR_HOSTNAME/$_AR_PROJECT_ID/$_AR_REPOSITORY/$REPO_NAME/$_SERVICE_NAME:$COMMIT_SHA"
+    entrypoint: python
     args: [-B, scripts/release/deploy_gate.py, --sha, $COMMIT_SHA]
 
   # Runs the image being released. The session is read-only: it never migrates.
