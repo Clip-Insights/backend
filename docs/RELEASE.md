@@ -35,6 +35,24 @@ The release candidate workflow runs on the exact SHA of a successful `Verify` pu
 
 Download `release-evidence-<sha>` from the workflow run. Promote only an image whose ID matches `artifact.image_id`.
 
+## Production migrations
+
+Merging to `main` deploys automatically, and no step applies migrations. Since 22 December 2026 the Cloud Build trigger runs Build, Push, **Check migrations**, then Deploy. The check runs `python manage.py migrate --check --plan` from the new image, against production, in a read-only session. If a migration is unapplied or the database can't be reached, the build fails before Deploy and the current revision keeps serving. It never applies anything.
+
+A release approver applies additive migrations **before** merging:
+
+1. Check out the reviewed commit of the pull request, with a `.env` that points at production.
+2. Run `uv run python manage.py migrate --plan` and confirm that it lists only the expected migrations.
+3. Run `uv run python manage.py migrate <app> <migration>`, then merge.
+
+If the check stops a deploy, the build log lists the missing migrations. Apply them the same way, then rerun the build for the merged commit:
+
+```sh
+gcloud builds triggers run 8e0ed1b2-35c5-4d32-989d-8363865b1749 --region=global --sha=<merged-sha>
+```
+
+The step is stored in the trigger, not in this repository. Deploying by hand with `gcloud run` skips it.
+
 ## Reproduce locally
 
 ```sh
@@ -63,7 +81,7 @@ Record each rehearsal here with the date, operator, revisions involved, commands
 
 ## Open release risks
 
-- **Deployment path.** On 21 December 2026 the global Cloud Build trigger in project `clipinsights-502012` built, pushed and deployed on main independently of GitHub verification. Hold promotion until the host requires the verified SHA and qualified registry digest across automated and manual paths. The local image ID alone cannot establish what Cloud Run serves.
+- **Deployment path.** On 21 December 2026 the global Cloud Build trigger in project `clipinsights-502012` built, pushed and deployed on main independently of GitHub verification. Since 22 December it also refuses images with unapplied migrations, but it still does not wait for GitHub checks. Hold promotion until the host requires the verified SHA and qualified registry digest across automated and manual paths. The local image ID alone cannot establish what Cloud Run serves.
 - **Previous release.** Cloud Run served `clipinsights-00048-v2c` at `23e1895` with 100% traffic at observation. The baseline records its registry digest. Recheck traffic and schema compatibility before selecting a rollback target.
 - **Build inputs.** Python and uv versions are pinned. Base image tags and apt repositories can change. Always compare the final registry digest before routing traffic.
 - **Production settings.** An isolated local arm64 build passed the deployment check at ERROR level on 21 December 2026 with 39 warnings. Review the schema warnings and Django settings for HSTS, HTTPS redirects, session cookies and CSRF cookies with the service owner before release.
