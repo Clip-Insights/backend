@@ -7,8 +7,9 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 import metrics
 import review
@@ -16,6 +17,15 @@ import review
 ROOT = Path(__file__).resolve().parents[2]
 TODAY = date(2027, 1, 15)
 RUNBOOK_TEXT = "# Doc\n\n[Home](README.md)\n"
+SCENARIO = "Interrupted chat keeps partial text"
+
+
+def setUpModule():
+    """Pin an inventory for the throwaway repository too."""
+    pinned = {**getattr(metrics, "CRITICAL_SCENARIOS", {}), "example": (SCENARIO,)}
+    patch = mock.patch.object(metrics, "CRITICAL_SCENARIOS", pinned, create=True)
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
 
 
 def governance():
@@ -24,13 +34,15 @@ def governance():
         "repository": "example",
         "github_repository": "Clip-Insights/example",
         "release_approvers": ["anaswaleedtahir", "zubayr-ahmad"],
+        "verification_contact": "zubayr-ahmad",
+        "required_check": "example-verify",
         "targets_status": "establish_after_first_two_weeks",
         "flake_policy": {
             "retry_until_green_allowed": False,
             "preserve_first_attempt_failures": True,
             "require_owner_repro_expiry_replacement": True,
         },
-        "critical_scenarios": {"Interrupted chat keeps partial text": ["tests/test_chat.py"]},
+        "critical_scenarios": {SCENARIO: ["tests/test_chat.py"]},
         "active_exceptions": [
             {
                 "id": "boundary",
@@ -51,7 +63,7 @@ def governance():
             }
         ],
         "escaped_incidents": [
-            {"id": "inc-1", "date": "2027-01-02", "summary": "Lost partial text", "regression_test": "tests/test_chat.py"}
+            {"id": "inc-1", "date": "2027-01-02", "summary": "Lost partial text", "regression_test": "tests/test_chat.py::test_stream"}
         ],
         "runbooks": [*metrics.REQUIRED_RUNBOOKS, "docs/RELEASE.md"],
     }
@@ -65,7 +77,10 @@ class Repo:
         self.root = Path(self.dir.name)
         for doc in (*metrics.REQUIRED_RUNBOOKS, "docs/RELEASE.md"):
             self.write(doc, RUNBOOK_TEXT if doc == "README.md" else "# Doc\n\n[Home](/README.md)\n")
-        self.write("tests/test_chat.py", "def test_stream(): pass\n")
+        self.write(
+            "tests/test_chat.py",
+            "def test_stream(): pass\n\n\nclass ChatTests:\n    def test_partial(self): pass\n\n    def helper(self): pass\n",
+        )
 
     def write(self, path, text):
         target = self.root / path
@@ -99,7 +114,7 @@ class GovernanceTests(unittest.TestCase):
         record = governance()
         record["critical_scenarios"]["Sync"] = ["tests/test_missing.py"]
         self.assertProblem(record, r"Critical scenario 'Sync' test 'tests/test_missing.py' does not exist")
-        record["critical_scenarios"] = {"Escape": ["../outside.py"]}
+        record["critical_scenarios"] = {SCENARIO: ["../outside.py"]}
         self.assertProblem(record, r"'../outside.py' does not exist")
         record["critical_scenarios"] = {}
         self.assertProblem(record, r"critical_scenarios must map")
@@ -127,7 +142,7 @@ class GovernanceTests(unittest.TestCase):
             self.assertProblem(record, rf"intermittent_tests .* needs a non-empty {field}")
         record = governance()
         record["intermittent_tests"][0]["test"] = "tests/test_gone.py::test_x"
-        self.assertProblem(record, r"test 'tests/test_gone.py' does not exist")
+        self.assertProblem(record, r"test 'tests/test_gone.py::test_x' does not exist")
         self.assertProblem(governance(), r"intermittent_tests .* expired on 2027-02-01", date(2027, 2, 2))
 
     def test_retry_until_green_and_dropping_first_failures_are_forbidden(self):
@@ -171,8 +186,8 @@ class GovernanceTests(unittest.TestCase):
         record["escaped_incidents"][0]["date"] = "not-a-date"
         self.assertProblem(record, r"date must be YYYY-MM-DD")
         record = governance()
-        record["escaped_incidents"][0]["regression_test"] = "tests/test_gone.py"
-        self.assertProblem(record, r"regression_test 'tests/test_gone.py' does not exist")
+        record["escaped_incidents"][0]["regression_test"] = "tests/test_gone.py::test_x"
+        self.assertProblem(record, r"regression_test 'tests/test_gone.py::test_x' does not exist")
         del record["escaped_incidents"][0]["regression_test"]
         self.assertProblem(record, r"needs a regression_test, or a detection_gap")
         record["escaped_incidents"][0].update(detection_gap="Timing", operational_detection="Cloud Run logs")
@@ -187,6 +202,125 @@ class GovernanceTests(unittest.TestCase):
         record = governance()
         record["targets_status"] = "established"
         self.assertProblem(record, r"Established targets")
+
+    def test_release_approvers_are_pinned(self):
+        for approvers in (
+            ["someone-else"],
+            ["anaswaleedtahir"],
+            ["anaswaleedtahir", "zubayr-ahmad", "someone-else"],
+            "anaswaleedtahir",
+            [True, "zubayr-ahmad"],
+            None,
+        ):
+            record = governance()
+            record["release_approvers"] = approvers
+            self.assertProblem(record, r"release_approvers must be exactly anaswaleedtahir, zubayr-ahmad")
+        record = governance()
+        record["verification_contact"] = "someone-else"
+        self.assertProblem(record, r"verification_contact must be one of the release approvers")
+
+    def test_the_scenario_inventory_is_pinned(self):
+        record = governance()
+        record["critical_scenarios"] = {"Everything": ["tests/test_chat.py"]}
+        self.assertProblem(record, rf"critical_scenarios must include '{SCENARIO}'")
+        record["critical_scenarios"][SCENARIO] = ["tests/test_chat.py"]
+        self.assertEqual(self.repo.validate(record), [])  # a repository may add more
+        for repository in ("unknown", ["example"], None):
+            record = governance()
+            record["repository"] = repository
+            self.assertProblem(record, r"repository must be one of .*example")
+        record = governance()
+        record["github_repository"] = "Clip-Insights/other"
+        self.assertProblem(record, r"github_repository must be Clip-Insights/example")
+
+    def test_scenarios_need_files_that_contain_tests(self):
+        self.repo.write("tests/test_empty.py", '"""def test_in_text(): pass"""\n# def test_comment(): pass\ndef helper(): pass\n')
+        self.repo.write("tests/test_broken.py", "def test_x(:\n")
+        self.repo.write("src/empty.test.ts", "// it('is commented out', () => {})\nit.skip('later', () => {});\nit.todo('x');\n")
+        self.repo.write("src/helper.ts", "it('is not collected', () => {});\n")
+        for path in ("README.md", "tests", "tests/test_empty.py", "tests/test_broken.py", "src/empty.test.ts", "src/helper.ts"):
+            record = governance()
+            record["critical_scenarios"][SCENARIO] = ["tests/test_chat.py", path]
+            self.assertProblem(record, rf"'{path}' (does not exist|is not a test file|contains no test)")
+        for value in ([True], [{}], [""], "tests/test_chat.py", [["tests/test_chat.py"]]):
+            record = governance()
+            record["critical_scenarios"][SCENARIO] = value
+            self.assertProblem(record, rf"Critical scenario '{SCENARIO}'")
+
+    def test_named_tests_must_exist(self):
+        self.repo.write(
+            "e2e/panel.spec.ts",
+            "// test('old name', async () => {});\nconst site = 'https://a.test/*';\n"
+            "test('opens the panel', async () => {});\ntest.describe('group', () => {});\n"
+            "it.each([\n  [1, 2],\n])('adds %i', () => {});\n/* */\n",
+        )
+        named = lambda test: {**governance(), "escaped_incidents": [{**governance()["escaped_incidents"][0], "regression_test": test}]}
+        for good in (
+            "tests/test_chat.py::test_stream",
+            "tests/test_chat.py::test_stream[case-1]",
+            "tests/test_chat.py::ChatTests::test_partial",
+            'e2e/panel.spec.ts -g "opens the panel"',
+            "e2e/panel.spec.ts::adds %i",
+        ):
+            self.assertEqual(self.repo.validate(named(good)), [], good)
+        for bad in (
+            "README.md::test_stream",
+            "tests/test_chat.py::test_gone",
+            "tests/test_chat.py::test_partial",
+            "tests/test_chat.py::ChatTests",
+            "tests/test_chat.py::ChatTests::helper",
+            'e2e/panel.spec.ts -g "old name"',
+            'e2e/panel.spec.ts -g "group"',
+            'e2e/panel.spec.ts -g "opens"',
+        ):
+            self.assertProblem(named(bad), r"escaped_incidents 'inc-1' regression_test .*(is not a test file|has no test named)")
+        for unnamed in ("tests/test_chat.py", "tests/test_chat.py::", "e2e/panel.spec.ts -g"):
+            self.assertProblem(named(unnamed), r"regression_test .* must name a test")
+        record = governance()
+        record["intermittent_tests"][0]["test"] = "tests/test_chat.py"
+        self.assertProblem(record, r"intermittent_tests .* must name a test")
+
+    def test_exceptions_have_a_maximum_length(self):
+        for field, days in (("active_exceptions", 120), ("intermittent_tests", 30)):
+            record = governance()
+            record[field][0]["expires"] = (TODAY + timedelta(days=days)).isoformat()
+            self.assertEqual(self.repo.validate(record), [])
+            for expires in ((TODAY + timedelta(days=days + 1)).isoformat(), "2036-01-01"):
+                record[field][0]["expires"] = expires
+                self.assertProblem(record, rf"{field} .* expires more than {days} days ahead")
+
+    def test_field_types_are_enforced(self):
+        for value in (True, False, 1, None, [], {}, ["tests/test_chat.py::test_stream"], ""):
+            record = governance()
+            record["escaped_incidents"][0]["regression_test"] = value
+            self.assertProblem(record, r"escaped_incidents 'inc-1' regression_test must be text")
+        for field in ("detection_gap", "operational_detection"):
+            record = governance()
+            record["escaped_incidents"][0][field] = True
+            self.assertProblem(record, rf"{field} must be text")
+        for field, value, message in (
+            ("owner", "someone", r"owner must be a GitHub login with '@'"),
+            ("owner", True, r"needs a non-empty owner"),
+            ("issue", "later", r"issue must start with owner/repository#number or a GitHub URL"),
+            ("id", 7, r"needs a non-empty id"),
+            ("expires", 20270115, r"needs a non-empty expires"),
+        ):
+            record = governance()
+            record["active_exceptions"][0][field] = value
+            self.assertProblem(record, message)
+        for change, message in (
+            ({"schema_version": True}, "schema_version must be 1"),
+            ({"schema_version": 1.0}, "schema_version must be 1"),
+            ({"required_check": True}, "required_check must name"),
+            ({"targets_status": ["established"]}, "targets_status must be one of"),
+            ({"runbooks": [*governance()["runbooks"], True]}, "Runbook True does not exist"),
+            ({"escaped_incidents": None}, "escaped_incidents must be a list"),
+        ):
+            self.assertProblem({**governance(), **change}, message)
+        record = governance()
+        record["escaped_incidents"][0]["date"] = "2027-01-16"
+        self.assertProblem(record, r"date 2027-01-16 is in the future")
+        self.assertEqual(metrics.validate([], self.repo.root, TODAY), ["The governance record must be an object."])
 
     def test_cli_exit_codes(self):
         path = self.repo.root / "governance.json"
@@ -208,7 +342,6 @@ class RepositoryRecordTests(unittest.TestCase):
         today = datetime.now(timezone.utc).date()
         self.assertEqual(metrics.validate(record, ROOT, today), [])
         self.assertEqual(record["repository"], review.POLICY["repository"])
-        self.assertEqual(record["release_approvers"], ["anaswaleedtahir", "zubayr-ahmad"])
         self.assertEqual(record["intermittent_tests"], [])
 
     def test_pr_template_review_checklist_is_unchecked_and_supplies_no_evidence(self):

@@ -10,17 +10,64 @@ See docs/OPERATIONS.md for the weekly review and how to fetch the inputs with `g
 """
 
 import argparse
+import ast
 import json
 import math
 import re
 import statistics
 import sys
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[2]
 GOVERNANCE = Path(__file__).with_name("governance.json")
+# Pinned here, so that a change to governance.json alone cannot replace who approves a release
+# or drop a critical scenario. This file is identical in all four repositories.
+RELEASE_APPROVERS = ("anaswaleedtahir", "zubayr-ahmad")
+CRITICAL_SCENARIOS = {
+    "backend": (
+        "Tests never reach a non-loopback database or network",
+        "Quota and billing invariants (I1)",
+        "Per-user ownership and account deletion",
+        "Chat stream wire format and usage accounting on both routes",
+        "HTTP and OpenAPI compatibility with released clients",
+        "Expand/contract migrations upgrade from the previous release (I3)",
+        "Vendor imports stay behind integrations/",
+        "Release gate refuses unverified SHAs and unqualified images",
+        "Paid-plan sync of notes and screenshots",
+    ),
+    "web-app": (
+        "Email and Google sign-in, 401 refresh, legacy token migration, auth guards, and password recovery",
+        "Pro annual handoff preservation, explicit checkout confirmation, duplicate-checkout protection, and paused/past-due billing alignment",
+        "File and folder CRUD, keyboard retry on failed delete, sidebar counts, storage usage, and AI allowance display",
+        "Pinned backend HTTP contracts, service-layer HTTP isolation, and production build environment guards",
+        "Real-browser Playwright verification of sign-in, library, error recovery, and layout against the built SPA",
+        "Offline release qualification, sync-vercel promotion gate, read-only live probe classification, and factory governance",
+    ),
+    "main-site": (
+        "Anonymous plan and billing catalog validation, fallback on unavailable catalogs, and Pro annual dashboard handoff compatibility",
+        "Velite content schema parsing, article metadata, and frontmatter validation",
+        "Canonical URLs, legacy WordPress and policy redirects, and public site origin configuration",
+        "Pure lib/ helpers stay free of runtime imports from #site/content, .velite, lib/content-index, and next/*",
+        "Offline release qualification, read-only live probe classification, and factory governance",
+    ),
+    "chrome-extension": (
+        "Interrupted chat preserves partial text and reconciles usage",
+        "Chat and HTTP responses match the pinned backend contracts",
+        "Storage frame refuses ports that fail the nonce handshake",
+        "Panel writes reach ClipInsightsDB in the extension origin",
+        "Legacy YouTubeNotesDatabase migration stays compatible",
+        "Outbox settles only when updatedAt still matches and never loses pending edits",
+        "Retention never deletes pending, error or synced records",
+        "Tokens stay out of page-readable storage and expire safely",
+        "Plan limits and rolling usage windows",
+        "Packaged manifest keeps MV3 and the exact permissions",
+        "Release gate refuses unverified SHAs and unqualified archives",
+    ),
+}
+# How far ahead `expires` may be. Renewing needs a reviewed change each time.
+MAX_DAYS = {"active_exceptions": 120, "intermittent_tests": 30}
 TARGETS_STATUSES = ("establish_after_first_two_weeks", "established")
 REQUIRED_RUNBOOKS = (
     "README.md",
@@ -34,6 +81,12 @@ REQUIRED_RELEASE_RUNBOOKS = ("docs/RELEASE.md", "docs/RELEASE_AND_RECOVERY.md")
 EXCEPTION_FIELDS = ("id", "owner", "reason", "issue", "expires", "replacement_coverage")
 INTERMITTENT_FIELDS = ("test", "owner", "repro", "expires", "replacement_coverage")
 INCIDENT_FIELDS = ("id", "date", "summary")
+OWNER = re.compile(r"@[A-Za-z0-9][A-Za-z0-9-]*")
+ISSUE = re.compile(r"[\w.-]+/[\w.-]+#\d+|https://github\.com/\S")
+PYTHON_TEST_FILE = re.compile(r"(test_\w+|\w+_test|tests)\.py")
+JS_TEST_FILE = re.compile(r".+\.(test|spec)\.[cm]?[jt]sx?")
+JS_COMMENT = re.compile(r"^\s*(?://[^\n]*|/\*.*?\*/)", re.M | re.S)
+JS_TEST = re.compile(r"\b(?:it|test)(?:\.(?!skip|todo|fixme|describe)\w+)*\s*[(`]")
 FAILED = ("failure", "timed_out")
 # [text](target) and ![alt](target), optionally followed by a "title".
 INLINE_LINK = re.compile(r"!?\[(?:[^\]\\]|\\.)*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
@@ -59,16 +112,71 @@ def _inside(root, relative):
     return target
 
 
-def _test_file(test):
-    """`path/to/test_x.py::Case::name` and `e2e/a.spec.ts -g "name"` both name a file first."""
-    return test.split("::", 1)[0].split(" ", 1)[0]
+def _is_text(value):
+    return isinstance(value, str) and bool(value.strip())
 
 
-def _check_records(records, label, fields, today, root, errors, test_field=None):
+def _split_test(reference):
+    """`path/test_x.py::Case::name` and `e2e/a.spec.ts -g "name"` give the file and the test name."""
+    path, separator, name = reference.partition("::")
+    if separator:
+        return path, name
+    match = re.fullmatch(r"""(\S+)\s+-g\s+(["'])(.+)\2""", reference)
+    return (match[1], match[3]) if match else (reference.split(" ", 1)[0], "")
+
+
+def _python_tests(source):
+    """`test_x` and `Case::test_x` for every test function in the file."""
+    functions = (ast.FunctionDef, ast.AsyncFunctionDef)
+    names = set()
+    for node in ast.parse(source).body:
+        if isinstance(node, functions):
+            names.add(node.name)
+        elif isinstance(node, ast.ClassDef):
+            names.update(f"{node.name}::{item.name}" for item in node.body if isinstance(item, functions))
+    return {name for name in names if name.rpartition("::")[2].startswith("test")}
+
+
+def _test_problem(root, reference, needs_name):
+    """Why `reference` is not a test of this repository, or None if it is one."""
+    if not _is_text(reference):
+        return "must be text naming a test."
+    path, name = _split_test(reference.strip())
+    if needs_name and not name:
+        return f"{reference!r} must name a test in the file: path::test_name, or path -g \"title\"."
+    target = _inside(root, path)
+    if target is None or not target.is_file():
+        return f"{reference!r} does not exist."
+    source = target.read_text(encoding="utf-8", errors="replace")
+    if PYTHON_TEST_FILE.fullmatch(target.name):
+        try:
+            tests = _python_tests(source)
+        except (SyntaxError, ValueError):
+            tests = set()
+        found = name.split("[", 1)[0] in tests
+    elif JS_TEST_FILE.fullmatch(target.name):
+        source = JS_COMMENT.sub("", source)
+        tests = JS_TEST.search(source)
+        # The title follows `it(` or `test(`, or the table of `it.each([...])(`.
+        title = rf"""(?:\b(?:it|test)(?:\.(?!describe)\w+)*|\))\s*\(\s*(["'`]){re.escape(name)}\1"""
+        found = re.search(title, source)
+    else:
+        return f"{reference!r} is not a test file."
+    if not tests:
+        return f"{reference!r} contains no test."
+    if name and not found:
+        return f"{path!r} has no test named {name!r}."
+    return None
+
+
+def _check_records(records, label, fields, today, errors):
+    """Check the fields every record of a list needs. Return the records that are objects, with their names."""
     if not isinstance(records, list):
         errors.append(f"{label} must be a list.")
-        return
-    seen = set()
+        return []
+    checked, seen, latest = [], set(), None
+    if label in MAX_DAYS:
+        latest = today + timedelta(days=MAX_DAYS[label])
     for index, record in enumerate(records):
         name = f"{label}[{index}]"
         if not isinstance(record, dict):
@@ -76,32 +184,33 @@ def _check_records(records, label, fields, today, root, errors, test_field=None)
             continue
         key = record.get("id") or record.get("test")
         name = f"{label} {key!r}" if isinstance(key, str) and key else name
+        checked.append((name, record))
         for field in fields:
-            value = record.get(field)
-            if not isinstance(value, str) or not value.strip():
+            if not _is_text(record.get(field)):
                 errors.append(f"{name} needs a non-empty {field}.")
-        if isinstance(key, str) and key:
+        if _is_text(key):
             if key in seen:
                 errors.append(f"{name} is listed twice.")
             seen.add(key)
-        if "expires" in fields and isinstance(record.get("expires"), str):
+        if "owner" in fields and _is_text(record.get("owner")) and not OWNER.fullmatch(record["owner"]):
+            errors.append(f"{name} owner must be a GitHub login with '@'.")
+        if "issue" in fields and _is_text(record.get("issue")) and not ISSUE.match(record["issue"]):
+            errors.append(f"{name} issue must start with owner/repository#number or a GitHub URL.")
+        for field in ("expires", "date"):
+            if field not in fields or not _is_text(record.get(field)):
+                continue
             try:
-                expires = _parse_date(record["expires"])
+                value = _parse_date(record[field])
             except ValueError:
-                errors.append(f"{name} expires must be YYYY-MM-DD, got {record['expires']!r}.")
-            else:
-                if expires < today:
-                    errors.append(f"{name} expired on {expires.isoformat()}. Renew it in review or remove it.")
-        if "date" in fields and isinstance(record.get("date"), str) and record["date"].strip():
-            try:
-                _parse_date(record["date"])
-            except ValueError:
-                errors.append(f"{name} date must be YYYY-MM-DD, got {record['date']!r}.")
-        if test_field and isinstance(record.get(test_field), str) and record[test_field].strip():
-            path = _test_file(record[test_field].strip())
-            target = _inside(root, path)
-            if target is None or not target.is_file():
-                errors.append(f"{name} {test_field} {path!r} does not exist.")
+                errors.append(f"{name} {field} must be YYYY-MM-DD, got {record[field]!r}.")
+                continue
+            if field == "date" and value > today:
+                errors.append(f"{name} date {value.isoformat()} is in the future.")
+            elif field == "expires" and value < today:
+                errors.append(f"{name} expired on {value.isoformat()}. Renew it in review or remove it.")
+            elif field == "expires" and latest and value > latest:
+                errors.append(f"{name} expires more than {MAX_DAYS[label]} days ahead. The latest date is {latest.isoformat()}.")
+    return checked
 
 
 def strip_code(text):
@@ -147,19 +256,29 @@ def broken_links(root, doc, github=None):
 
 def validate(governance, root, today):
     """Return a list of problems. An empty list means the governance record is valid."""
+    if not isinstance(governance, dict):
+        return ["The governance record must be an object."]
     errors = []
     root = root.resolve()
-    if governance.get("schema_version") != 1:
+    version = governance.get("schema_version")
+    if type(version) is not int or version != 1:
         errors.append("schema_version must be 1.")
-    if not isinstance(governance.get("repository"), str) or not governance["repository"]:
-        errors.append("repository must name this repository.")
+    repository = governance.get("repository")
+    if not isinstance(repository, str) or repository not in CRITICAL_SCENARIOS:
+        errors.append(f"repository must be one of {', '.join(CRITICAL_SCENARIOS)}.")
+        repository = None
     github = governance.get("github_repository")
     if not isinstance(github, str) or not re.fullmatch(r"[\w.-]+/[\w.-]+", github):
         errors.append("github_repository must be owner/name, for example Clip-Insights/backend.")
         github = None
-    approvers = governance.get("release_approvers")
-    if not isinstance(approvers, list) or not approvers or not all(isinstance(a, str) and a and not a.startswith("@") for a in approvers):
-        errors.append("release_approvers must list GitHub logins without '@'.")
+    elif repository and github != f"Clip-Insights/{repository}":
+        errors.append(f"github_repository must be Clip-Insights/{repository}.")
+    if governance.get("release_approvers") != list(RELEASE_APPROVERS):
+        errors.append(f"release_approvers must be exactly {', '.join(RELEASE_APPROVERS)}.")
+    if governance.get("verification_contact") not in RELEASE_APPROVERS:
+        errors.append("verification_contact must be one of the release approvers.")
+    if not _is_text(governance.get("required_check")):
+        errors.append("required_check must name the check that protects main.")
     status = governance.get("targets_status")
     if status not in TARGETS_STATUSES:
         errors.append(f"targets_status must be one of {', '.join(TARGETS_STATUSES)}.")
@@ -180,27 +299,37 @@ def validate(governance, root, today):
     scenarios = governance.get("critical_scenarios")
     if not isinstance(scenarios, dict) or not scenarios:
         errors.append("critical_scenarios must map at least one scenario to its tests.")
-    else:
-        for scenario, paths in scenarios.items():
-            if not isinstance(paths, list) or not paths:
-                errors.append(f"Critical scenario {scenario!r} needs at least one test path.")
-                continue
-            for path in paths:
-                target = _inside(root, path) if isinstance(path, str) and path else None
-                if target is None or not target.is_file():
-                    errors.append(f"Critical scenario {scenario!r} test {path!r} does not exist.")
-
-    _check_records(governance.get("active_exceptions"), "active_exceptions", EXCEPTION_FIELDS, today, root, errors)
-    _check_records(governance.get("intermittent_tests"), "intermittent_tests", INTERMITTENT_FIELDS, today, root, errors, test_field="test")
-
-    incidents = governance.get("escaped_incidents")
-    _check_records(incidents, "escaped_incidents", INCIDENT_FIELDS, today, root, errors, test_field="regression_test")
-    for record in incidents if isinstance(incidents, list) else []:
-        if not isinstance(record, dict) or record.get("regression_test"):
+        scenarios = {}
+    for scenario in CRITICAL_SCENARIOS.get(repository, ()):
+        if scenario not in scenarios:
+            errors.append(f"critical_scenarios must include {scenario!r}, which scripts/factory/metrics.py pins.")
+    for scenario, tests in scenarios.items():
+        if not isinstance(tests, list) or not tests:
+            errors.append(f"Critical scenario {scenario!r} needs at least one test path.")
             continue
-        if not all(isinstance(record.get(k), str) and record[k].strip() for k in ("detection_gap", "operational_detection")):
+        for test in tests:
+            problem = _test_problem(root, test, needs_name=False)
+            if problem:
+                errors.append(f"Critical scenario {scenario!r} test {problem}")
+
+    _check_records(governance.get("active_exceptions"), "active_exceptions", EXCEPTION_FIELDS, today, errors)
+    for name, record in _check_records(governance.get("intermittent_tests"), "intermittent_tests", INTERMITTENT_FIELDS, today, errors):
+        problem = _test_problem(root, record.get("test"), needs_name=True)
+        if problem:
+            errors.append(f"{name} test {problem}")
+
+    for name, record in _check_records(governance.get("escaped_incidents"), "escaped_incidents", INCIDENT_FIELDS, today, errors):
+        gap_fields = ("detection_gap", "operational_detection")
+        for field in gap_fields:
+            if field in record and not _is_text(record[field]):
+                errors.append(f"{name} {field} must be text.")
+        if "regression_test" in record:
+            problem = _test_problem(root, record["regression_test"], needs_name=True)
+            if problem:
+                errors.append(f"{name} regression_test {problem}")
+        elif not all(_is_text(record.get(field)) for field in gap_fields):
             errors.append(
-                f"escaped_incidents {record.get('id')!r} needs a regression_test, or a detection_gap "
+                f"{name} needs a regression_test, or a detection_gap "
                 "and the operational_detection that would catch it again."
             )
 

@@ -21,12 +21,16 @@ python3 -B -m unittest discover -s scripts/factory -p 'test_*.py'  # runs in ./s
 `validate` exits 1 and lists every problem when:
 
 - the flake policy allows retry-until-green or drops first-attempt failures;
-- a critical scenario points at a test file that does not exist;
-- an active exception or intermittent test lacks an owner, issue or reproduction, expiry or replacement coverage, or has expired;
-- an escaped incident has neither an existing regression test nor a recorded detection gap with its operational signal;
+- the release approvers differ from the two pinned in `metrics.py`, or a critical scenario pinned there is missing;
+- a critical scenario points at a file that does not exist, is not a test file or contains no test;
+- an active exception or intermittent test lacks an owner, issue or reproduction, expiry or replacement coverage, has expired, or expires more than 120 days ahead (30 for an intermittent test);
+- a named test (`path::test_name`, or `path -g "title"`) does not exist in its file;
+- an escaped incident has neither an existing, named regression test nor a recorded detection gap with its operational signal;
 - a runbook is missing, or a relative Markdown link in one of them does not resolve to a file in this repository.
 
 The factory unit tests validate the real record, so an expired exception fails `./scripts/verify` on the day after it expires. Renew it in a reviewed PR with a new date and a reason, or remove the exception.
+
+`metrics.py` is the same file in all four repositories. Changing an approver, a pinned scenario or a limit means changing it in each of them.
 
 ## Weekly rollout metrics review
 
