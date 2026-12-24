@@ -56,10 +56,10 @@ from plans.throttling import SharedStructuredThrottleMixin
 from utils.db import run_in_atomic_with_retry
 from .deletion import delete_account, ensure_no_active_subscription, reauthenticate
 from .tokens import (
-    SessionRefreshToken,
-    check_password_readonly,
+    PasswordRejected,
+    get_tokens_for_user,
     issue_token_pair_for_locked_user,
-    revalidate_password_for_locked_user,
+    issue_token_pair_for_password,
     revoke_session_refresh_tokens,
 )
 from django.utils.http import urlsafe_base64_decode
@@ -70,14 +70,6 @@ from django.utils.translation import gettext_lazy as _
 logger = logging.getLogger(__name__)
 
 User = get_user_model()
-
-
-def get_tokens_for_user(user):
-    refresh = SessionRefreshToken.for_user(user)
-    return {
-        'refresh': str(refresh),
-        'access': str(refresh.access_token),
-    }
 
 
 class UserRegistrationView(APIView):
@@ -157,50 +149,27 @@ class UserLoginView(APIView):
         email = serializer.validated_data["email"]
         password = serializer.validated_data["password"]
 
+        def admit(locked_user):
+            if locked_user.is_active and locked_user.is_verified:
+                return True
+            if settings.ENVIRONMENT == "production":
+                return False
+            locked_user.is_active = True
+            locked_user.is_verified = True
+            locked_user.save(update_fields=["is_active", "is_verified", "updated_at"])
+            return True
+
         user = User.objects.filter(email=email).only("id", "password").first()
-        if user is None:
+        try:
+            if user is None:
+                raise PasswordRejected
+            _user, token_pair = issue_token_pair_for_password(user, password, admit=admit)
+        except PasswordRejected:
             return Response(
                 {"errors": {"non_field_errors": ["Invalid Email or Password"]}},
                 status=status.HTTP_401_UNAUTHORIZED,
             )
-
-        matched, needs_upgrade = check_password_readonly(password, user.password)
-        if not matched:
-            return Response(
-                {"errors": {"non_field_errors": ["Invalid Email or Password"]}},
-                status=status.HTTP_401_UNAUTHORIZED,
-            )
-
-        user_pk = user.pk
-        prechecked_hash = user.password
-
-        def _issue_locked():
-            locked_user = User.objects.select_for_update().filter(pk=user_pk).first()
-            if locked_user is None or not revalidate_password_for_locked_user(
-                locked_user,
-                password,
-                verified_hash=prechecked_hash,
-                needs_upgrade=needs_upgrade,
-            ):
-                return "unauthorized", None
-
-            if not locked_user.is_active or not locked_user.is_verified:
-                if settings.ENVIRONMENT != "production":
-                    locked_user.is_active = True
-                    locked_user.is_verified = True
-                    locked_user.save(update_fields=["is_active", "is_verified", "updated_at"])
-                else:
-                    return "unverified", None
-
-            return "ok", issue_token_pair_for_locked_user(locked_user)
-
-        outcome, token_pair = run_in_atomic_with_retry(_issue_locked)
-        if outcome == "unauthorized":
-            return Response(
-                {"errors": {"non_field_errors": ["Invalid Email or Password"]}},
-                status=status.HTTP_401_UNAUTHORIZED,
-            )
-        if outcome == "unverified":
+        if token_pair is None:
             return Response(
                 {
                     "errors": {
@@ -464,7 +433,7 @@ class EmailVerificationView(APIView):
                 locked_user.is_verified = True
                 locked_user.is_active = True
                 locked_user.save(update_fields=["is_verified", "is_active", "updated_at"])
-                return "ok", issue_token_pair_for_locked_user(locked_user, touch_user=False)
+                return "ok", get_tokens_for_user(locked_user)
 
             outcome, token_pair = run_in_atomic_with_retry(_verify_and_issue)
             if outcome == "not_found":

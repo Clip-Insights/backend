@@ -19,9 +19,10 @@ from utils.db import run_in_atomic_with_retry
 from .deletion import verify_recent_google_reauth
 from .tokens import (
     SESSION_ID_CLAIM,
+    PasswordRejected,
     SessionRefreshToken,
     check_password_readonly,
-    revalidate_password_for_locked_user,
+    issue_token_pair_for_password,
     revoke_user_refresh_tokens,
     touch_user_for_token_coordination,
 )
@@ -281,69 +282,38 @@ class EmailVerificationResponseSerializer(serializers.Serializer):
 
 
 class CoordinatedTokenObtainPairSerializer(simplejwt_serializers.TokenObtainPairSerializer):
-    """Serialize password-based token issuance against concurrent password change/reset.
+    """simplejwt's password login, issuing tokens through `issue_token_pair_for_password`.
 
-    Runs a read-only password pre-check outside the transaction to reject invalid
-    credentials without locking `account_user`, then locks the user row inside a
-    retryable atomic transaction, re-validates the password and active rule
-    against the current locked row on every attempt, mints session-tagged tokens,
-    and touches the row for CockroachDB MVCC coordination.
+    Every refusal is the same `no_active_account` error, and an unknown email
+    costs one password hash like a known one.
     """
 
     token_class = SessionRefreshToken
 
     def validate(self, attrs):
         jwt_settings = simplejwt_serializers.api_settings
-        username = attrs[self.username_field]
         password = attrs["password"]
 
-        candidate = User.objects.filter(**{self.username_field: username}).first()
-        if candidate is None:
-            User().set_password(password)
-            raise AuthenticationFailed(
-                self.error_messages["no_active_account"],
-                "no_active_account",
-            )
-
-        matched, needs_upgrade = check_password_readonly(password, candidate.password)
-        if not matched or not jwt_settings.USER_AUTHENTICATION_RULE(candidate):
-            raise AuthenticationFailed(
-                self.error_messages["no_active_account"],
-                "no_active_account",
-            )
-
-        candidate_pk = candidate.pk
-        prechecked_hash = candidate.password
-
-        def _issue_locked():
-            locked_user = User.objects.select_for_update().filter(pk=candidate_pk).first()
-            if locked_user is None or not jwt_settings.USER_AUTHENTICATION_RULE(locked_user):
-                raise AuthenticationFailed(
-                    self.error_messages["no_active_account"],
-                    "no_active_account",
-                )
-            if not revalidate_password_for_locked_user(
-                locked_user,
-                password,
-                verified_hash=prechecked_hash,
-                needs_upgrade=needs_upgrade,
-            ):
-                raise AuthenticationFailed(
-                    self.error_messages["no_active_account"],
-                    "no_active_account",
-                )
-
-            refresh = self.get_token(locked_user)
-            data = {
-                "refresh": str(refresh),
-                "access": str(refresh.access_token),
-            }
+        def admit(locked_user):
+            if not jwt_settings.USER_AUTHENTICATION_RULE(locked_user):
+                return False
             if jwt_settings.UPDATE_LAST_LOGIN:
                 update_last_login(None, locked_user)
-            touch_user_for_token_coordination(locked_user.pk)
-            return locked_user, data
+            return True
 
-        self.user, data = run_in_atomic_with_retry(_issue_locked)
+        candidate = User.objects.filter(**{self.username_field: attrs[self.username_field]}).first()
+        data = None
+        if candidate is None:
+            User().set_password(password)
+        else:
+            try:
+                self.user, data = issue_token_pair_for_password(
+                    candidate, password, precheck=jwt_settings.USER_AUTHENTICATION_RULE, admit=admit
+                )
+            except PasswordRejected:
+                pass
+        if data is None:
+            raise AuthenticationFailed(self.error_messages["no_active_account"], "no_active_account")
         return data
 
 

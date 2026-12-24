@@ -1,7 +1,9 @@
 """Refresh token revocation, session tracking, and expired security-state housekeeping."""
 import base64
+from collections.abc import Callable
 from datetime import timedelta
 import json
+from typing import Any
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import check_password as django_check_password
@@ -110,15 +112,64 @@ def touch_user_for_token_coordination(user_id) -> None:
     get_user_model().objects.filter(pk=user_id).update(is_active=F("is_active"))
 
 
-def issue_token_pair_for_locked_user(user, *, touch_user: bool = True) -> dict[str, str]:
-    """Mint a session-tagged refresh/access pair for a `User` already locked in a transaction."""
+def get_tokens_for_user(user) -> dict[str, str]:
+    """Mint a session-tagged refresh/access pair."""
     refresh = SessionRefreshToken.for_user(user)
-    if touch_user:
-        touch_user_for_token_coordination(user.pk)
     return {
         "refresh": str(refresh),
         "access": str(refresh.access_token),
     }
+
+
+def issue_token_pair_for_locked_user(user) -> dict[str, str]:
+    """Mint a token pair for a `User` locked in this transaction, coordinated with revocation."""
+    tokens = get_tokens_for_user(user)
+    touch_user_for_token_coordination(user.pk)
+    return tokens
+
+
+class PasswordRejected(Exception):
+    """The password does not match the account, or the account is gone."""
+
+
+def issue_token_pair_for_password(
+    candidate,
+    raw_password: str,
+    *,
+    admit: Callable[[Any], bool],
+    precheck: Callable[[Any], bool] | None = None,
+) -> tuple[Any, dict[str, str] | None]:
+    """Exchange a password for tokens, safely against a concurrent password change, reset or deletion.
+
+    The password is hashed against `candidate` outside any lock, so wrong
+    credentials never lock `account_user`. Each transaction attempt then checks
+    the locked row again before minting.
+
+    The eligibility rules belong to the caller. `precheck` sees `candidate`
+    after hashing, so a refusal takes as long as a wrong password. `admit` sees
+    the locked row and may update it. When it returns False the tokens are None,
+    and a hash upgrade still commits.
+
+    Returns the locked user and the tokens. Raises `PasswordRejected`.
+    """
+    matched, needs_upgrade = check_password_readonly(raw_password, candidate.password)
+    if not matched or (precheck is not None and not precheck(candidate)):
+        raise PasswordRejected
+
+    def _issue_locked() -> tuple[Any, dict[str, str] | None]:
+        locked_user = get_user_model().objects.select_for_update().filter(pk=candidate.pk).first()
+        if locked_user is None or not revalidate_password_for_locked_user(
+            locked_user,
+            raw_password,
+            verified_hash=candidate.password,
+            needs_upgrade=needs_upgrade,
+        ):
+            raise PasswordRejected
+        if not admit(locked_user):
+            return locked_user, None
+        return locked_user, issue_token_pair_for_locked_user(locked_user)
+
+    return run_in_atomic_with_retry(_issue_locked)
 
 
 def _bulk_blacklist_token_ids(token_ids: list[int]) -> None:
