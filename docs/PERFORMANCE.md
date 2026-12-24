@@ -17,15 +17,12 @@ import numbers by roughly 3-10x because startup CPU is throttled).
    every API call paid the ~1-2 s TLS handshake. Django's psycopg pool is
    shared across threads. The health check costs one empty round trip per
    request (connection checkout), far less than a handshake.
-2. **Lazy `yt_dlp` import** (`videos/services/transcribe.py`) — ~200 ms of
-   import work removed from every cold start; only the dormant Whisper
-   transcription service pays it when invoked.
-3. **Bytecode precompiled at build** (`Dockerfile` `compileall`) — with
+2. **Bytecode precompiled at build** (`Dockerfile` `compileall`) — with
    `PYTHONDONTWRITEBYTECODE=1` every cold start was re-compiling every module;
    now the image ships `.pyc` files.
-4. **Plan lookups cached in-process for 60 s** (`plans/services.py`) — every
+3. **Plan lookups cached in-process for 60 s** (`plans/services.py`) — every
    gated endpoint was fetching the Plan row per request.
-5. **`--lifespan off`** in `entrypoint.sh` — skips uvicorn's lifespan probe.
+4. **`--lifespan off`** in `entrypoint.sh` — skips uvicorn's lifespan probe.
 
 ## Cloud Run settings (not code — set on the service)
 

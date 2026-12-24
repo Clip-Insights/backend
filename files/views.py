@@ -45,7 +45,6 @@ from .utils import storage_key_from_path as _storage_key_from_path
 
 logger = logging.getLogger(__name__)
 NIL_UUID = uuid.UUID(int=0)
-# Storage and database errors stay in the logs; clients get no internal details.
 UPLOAD_FAILED_MESSAGE = "Upload failed. Please try again."
 
 

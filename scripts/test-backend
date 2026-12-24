@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Only dependency metadata enters the build. The source snapshot is mounted at runtime.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 engine=${CONTAINER_ENGINE:-docker}
@@ -29,7 +28,6 @@ if [[ ( ${1:-} == --verify || ${1:-} == --rehearse-migrations ) && -n ${CLIP_TES
     echo 'CLIP_TEST_REPORT_DIR must be outside the repository.' >&2
     exit 2
   fi
-  # A run that stops early must not leave an earlier report behind.
   rm -f "$report_dir/junit.xml" "$report_dir/migration-rehearsal.json"
 fi
 tmp=$(mktemp -d)
@@ -40,8 +38,6 @@ cleanup() {
   local dir
   for dir in "$tmp" ${report_tmp:+"$report_tmp"} ${export_tmp:+"$export_tmp"}; do
     rm -rf "$dir" 2>/dev/null && continue
-    # A rootful engine (Docker in CI) leaves root-owned bytecode, logs and reports
-    # in the mounted copy. Empty it from inside a container, then remove it.
     "$engine" run --rm --pull=never --network none -v "$dir:/clean:Z" --entrypoint sh \
       "${image:-}" -c 'rm -rf /clean/* /clean/.[!.]* /clean/..?*' >/dev/null 2>&1 || true
     rm -rf "$dir" || echo "test-backend: could not remove $dir" >&2
@@ -58,16 +54,8 @@ if [[ ${1:-} == --prepare ]]; then
   exit
 fi
 "$engine" image inspect "$image" >/dev/null 2>&1 || { echo 'Run ./scripts/test-backend --prepare first.' >&2; exit 2; }
-# Include edited and new test modules, and versioned contract fixtures.
-# Exclude local settings, analytics keys and Git metadata.
 git ls-files --cached --others --exclude-standard -z -- '*.py' '*.html' pyproject.toml contracts |
   tar --null -T - -cf - | tar -xf - -C "$tmp"
-# API compatibility baselines (tests/contracts/test_openapi.py) and prior
-# migration files (core/migration_rehearsal.py) come from the base revision,
-# never from the files under test, so a PR cannot rewrite the release or
-# migration history it is checked against. CI sets CLIP_CONTRACT_BASE; locally
-# it is the merge base with origin/main. Without a base, the checks fail and
-# say why.
 base=${CLIP_CONTRACT_BASE:-$(git merge-base HEAD origin/main 2>/dev/null || true)}
 mkdir -p "$tmp/.contract-base"
 if [[ -n $base ]] && git cat-file -e "$base^{commit}" 2>/dev/null; then
@@ -85,8 +73,6 @@ if [[ -n $base ]] && git cat-file -e "$base^{commit}" 2>/dev/null; then
     git archive "$base" -- "${migration_files[@]}" | tar -xf - -C "$tmp/.contract-base"
   fi
 fi
-# The rehearsal report names the tested commit, so release evidence cannot reuse
-# a report from another revision or from edited files.
 candidate=$(git rev-parse HEAD 2>/dev/null || echo unknown)
 [[ -z $(git status --porcelain --untracked-files=all 2>/dev/null || echo unknown) ]] || candidate+=-dirty
 echo "$candidate" > "$tmp/.contract-base/CANDIDATE"
@@ -96,7 +82,6 @@ if [[ ${1:-} == --export-openapi ]]; then
   mounts+=(-v "$export_tmp:/export:Z")
 fi
 if [[ -n $report_dir ]]; then
-  # A directory of our own is mounted, so the caller's directory is never relabelled.
   report_tmp=$(mktemp -d)
   mounts+=(-v "$report_tmp:/report:Z")
 fi

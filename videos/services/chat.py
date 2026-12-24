@@ -8,17 +8,11 @@ from videos.services.chunking import chunk_text
 
 logger = logging.getLogger(__name__)
 
-# How many recent messages of history to carry into the prompt.
 CHAT_MEMORY_WINDOW = 3
-# How many transcript chunks to retrieve and feed the model per question.
 RETRIEVAL_K = 3
-# Below this length the "transcript" is almost certainly an error sentinel
-# (e.g. "Transcript not available"), so don't embed/store it.
 MIN_TRANSCRIPT_CHARS = 40
-# Bounded fallback context used only when retrieval itself fails.
 FALLBACK_CONTEXT_CHARS = 4000
 
-# SSE terminal frames shared with clients (contracts/chat/v1/).
 CHAT_DONE_FRAME = "data: [DONE]\n\n"
 CHAT_ERROR_FRAME = "data: Error: Something went wrong\n\n"
 CHAT_ACCOUNTING_ERROR_FRAME = "data: Error: Could not record usage\n\n"

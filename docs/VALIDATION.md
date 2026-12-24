@@ -37,7 +37,7 @@ Several layers keep tests away from any other database:
 | pytest selects `core.settings_test`, which disables dotenv and replaces `DATABASES` with the loopback node | `pyproject.toml`, `core/settings_test.py` |
 | Whatever settings module is chosen (an exported `DJANGO_SETTINGS_MODULE`, `--ds` or an IDE), `core/settings.py` refuses to load under pytest unless the launcher's one-time token matches and loopback is the only network interface | `core/settings.py`, `core/isolation.py` |
 | `manage.py test` always uses the test settings and rejects `--settings` | `manage.py` |
-| Offline providers are forced. OAuth and transcription get test doubles that refuse every call, and a socket guard rejects connections to anything but loopback | `core/isolation.py`, `core/doubles.py`, `conftest.py` |
+| Offline providers are forced. The OAuth test double refuses every call, and a socket guard rejects connections to anything but loopback | `core/isolation.py`, `core/doubles.py`, `conftest.py` |
 | Registry singletons, the plan cache and Django's cache (throttle counters) are reset around every test | `conftest.py` |
 
 `core/test_isolation.py` tests the guards. The pure guard tests also run without Django: `uv run pytest -p no:django --noconftest core/test_isolation.py`. Inside the container, two more tests start fresh interpreters on a copy of the code. That copy has a fake `.env` and a synthetic disallowed host, and a spy records every DNS lookup, socket and psycopg connection.

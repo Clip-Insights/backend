@@ -26,8 +26,6 @@ from integrations import registry
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# Every runtime dependency in pyproject.toml must be explicitly classified here so
-# a newly added vendor SDK cannot slip past the boundary scan unreviewed.
 FRAMEWORK_DEPENDENCIES = frozenset({
     "django",
     "django-cockroachdb",
@@ -40,8 +38,6 @@ FRAMEWORK_DEPENDENCIES = frozenset({
     "uvicorn",
 })
 
-# Maps each vendor / raw HTTP dependency in pyproject.toml to the top-level Python
-# import names that only root integrations/ may import.
 VENDOR_DEPENDENCIES: dict[str, tuple[str, ...]] = {
     "boto3": ("boto3", "botocore"),
     "google-auth": ("google",),
@@ -56,12 +52,10 @@ VENDOR_DEPENDENCIES: dict[str, tuple[str, ...]] = {
     "yt-dlp": ("yt_dlp",),
 }
 
-# Vendor SDKs and raw HTTP clients that only root integrations/ may import.
 VENDOR_SDKS = frozenset(
     {"httpx"} | {mod for mods in VENDOR_DEPENDENCIES.values() for mod in mods}
 )
 
-# Top-level directories that are not production Django apps.
 NON_APP_TOP_LEVEL_DIRS = frozenset({
     "contracts",
     "docs",
@@ -71,19 +65,7 @@ NON_APP_TOP_LEVEL_DIRS = frozenset({
     "__pycache__",
 })
 
-# Existing violations that need a larger change than this guardrail. Keyed by
-# (path, vendor module). Each has a reason, owner, cleanup note, issue and expiry:
-# a new entry needs review, an entry whose import is gone fails (delete it),
-# and an expired entry fails.
-KNOWN_EXCEPTIONS = {
-    ("videos/services/transcribe.py", "yt_dlp"): {
-        "reason": "YouTube audio download has no provider in integrations/ yet.",
-        "owner": "@anaswaleedtahir",
-        "cleanup": "Move yt_dlp_download behind integrations/transcription or a new media provider.",
-        "issue": "Clip-Insights/backend#69 (R1 follow-up: extract yt_dlp media adapter)",
-        "expires": date(2027, 3, 31),
-    },
-}
+KNOWN_EXCEPTIONS = {}
 TEST_FILE_PATTERNS = ("tests.py", "test_*.py", "*_test.py")
 EXCLUDED_NESTED_DIRS = frozenset({"migrations", "__pycache__"})
 _DEP_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+")
@@ -280,7 +262,6 @@ class VendorImportRuleTests(SimpleTestCase):
         expired = violations({"videos/x.py": source}, exceptions, date(2027, 1, 2))
         self.assertEqual(len(expired), 1)
         self.assertIn("expired", expired[0])
-        # the exception covers that file and module only: the other file violates, the entry is stale
         self.assertEqual(len(violations({"videos/y.py": source}, exceptions, date(2026, 1, 1))), 2)
 
     def test_stale_exception_fails(self):
@@ -324,7 +305,6 @@ class ProviderNameCheckTests(SimpleTestCase):
         with mock.patch.dict(os.environ, environment):
             for name in unset:
                 os.environ.pop(name, None)
-            # Fails the test if any client were built.
             with mock.patch.object(registry, "_import_class", side_effect=AssertionError("built a client")):
                 return core_checks.check_provider_names(None)
 
@@ -340,7 +320,6 @@ class ProviderNameCheckTests(SimpleTestCase):
         self.assertEqual({error.id for error in errors}, {"core.E001"})
         self.assertIn("LLM_PROVIDER='gpt-nine'", messages)
         self.assertIn("STORAGE_PROVIDER='floppy'", messages)
-        # private storage falls back to STORAGE_PROVIDER, so it is reported too
         self.assertIn("PRIVATE_STORAGE_PROVIDER='floppy'", messages)
 
     def test_provider_names_are_case_insensitive_like_the_registry(self):

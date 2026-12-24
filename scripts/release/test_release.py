@@ -125,7 +125,6 @@ class GateTests(RepoCase):
         for message, payload in cases.items():
             with self.subTest(message), self.assertRaisesRegex(gate.GateError, re.escape(message)):
                 self.gate(b, payload)
-        # A same-named check from another app is not the required check.
         with self.assertRaisesRegex(gate.GateError, "has no run"):
             self.gate(b, runs(run("backend-verify", b, app="some-other-app")))
 
@@ -211,7 +210,6 @@ class EvidenceTests(RepoCase):
         self.assertEqual(record["live_qualification_policy"],
                          "existing_approved_test_accounts_where_configured_no_paid_calls")
         self.assertTrue(all(v.startswith("sha256:") for v in record["contracts"].values()))
-        # The previous release is recorded but not attested, which stays visible.
         self.assertEqual(len(record["open_risks"]), 1)
 
     def test_contract_digest_reads_the_commit_not_the_working_tree(self):
@@ -299,7 +297,6 @@ exit "${ENGINE_EXIT:-0}"
         (self.source / "scripts/test-backend").chmod(0o755)
         sh(self.source, "add", "-A")
         sh(self.source, "commit", "-qm", "launcher")
-        # What actions/checkout gives a workflow by default: one commit, no main history.
         sh(root, "clone", "-q", "--depth=1", f"file://{self.source}", str(self.clone))
         sh(self.clone, "update-ref", "-d", "refs/remotes/origin/main")
 
@@ -375,7 +372,6 @@ class QualifyImageTests(unittest.TestCase):
                 self.assertIn("never", call)
         deploy = engine.calls[-1]
         self.assertIn("DJANGO_ENV=production", deploy)
-        # The production check uses a fresh synthetic secret, never a stored one.
         keys = {arg for arg in deploy if arg.startswith("SECRET_KEY=")}
         self.assertEqual(len(keys), 1)
         self.assertNotIn(keys.pop(), {arg for arg in qi.controlled_env() if arg.startswith("SECRET_KEY=")})

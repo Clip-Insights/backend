@@ -2,13 +2,12 @@
 import uuid
 from datetime import timedelta
 from io import StringIO
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.management import call_command
 from django.test import override_settings
-from django.urls import reverse
 from django.utils.timezone import now
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -39,7 +38,6 @@ def google_info(email, age=timedelta(seconds=30)):
     return {"email": email, "name": "x", "issued_at": int((now() - age).timestamp())}
 
 
-# The real limit (5/hour) is exercised in DeleteAccountThrottleTests.
 GENEROUS_RATES = {"account_delete": "1000/hour"}
 
 
@@ -87,7 +85,6 @@ class DeleteAccountTests(APITestCase):
         self.assertFalse(UserPlan.objects.filter(user_id=user_id).exists())
         self.assertFalse(UsageEvent.objects.filter(user_id=user_id).exists())
 
-    # ---- password accounts -------------------------------------------------
     def test_password_account_deletes_everything(self):
         pdf_key, screenshot_key, refresh = self.give_user_data()
         user_id = self.user.id
@@ -105,7 +102,7 @@ class DeleteAccountTests(APITestCase):
         self.assertFalse(ObjectDeletion.objects.exists())
         token = OutstandingToken.objects.get(jti=refresh["jti"])
         self.assertTrue(BlacklistedToken.objects.filter(token=token).exists())
-        self.assertTrue(Folder.objects.filter(user_id=other.id).exists())  # other users untouched
+        self.assertTrue(Folder.objects.filter(user_id=other.id).exists())
 
     def test_deleting_user_a_leaves_all_of_user_b_rows_storage_and_tokens_untouched(self):
         pdf_a_key, shot_a_key, refresh_a = self.give_user_data()
@@ -115,7 +112,6 @@ class DeleteAccountTests(APITestCase):
         SyncState.objects.create(user=self.user, read_only_since=now())
         user_a_id = self.user.id
 
-        # Seed User B with every kind of DB row, both storage buckets, active subscription, and refresh token.
         user_b = make_user("user-b@test.com")
         folder_b = Folder.objects.create(name="Bob Folder", user_id=user_b.id)
         pdf_b_key = f"userspace/{user_b.id}/{uuid.uuid4()}.pdf"
@@ -182,7 +178,6 @@ class DeleteAccountTests(APITestCase):
             BlacklistedToken.objects.filter(token=OutstandingToken.objects.get(jti=refresh_a["jti"])).exists()
         )
 
-        # User B's rows, storage bytes, and refresh token must be completely intact.
         self.assertTrue(User.objects.filter(pk=user_b.pk).exists())
         self.assertTrue(Folder.objects.filter(pk=folder_b.pk).exists())
         self.assertTrue(File.objects.filter(pk=file_b.pk).exists())
@@ -223,7 +218,6 @@ class DeleteAccountTests(APITestCase):
         self.client.force_authenticate(user=None)
         self.assertEqual(self.delete(password=PASSWORD).status_code, status.HTTP_401_UNAUTHORIZED)
 
-    # ---- subscriptions -----------------------------------------------------
     def subscribe(self, **fields):
         Subscription.objects.create(user=self.user, plan=Plan.objects.get(slug=Plan.PRO), **fields)
 
@@ -249,7 +243,6 @@ class DeleteAccountTests(APITestCase):
         self.client.force_authenticate(user=user)
         self.assertEqual(self.delete(password=PASSWORD).status_code, status.HTTP_200_OK)
 
-    # ---- storage failures --------------------------------------------------
     def test_storage_failure_does_not_block_and_is_retried(self):
         pdf_key, screenshot_key, _ = self.give_user_data()
         user_id = self.user.id

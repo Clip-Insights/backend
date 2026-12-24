@@ -2,7 +2,6 @@ from rest_framework import serializers
 
 from .models import Plan
 
-# Every limit clients need; a single list keeps the public and /me payloads identical.
 LIMIT_FIELDS = [
     "daily_summaries",
     "daily_chat_messages",
@@ -27,10 +26,6 @@ class PlanSerializer(serializers.ModelSerializer):
         model = Plan
         fields = ["slug", "name", "description", "monthly_price_usd", *LIMIT_FIELDS]
         extra_kwargs = {field: {"required": True} for field in fields}
-
-
-# Response envelopes for the OpenAPI document. The views build these bodies by hand
-# (usage counters keep Python's `+00:00` timestamps), so these never render one.
 
 
 class PlanListResponseSerializer(serializers.Serializer):

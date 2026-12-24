@@ -29,8 +29,6 @@ if TYPE_CHECKING:
     from integrations.storage.base import ObjectStorageProvider
     from integrations.storage.memory import MemoryStorage
     from integrations.storage.s3 import PrivateS3Storage, S3Storage
-    from integrations.transcription.base import TranscriptionProvider
-    from integrations.transcription.groq_whisper import GroqWhisperTranscription
     from integrations.vectorstore.base import VectorStoreProvider
     from integrations.vectorstore.cockroach import CockroachVectorStore
     from integrations.vectorstore.memory import MemoryVectorStore
@@ -39,7 +37,6 @@ if TYPE_CHECKING:
         fireworks_llm: FireworksLLM,
         gemini_llm: GeminiLLM,
         noop_llm: NoopLLM,
-        groq_tx: GroqWhisperTranscription,
         fireworks_emb: FireworksEmbeddings,
         gemini_emb: GeminiEmbeddings,
         noop_emb: NoopEmbeddings,
@@ -58,7 +55,6 @@ if TYPE_CHECKING:
         noop_payment: NoopPayment,
     ) -> None:
         _llms: tuple[LLMProvider, ...] = (fireworks_llm, gemini_llm, noop_llm)
-        _tx: tuple[TranscriptionProvider, ...] = (groq_tx,)
         _embs: tuple[EmbeddingProvider, ...] = (fireworks_emb, gemini_emb, noop_emb)
         _vs: tuple[VectorStoreProvider, ...] = (cockroach_vs, memory_vs)
         _storage: tuple[ObjectStorageProvider, ...] = (s3_storage, private_s3_storage, memory_storage)
@@ -66,4 +62,4 @@ if TYPE_CHECKING:
         _oauth: tuple[OAuthVerifier, ...] = (google_oauth,)
         _analytics: tuple[AnalyticsFetcher, ...] = (ga4_analytics, noop_analytics)
         _payment: tuple[PaymentProvider, ...] = (paddle_payment, noop_payment)
-        del _llms, _tx, _embs, _vs, _storage, _email, _oauth, _analytics, _payment
+        del _llms, _embs, _vs, _storage, _email, _oauth, _analytics, _payment

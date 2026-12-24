@@ -14,9 +14,6 @@ class SummaryInputSerializer(serializers.Serializer):
     slice_time = serializers.IntegerField(required=False, default=-1)
 
 
-# Response envelopes for the OpenAPI document only (never used to render bodies).
-
-
 class SummaryResponseSerializer(serializers.Serializer):
     success = serializers.BooleanField()
     message = serializers.CharField()

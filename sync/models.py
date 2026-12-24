@@ -164,8 +164,8 @@ class ObjectDeletion(models.Model):
     user on purpose: the user may be gone.
     """
 
-    STORAGE_DOCUMENTS = "documents"  # integrations.registry.get_storage (PDFs)
-    STORAGE_PRIVATE = "private"  # integrations.registry.get_private_storage (screenshots)
+    STORAGE_DOCUMENTS = "documents"
+    STORAGE_PRIVATE = "private"
     STORAGE_CHOICES = [(STORAGE_DOCUMENTS, "Documents"), (STORAGE_PRIVATE, "Private")]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

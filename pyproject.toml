@@ -12,12 +12,9 @@ dependencies = [
     "djangorestframework-simplejwt>=5.5.1",
     "google-auth>=2.43.0",
     "google-generativeai>=0.8.5",
-    "groq>=0.37.1",
     "langchain-google-genai>=4.0.0",
     "python-dotenv>=1.2.4",
     "requests>=2.34.2",
-    "youtube-transcript-api>=1.2.3",
-    "yt-dlp>=2026.12.12",
     "psycopg[binary,pool]>=3.3.2",
     "django-cockroachdb>=6.0",
     "uvicorn>=0.40.0",
@@ -37,24 +34,15 @@ dev = [
 ]
 
 [tool.ruff.lint]
-# Syntax errors and undefined names only.
 select = ["E9", "F63", "F7", "F82"]
 exclude = [".venv"]
 
 [tool.pytest.ini_options]
-# The test settings refuse to load outside ./scripts/test-backend, so a direct
-# `pytest` run stops before it can reach the database in .env.
 DJANGO_SETTINGS_MODULE = "core.settings_test"
-# Include Django's conventional `tests.py` alongside pytest's defaults so the same
-# suite runs under both `pytest` and `python manage.py test`.
 python_files = ["tests.py", "test_*.py", "*_test.py"]
-# `scripts/` holds ad-hoc runnable scripts (e.g. llm_test.py) that execute real
-# API code at import time; they are not pytest tests, so keep them out of collection.
 norecursedirs = ["scripts", ".venv", "node_modules"]
 addopts = "-q"
 
-# Focused typing: only the modules whose contracts other code relies on.
-# Provider protocols, quota enforcement and the video service entry points.
 [tool.mypy]
 python_version = "3.13"
 files = [
@@ -72,8 +60,6 @@ no_implicit_optional = true
 check_untyped_defs = true
 follow_imports = "silent"
 
-# Third-party libraries without bundled type stubs are treated as Any;
-# our own protocols, registry getters, adapters and service code are checked.
 [[tool.mypy.overrides]]
 module = [
     "django.*",
@@ -81,7 +67,6 @@ module = [
     "boto3.*",
     "botocore.*",
     "google.*",
-    "groq.*",
     "instructor.*",
     "langchain.*",
     "langchain_core.*",
@@ -93,7 +78,6 @@ module = [
 ]
 ignore_missing_imports = true
 
-# Adapter implementations must be type-checked when referenced by contracts_typing.py.
 [[tool.mypy.overrides]]
 module = "integrations.*"
 follow_imports = "normal"

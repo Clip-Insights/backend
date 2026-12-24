@@ -6,4 +6,4 @@ class PlansConfig(AppConfig):
     name = "plans"
 
     def ready(self):
-        from . import signals  # noqa: F401  (connects the user-creation signal)
+        from . import signals  # noqa: F401

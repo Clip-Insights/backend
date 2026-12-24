@@ -6,4 +6,4 @@ class SyncConfig(AppConfig):
     name = "sync"
 
     def ready(self):
-        from . import signals  # noqa: F401  (deletes stored objects with the account)
+        from . import signals  # noqa: F401

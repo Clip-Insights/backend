@@ -96,7 +96,6 @@ def revision(ref):
 def report(base, head, body, tested=None, result="not run"):
     base, head = revision(base), revision(head)
     diff = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "-z", f"{base}...{head}"]
-    # Treat renames as deletion + addition so moving sensitive code cannot lower risk.
     paths = git(*diff, "--name-only").split("\0")[:-1]
     stats = git(*diff, "--numstat").split("\0")[:-1]
     lines = sum(int(n) for stat in stats for n in stat.split("\t", 2)[:2] if n.isdigit())
@@ -137,7 +136,6 @@ def report(base, head, body, tested=None, result="not run"):
 
 
 def literal(value):
-    # Keep filenames, issue text and model output out of Markdown and workflow commands.
     text = " ".join(str(value).replace("`", "'").split())[:320]
     return "`" + (text or "missing") + "`"
 

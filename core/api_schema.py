@@ -88,10 +88,6 @@ class FieldErrorsSerializer(serializers.Serializer):
     errors = serializers.DictField(child=serializers.ListField(child=serializers.CharField()))
 
 
-# Login errors come in more than one shape. UserRenderer wraps any DRF error, so a
-# malformed body (400) or a rejected Authorization header (401, checked before the
-# view runs) arrives as {"errors": {"detail": ..., ...}}, while the view's own
-# refusals carry field or non-field messages.
 LoginBadRequestSerializer = PolymorphicProxySerializer(
     component_name="LoginBadRequest",
     serializers=[FieldErrorsSerializer, WrappedDetailErrorSerializer],
@@ -116,8 +112,6 @@ class MessageSerializer(serializers.Serializer):
     message = serializers.CharField()
 
 
-# Any view that reads request.data answers an unparseable body with DRF's own error,
-# next to the refusals it builds itself.
 AccountBadRequestSerializer = PolymorphicProxySerializer(
     component_name="AccountBadRequest",
     serializers=[FieldErrorsSerializer, WrappedDetailErrorSerializer],

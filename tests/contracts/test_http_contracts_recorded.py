@@ -71,7 +71,7 @@ def records(operation_id: str, *labels: str):
                     with self.subTest(sample=label, route=route), transaction.atomic():
                         cache.clear()
                         self.check(build(self, sample, route), sample)
-                        transaction.set_rollback(True)  # each sample starts from an empty account
+                        transaction.set_rollback(True)
 
         test.__name__, test.__doc__ = build.__name__, build.__doc__
         return test
@@ -127,7 +127,6 @@ class AccountRecordedTests(RecordedCase):
     def link(self, route, user):
         return route.replace("<token>", PasswordResetTokenGenerator().make_token(user))
 
-    # Sign-up
     @records("signup", "success", "variants.email_not_sent")
     def test_signup_creates_an_unverified_account(self, sample, route):
         fails = "could not send" in sample["body"]["msg"]
@@ -151,7 +150,6 @@ class AccountRecordedTests(RecordedCase):
         self.assertEqual(User.objects.count(), 1)
         return response
 
-    # Profile and passwords
     @records("profile_update", "success", "variants.email_is_ignored", "error.blank_name", "null")
     def test_profile_update(self, sample, route):
         return self.send(self.signed_in(), sample, route, "patch")
@@ -205,7 +203,6 @@ class AccountRecordedTests(RecordedCase):
         self.assertTrue(self.can_sign_in(PASSWORD))
         return response
 
-    # Tokens
     @records("token_obtain", "success", "error.invalid_credentials", "error.missing_password", "null")
     def test_token_obtain(self, sample, route):
         make_user()
@@ -250,7 +247,6 @@ class AccountRecordedTests(RecordedCase):
     def test_logout_needs_a_session(self, sample, route):
         return self.send(APIClient(), sample, route)
 
-    # Google
     def google(self, target, sample, route, client, **verify):
         with patch(target, return_value=Mock(verify=Mock(**verify))):
             return self.send(client, sample, route)
@@ -270,7 +266,6 @@ class AccountRecordedTests(RecordedCase):
     def test_google_login_when_google_is_down(self, sample, route):
         return self.google("account.views.get_oauth", sample, route, APIClient(), side_effect=OAuthTransportError("down"))
 
-    # Email verification
     @records("email_verify", "success")
     def test_email_verification_activates_the_account(self, sample, route):
         response = APIClient().get(self.link(route, make_user(active=False)))
@@ -310,7 +305,6 @@ class AccountRecordedTests(RecordedCase):
             response = APIClient().post("/api/account/resend-verification/", {"email": email}, format="json")
             self.check(response, OPS["verification_resend"]["success"])
 
-    # Deletion
     @records("account_delete", "success")
     def test_account_deletion(self, sample, route):
         response = self.send(self.signed_in(), sample, route)

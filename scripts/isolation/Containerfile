@@ -4,8 +4,6 @@ FROM ${DATABASE_IMAGE} AS database
 FROM docker.io/library/python:${PYTHON_VERSION}-slim
 ARG UV_VERSION
 COPY --from=database /cockroach/cockroach /usr/local/bin/cockroach
-# oasdiff for the API compatibility check (tests/contracts/test_openapi.py), pinned
-# and verified against the v1.42.0 release checksums. Tests run it offline.
 RUN python -c "import hashlib, io, platform, tarfile, urllib.request; \
 arch = {'x86_64': 'amd64', 'aarch64': 'arm64'}[platform.machine()]; \
 sha = {'amd64': '38e86350eac8a1cb6e0dfe2e87b0fee04ebb44f552e2db693ce7284cbaed9462', \

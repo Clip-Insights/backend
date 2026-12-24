@@ -9,9 +9,6 @@ from pydantic import BaseModel
 
 from integrations.keys import APIKeyManager, load_api_keys
 
-# gemini-2.5-flash is retiring; Gemini 3 Flash is the replacement. The stable
-# `gemini-3.5-flash` also works but is frequently capacity-throttled (503) on
-# free-tier keys, so the reliably-served Gemini 3 Flash id is the default.
 LLM_MODEL = os.getenv("LLM_MODEL", "gemini-3-flash-preview")
 LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0"))
 LLM_MAX_OUTPUT_TOKENS = int(os.getenv("LLM_MAX_OUTPUT_TOKENS", "8000"))

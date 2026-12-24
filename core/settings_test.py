@@ -5,7 +5,6 @@ test container stops here without reading `.env` or opening a connection.
 """
 import os
 
-# Before core.settings runs load_dotenv(): a developer's .env must not leak in.
 os.environ["PYTHON_DOTENV_DISABLED"] = "1"
 
 from core import isolation  # noqa: E402
@@ -24,22 +23,15 @@ DATABASES = {
         "CONN_MAX_AGE": _default["CONN_MAX_AGE"],
         "CONN_HEALTH_CHECKS": _default["CONN_HEALTH_CHECKS"],
         "OPTIONS": {
-            # Same pool as production, so the pool tests check real values.
             "pool": dict(_default["OPTIONS"]["pool"]),
-            # The disposable node runs in insecure mode on loopback.
             "sslmode": "disable",
         },
     }
 }
 
-# OAuth and transcription have no offline provider. Register refusing doubles under
-# "unconfigured" here, not in conftest.py, so `manage.py check` (which validates the
-# configured provider names) sees them too. They never enter the production registry.
 from integrations import registry  # noqa: E402
 
 registry._PROVIDERS["oauth"]["unconfigured"] = "core.doubles.UnconfiguredOAuth"
-registry._PROVIDERS["transcription"]["unconfigured"] = "core.doubles.UnconfiguredTranscription"
 
-# Deterministic and fast: no real mail, cheap password hashing.
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]

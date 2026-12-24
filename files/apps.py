@@ -7,4 +7,4 @@ class FilesConfig(AppConfig):
     label = "userspace"
 
     def ready(self):
-        from . import signals  # noqa: F401  (removes a deleted user's files and folders)
+        from . import signals  # noqa: F401

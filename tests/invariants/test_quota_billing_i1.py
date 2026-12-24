@@ -30,14 +30,12 @@ from plans.services import (
     get_plan_for,
     limit_resets_at,
     remaining,
-    usage_in_window,
     usage_summary,
 )
 from videos.services.summarize import VideoSummary
 
 User = get_user_model()
 
-# A fixed reference instant. Every test states its clock relative to T0.
 T0 = datetime(2026, 12, 1, 12, 0, 0, tzinfo=UTC)
 US = timedelta(microseconds=1)
 
@@ -50,10 +48,6 @@ CHAT_PAYLOAD = {
 SUMMARY_PAYLOAD = {"youtube_url": "https://example.test/watch?v=i1-summary", "transcription": "Synthetic."}
 
 
-# --------------------------------------------------------------------------- #
-# Helpers (plain functions so the repro module can import them without
-# re-collecting any test class)
-# --------------------------------------------------------------------------- #
 @contextmanager
 def frozen_clock(at: datetime):
     """Pin every `now()` the quota, plan, sync and model-timestamp code reads."""
@@ -113,7 +107,7 @@ class ScriptedLLM:
 
 
 def sync_paddle():
-    call_command("setup_billing", stdout=StringIO())  # noop provider: deterministic fake ids
+    call_command("setup_billing", stdout=StringIO())
 
 
 def subscription_event(
@@ -163,8 +157,6 @@ def deliver(client: APIClient, envelope: dict):
     return response
 
 
-# Rolling-window cutoff, provider failures and replayed activation are pinned in
-# test_quota_billing.py. This module keeps the cases that file does not assert.
 class LoweredLimitSurplusTests(APITestCase):
     """Limit lowered below current usage: the counter's next decrease and the next credit differ."""
 
@@ -174,8 +166,8 @@ class LoweredLimitSurplusTests(APITestCase):
         self.e2 = seed_event(self.user, UsageEvent.KIND_SUMMARY, T0 - timedelta(hours=2))
         self.e3 = seed_event(self.user, UsageEvent.KIND_SUMMARY, T0 - timedelta(hours=1))
         self.plan = plan_with(Plan.FREE, daily_summaries=2)
-        self.next_decrease = self.e1.created_at + USAGE_WINDOW  # oldest event leaves
-        self.next_credit = self.e2.created_at + USAGE_WINDOW  # surplus (e1) must leave first
+        self.next_decrease = self.e1.created_at + USAGE_WINDOW
+        self.next_credit = self.e2.created_at + USAGE_WINDOW
 
     def _state(self):
         summary = usage_summary(self.user, self.plan)[UsageEvent.KIND_SUMMARY]
@@ -199,14 +191,12 @@ class LoweredLimitSurplusTests(APITestCase):
         self.assertEqual(blocked_until, self.next_credit.isoformat())
         self.assertEqual(skip_one, self.next_credit)
 
-        # Just after the counter's advertised decrease: `used` dropped, still no credit.
         with frozen_clock(self.next_decrease + US):
             summary, blocked_until = self._state()
         self.assertEqual((summary["used"], summary["remaining"]), (2, 0))
         self.assertEqual(summary["resets_at"], self.next_credit.isoformat())
         self.assertEqual(blocked_until, self.next_credit.isoformat())
 
-        # Just after the 429's advertised reset: a credit is available.
         with frozen_clock(self.next_credit + US):
             summary, blocked_until = self._state()
         self.assertEqual((summary["used"], summary["remaining"]), (1, 1))
@@ -228,9 +218,6 @@ class LoweredLimitSurplusTests(APITestCase):
         self.assertEqual(blocked.json()["resets_at"], self.next_credit.isoformat())
 
 
-# --------------------------------------------------------------------------- #
-# Failed AI requests are never charged; a later success is charged exactly once
-# --------------------------------------------------------------------------- #
 class FailedAIRequestChargingTests(APITestCase):
     def setUp(self):
         self.enterContext(frozen_clock(T0))
@@ -255,9 +242,6 @@ class FailedAIRequestChargingTests(APITestCase):
             response = self.client.post(reverse("chat"), CHAT_PAYLOAD, format="json")
             stream = iter(response.streaming_content)
             self.assertEqual(next(stream), b'data: "first"\n\n')
-            # What the WSGI server does when the client goes away. Its
-            # request_finished signal would close the test transaction's
-            # connection, so keep that one connection open.
             with patch.object(connections["default"], "close_if_unusable_or_obsolete"):
                 response.close()
         self.assertEqual(self._count(UsageEvent.KIND_CHAT), 0)
@@ -273,9 +257,6 @@ class FailedAIRequestChargingTests(APITestCase):
         self.assertEqual(self._count(UsageEvent.KIND_SUMMARY), 0)
 
 
-# --------------------------------------------------------------------------- #
-# Payment events
-# --------------------------------------------------------------------------- #
 class _BillingCase(TestCase):
     def setUp(self):
         sync_paddle()
@@ -353,9 +334,9 @@ class ActivationAndExpiryTests(_BillingCase):
         paid, free = self._expect(Plan.PRO, "enabled"), self._expect(Plan.FREE, "unavailable")
         for at, expected in (
             (self.ends_at - US, paid),
-            (self.ends_at, paid),  # still inside the grace window
+            (self.ends_at, paid),
             (expires_at - US, paid),
-            (expires_at, free),  # `expires_at > now` is required: exclusive at the instant
+            (expires_at, free),
             (expires_at + US, free),
         ):
             with self.subTest(at=at.isoformat()):
@@ -373,8 +354,6 @@ class ActivationAndExpiryTests(_BillingCase):
         self.assertEqual(sub.status, "active")
         self.assertEqual(self._observe(self.ends_at - US), self._expect(Plan.PRO, "enabled"))
 
-        # Paddle sends subscription.canceled when the period ends: access stops then,
-        # not at the end of the renewal grace window.
         with frozen_clock(self.ends_at):
             deliver(self.client, subscription_event(
                 self.user, self.pro_price, event_type="subscription.canceled", status_="canceled",

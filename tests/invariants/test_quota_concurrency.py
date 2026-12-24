@@ -62,8 +62,6 @@ def upload_url_body(client_id: uuid.UUID, size_bytes: int) -> dict:
 
 class CombinedQuotaConcurrencyTests(APITransactionTestCase):
     def _post_teardown(self):
-        # CockroachDB cannot defer FK checks during Django's serialized_rollback,
-        # so preserve the migration-seeded Plan rows across TransactionTestCase flush.
         saved_plans = list(Plan.objects.values())
         super()._post_teardown()
         if saved_plans:
@@ -77,7 +75,6 @@ class CombinedQuotaConcurrencyTests(APITransactionTestCase):
         self.private.clear()
         self.plan = Plan.objects.get(slug=Plan.PRO)
         self.user = make_pro_user(f"race-{uuid.uuid4().hex[:8]}@example.test")
-        # Leave exactly 1500 bytes remaining: enough for ONE 1000-byte upload, NOT two.
         self.seed_size = self.plan.storage_limit_bytes - 1500
         self.seed_key = f"userspace/{self.user.id}/seed.pdf"
         self.documents.put(self.seed_key, b"s" * 10, "application/pdf")
@@ -95,7 +92,7 @@ class CombinedQuotaConcurrencyTests(APITransactionTestCase):
         def wrapper(name, fn):
             try:
                 results[name] = fn()
-            except BaseException as exc:  # pragma: no cover - surfaced in assertion below
+            except BaseException as exc:  # pragma: no cover
                 errors.append((name, exc))
             finally:
                 connections.close_all()
@@ -170,12 +167,10 @@ class CombinedQuotaConcurrencyTests(APITransactionTestCase):
         self.assertEqual(info["used_space"], self.seed_size + 1000)
         self.assertLessEqual(info["used_space"], self.plan.storage_limit_bytes)
         self.assertEqual(File.objects.filter(user_id=self.user.id).count(), 1)
-        # Rejected PDF object must be removed from document storage (no orphan).
         self.assertEqual(set(self.documents.objects.keys()), {self.seed_key})
 
     def test_barrier_synchronized_pdf_and_screenshot_commit_race(self):
         """Both threads hit their DB quota-check + commit step simultaneously via threading.Barrier."""
-        # Prepare a pending screenshot whose bytes are already PUT to private storage.
         shot_id = uuid.uuid4()
         setup_client = APIClient()
         setup_client.force_authenticate(user=User.objects.get(pk=self.user.pk))
@@ -350,4 +345,4 @@ class CombinedQuotaConcurrencyTests(APITransactionTestCase):
         self.assertEqual(info["used_space"], self.seed_size + 1000)
         self.assertLessEqual(info["used_space"], self.plan.storage_limit_bytes)
         self.assertEqual(File.objects.filter(user_id=self.user.id).count(), 2)
-        self.assertEqual(len(self.documents.objects), 2)  # seed + 1 winner; loser cleaned up
+        self.assertEqual(len(self.documents.objects), 2)

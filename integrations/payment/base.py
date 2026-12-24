@@ -8,8 +8,8 @@ class PaymentProvider(Protocol):
     feature code (the `billing` app) only ever talks to this interface.
     """
 
-    environment: str  # "sandbox" | "live"
-    client_token: str  # public token the browser checkout uses
+    environment: str
+    client_token: str
 
     def create_product(self, name: str, description: str) -> str:
         """Create a catalog product; returns the provider's product id."""

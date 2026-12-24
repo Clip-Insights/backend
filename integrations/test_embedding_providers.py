@@ -15,7 +15,7 @@ def gemini(monkeypatch):
     monkeypatch.delenv("EMBEDDING_DIMENSIONS", raising=False)
     import integrations.embeddings.gemini as module
 
-    return importlib.reload(module)  # module-level defaults read the env above
+    return importlib.reload(module)
 
 
 def test_gemini_defaults_match_the_stored_production_key(gemini):
@@ -64,7 +64,7 @@ def test_fireworks_returns_vectors_in_input_order(monkeypatch):
 
     monkeypatch.setattr(module, "openai_client", lambda _key: FakeClient())
     embeddings = module.FireworksEmbeddings()
-    embeddings.model_id = "some-org/plain-model"  # no nomic task prefixes
+    embeddings.model_id = "some-org/plain-model"
 
     assert embeddings.embed_documents(["a", "b", "c"]) == [[0.0], [1.0], [2.0]]
 

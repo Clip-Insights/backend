@@ -45,7 +45,6 @@ class CockroachVectorStore:
                 )
                 return cursor.fetchone() is not None
         except Exception:
-            # Table not created yet (first ever ingest): treat as "not stored".
             return False
 
     def add_video(
@@ -55,9 +54,7 @@ class CockroachVectorStore:
             return
         self._ensure_table(len(embeddings[0]))
         with connection.cursor() as cursor:
-            # Idempotent re-ingest: drop any stale chunks for this video first.
             cursor.execute(f"DELETE FROM {TABLE} WHERE youtube_url = %s", [youtube_url])
-            # Insert one row at a time — CockroachDB advises against batching VECTOR inserts.
             for index, (content, embedding) in enumerate(zip(chunks, embeddings)):
                 cursor.execute(
                     f"""

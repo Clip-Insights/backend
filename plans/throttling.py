@@ -36,7 +36,7 @@ class RateLimited(LimitExceeded):
             cta="wait",
             resets_at=now() + timedelta(seconds=seconds),
         )
-        self.wait = seconds  # DRF turns this into a Retry-After header
+        self.wait = seconds
 
 
 class StructuredThrottleMixin:

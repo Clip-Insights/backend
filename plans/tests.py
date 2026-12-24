@@ -36,14 +36,11 @@ class PlanResolutionTests(APITestCase):
         self.assertEqual(get_plan_for(None).slug, Plan.GUEST)
 
     def test_new_user_gets_free_plan_row_on_creation(self):
-        # The post_save signal creates the row the moment the account exists.
         user = make_user()
         self.assertEqual(UserPlan.objects.get(user=user).plan.slug, Plan.FREE)
         self.assertEqual(get_plan_for(user).slug, Plan.FREE)
 
     def test_legacy_user_without_row_selfheals_on_first_request(self):
-        # Users created before the plans app have no row; resolving their plan
-        # must both answer "free" and create the missing row.
         user = make_user()
         UserPlan.objects.filter(user=user).delete()
         user = reload(user)
@@ -54,13 +51,12 @@ class PlanResolutionTests(APITestCase):
         user = make_user()
         UserPlan.objects.filter(user=user).delete()
         user = reload(user)
-        self.assertFalse(hasattr(user, "user_plan"))  # Django caches the miss
+        self.assertFalse(hasattr(user, "user_plan"))
         self.assertEqual(get_plan_for(user).slug, Plan.FREE)
 
     def test_user_with_active_paid_plan(self):
         user = make_user()
         pro = Plan.objects.get(slug=Plan.PRO)
-        # Paddle contract: plan changes are upserts on the existing row.
         UserPlan.objects.update_or_create(
             user=user, defaults={"plan": pro, "expires_at": now() + timedelta(days=30)}
         )
@@ -98,7 +94,6 @@ class DailyLimitTests(APITestCase):
             enforce_daily_limit(self.user, self.free, UsageEvent.KIND_SUMMARY)
         self.assertEqual(ctx.exception.detail["reason"], "daily_summary_limit")
         self.assertEqual(ctx.exception.detail["cta"], "upgrade")
-        # All events were just recorded, so the oldest expires ~24h from now.
         resets_at = datetime.fromisoformat(ctx.exception.detail["resets_at"])
         self.assertAlmostEqual(resets_at, now() + USAGE_WINDOW, delta=timedelta(minutes=1))
 
@@ -106,7 +101,6 @@ class DailyLimitTests(APITestCase):
         with self.assertRaises(LimitExceeded) as ctx:
             enforce_daily_limit(self.user, self.guest, UsageEvent.KIND_CHAT)
         self.assertEqual(ctx.exception.detail["reason"], "chat_not_available")
-        # Waiting never unlocks a feature the plan doesn't include.
         self.assertNotIn("resets_at", ctx.exception.detail)
 
     def test_events_outside_window_do_not_count(self):
@@ -115,14 +109,11 @@ class DailyLimitTests(APITestCase):
         self.assertEqual(remaining(self.user, self.free, UsageEvent.KIND_SUMMARY), self.free.daily_summaries)
 
     def test_resets_at_skips_surplus_events_when_over_limit(self):
-        # An admin lowering a plan's limit can leave a user over it; the next
-        # allowance then also needs the surplus (oldest) events to expire.
         for _ in range(3):
             record_usage(self.user, UsageEvent.KIND_SUMMARY)
         for event, hours_ago in zip(UsageEvent.objects.order_by("pk"), (3, 2, 1)):
             UsageEvent.objects.filter(pk=event.pk).update(created_at=now() - timedelta(hours=hours_ago))
 
-        # 3 used vs a limit of 2: skip one, so the reset follows the 2h-old event.
         resets_at = limit_resets_at(self.user, UsageEvent.KIND_SUMMARY, skip=1)
         expected = now() - timedelta(hours=2) + USAGE_WINDOW
         self.assertAlmostEqual(resets_at, expected, delta=timedelta(minutes=1))
@@ -135,7 +126,6 @@ class DailyLimitTests(APITestCase):
         self.assertEqual(summary["chat"]["remaining"], self.free.daily_chat_messages - 1)
         self.assertIn("summary", summary)
         self.assertNotIn("transcription", summary)
-        # resets_at tracks when `used` next decreases; null while unused.
         self.assertIsNone(summary["summary"]["resets_at"])
         resets_at = datetime.fromisoformat(summary["chat"]["resets_at"])
         self.assertAlmostEqual(resets_at, now() + USAGE_WINDOW, delta=timedelta(minutes=1))
@@ -160,7 +150,7 @@ class PlanEndpointTests(APITestCase):
 
     def test_my_plan_selfheals_legacy_user_and_returns_zero_usage(self):
         user = make_user()
-        UserPlan.objects.filter(user=user).delete()  # simulate a pre-plans account
+        UserPlan.objects.filter(user=user).delete()
         user = reload(user)
         self.client.force_authenticate(user=user)
 
@@ -189,11 +179,10 @@ class PlanEndpointTests(APITestCase):
         record_usage(user, UsageEvent.KIND_SUMMARY)
         record_usage(user, UsageEvent.KIND_CHAT)
         self.client.force_authenticate(user=user)
-        self.client.get(reverse("my-plan"))  # warm the in-process plan cache
+        self.client.get(reverse("my-plan"))
         user = reload(user)
         self.client.force_authenticate(user=user)
 
-        # user_plan + plan in one query, then one grouped usage query.
         with self.assertNumQueries(2):
             response = self.client.get(reverse("my-plan"))
 

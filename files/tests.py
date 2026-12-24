@@ -91,7 +91,7 @@ class FolderListTests(APITestCase):
         self.assertEqual(by_name["full"]["size"], 150)
         self.assertEqual(by_name["empty"]["items"], 0)
         self.assertEqual(by_name["empty"]["size"], 0)
-        self.assertIsInstance(by_name["empty"]["size"], int)  # same JSON type as before
+        self.assertIsInstance(by_name["empty"]["size"], int)
         self.assertEqual(len(by_name), 2)
 
     def test_query_count_does_not_grow_with_folders(self):
@@ -100,7 +100,7 @@ class FolderListTests(APITestCase):
             File.objects.create(user_id=self.user.id, folder_id=folder.id, path=f"p/{i}", name="a", size=1)
 
         make_folder(0)
-        with self.assertNumQueries(2):  # folders + one stats query
+        with self.assertNumQueries(2):
             self.client.get(self.url)
         for i in range(1, 6):
             make_folder(i)

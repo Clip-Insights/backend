@@ -130,9 +130,6 @@ def make_paddle_provider(secret: str = WEBHOOK_SECRET) -> PaddlePayment:
         return PaddlePayment()
 
 
-# --------------------------------------------------------------------------- #
-# Scenario 1: Rolling window
-# --------------------------------------------------------------------------- #
 class RollingWindowInvariantTests(APITestCase):
     """Scenario 1: exact 24h rolling-window boundaries and lowered-limit surplus expiry."""
 
@@ -181,7 +178,6 @@ class RollingWindowInvariantTests(APITestCase):
             self.assertEqual(me_resp.status_code, status.HTTP_200_OK)
             self.assertEqual(me_resp.json()["usage"]["summary"], summary)
 
-        # 1 us later, the exact-boundary event drops out; only `after_cutoff` remains counted.
         tick = BASE_TIME + timedelta(microseconds=1)
         with frozen_clock(tick):
             self.assertEqual(usage_in_window(self.user, UsageEvent.KIND_SUMMARY), 1)
@@ -204,14 +200,13 @@ class RollingWindowInvariantTests(APITestCase):
           i.e. when the `used` counter next decreases — which is earlier than the
           429's `resets_at`.
         """
-        e1 = BASE_TIME - timedelta(hours=4)  # 1st oldest -> next counter decrease
-        e2 = BASE_TIME - timedelta(hours=3)  # 2nd oldest
-        e3 = BASE_TIME - timedelta(hours=2)  # 3rd oldest = (4 - 2 + 1)-th -> next free credit
-        e4 = BASE_TIME - timedelta(hours=1)  # 4th oldest
+        e1 = BASE_TIME - timedelta(hours=4)
+        e2 = BASE_TIME - timedelta(hours=3)
+        e3 = BASE_TIME - timedelta(hours=2)
+        e4 = BASE_TIME - timedelta(hours=1)
         for ts in (e1, e2, e3, e4):
             seed_usage_event(self.user, UsageEvent.KIND_SUMMARY, ts)
 
-        # Admin lowers plan limit from default down to 2 while 4 events are active in window.
         Plan.objects.filter(pk=self.free.pk).update(daily_summaries=2)
         plan_services._plan_cache.clear()
         lowered_plan = Plan.objects.get(pk=self.free.pk)
@@ -231,7 +226,6 @@ class RollingWindowInvariantTests(APITestCase):
             self.assertEqual(summary["remaining"], 0)
             self.assertEqual(summary["resets_at"], (e1 + USAGE_WINDOW).isoformat())
 
-            # Documented divergence: counter decreases before a credit becomes available.
             self.assertNotEqual(summary["resets_at"], limit_429_resets_at)
             self.assertLess(
                 datetime.fromisoformat(summary["resets_at"]),
@@ -242,7 +236,6 @@ class RollingWindowInvariantTests(APITestCase):
             me_summary = self.client.get(reverse("my-plan")).json()["usage"]["summary"]
             self.assertEqual(me_summary, summary)
 
-        # 1 us after e1 expires: `used` decreased to 3, but still over limit (remaining=0).
         with frozen_clock(e1 + USAGE_WINDOW + timedelta(microseconds=1)):
             self.assertEqual(usage_in_window(self.user, UsageEvent.KIND_SUMMARY), 3)
             self.assertEqual(remaining(self.user, lowered_plan, UsageEvent.KIND_SUMMARY), 0)
@@ -250,22 +243,16 @@ class RollingWindowInvariantTests(APITestCase):
                 enforce_daily_limit(self.user, lowered_plan, UsageEvent.KIND_SUMMARY)
             self.assertEqual(ctx.exception.detail["resets_at"], (e3 + USAGE_WINDOW).isoformat())
 
-        # 1 us after e3 expires: `used` drops to 1 (< 2), unlocking the first free credit.
         with frozen_clock(e3 + USAGE_WINDOW + timedelta(microseconds=1)):
             self.assertEqual(usage_in_window(self.user, UsageEvent.KIND_SUMMARY), 1)
             self.assertEqual(remaining(self.user, lowered_plan, UsageEvent.KIND_SUMMARY), 1)
             enforce_daily_limit(self.user, lowered_plan, UsageEvent.KIND_SUMMARY)
 
 
-# --------------------------------------------------------------------------- #
-# Scenario 2: Last-credit race
-# --------------------------------------------------------------------------- #
 class LastCreditRaceTests(APITransactionTestCase):
     """Scenario 2: concurrent requests competing for a user's last remaining daily credit."""
 
     def _post_teardown(self):
-        # CockroachDB cannot defer FK checks during Django's serialized_rollback,
-        # so preserve the migration-seeded Plan rows across TransactionTestCase flush.
         saved_plans = list(Plan.objects.values())
         super()._post_teardown()
         if saved_plans:
@@ -276,7 +263,6 @@ class LastCreditRaceTests(APITransactionTestCase):
         self.plan = Plan.objects.get(slug=Plan.FREE)
         self.user = make_user()
         self.limit = self.plan.daily_summaries
-        # Leave exactly ONE remaining summary credit.
         for _ in range(self.limit - 1):
             UsageEvent.objects.create(user=self.user, kind=UsageEvent.KIND_SUMMARY)
 
@@ -300,8 +286,6 @@ class LastCreditRaceTests(APITransactionTestCase):
                 try:
                     barrier.wait()
                 except threading.BrokenBarrierError:
-                    # The peer was refused before reaching the provider and aborted
-                    # the barrier; finish now so the status assertion reports it.
                     pass
                 return VideoSummary(summary="Concurrent summary.", keypoints=["Point 1"])
 
@@ -318,7 +302,7 @@ class LastCreditRaceTests(APITransactionTestCase):
                     SYNTHETIC_SUMMARY_PAYLOAD,
                     format="json",
                 )
-            except BaseException as exc:  # pragma: no cover - surfaced below
+            except BaseException as exc:  # pragma: no cover
                 errors.append((name, exc))
             finally:
                 with entered_lock:
@@ -358,9 +342,6 @@ class LastCreditRaceTests(APITransactionTestCase):
         self.assertEqual(recorded(), self.limit + 1)
 
 
-# --------------------------------------------------------------------------- #
-# Scenario 3: Failed AI request
-# --------------------------------------------------------------------------- #
 class _StubSummaryLLM:
     def __init__(self, *, error: Exception | None = None):
         self._error = error
@@ -410,7 +391,6 @@ class FailedAIRequestInvariantTests(APITestCase):
         baseline = UsageEvent.objects.filter(user=self.user, kind=UsageEvent.KIND_SUMMARY).count()
         self.assertEqual(baseline, limit - 1)
 
-        # 1. Provider raises before returning; generate_summary catches it and returns (error_dict, 500).
         with patch("videos.services.summarize.get_llm", return_value=_StubSummaryLLM(error=RuntimeError("upstream 503"))):
             failed = self.client.post(reverse("summary"), SYNTHETIC_SUMMARY_PAYLOAD, format="json")
         self.assertEqual(failed.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -420,7 +400,6 @@ class FailedAIRequestInvariantTests(APITestCase):
             baseline,
         )
 
-        # 2. Unexpected exception escaping generate_summary also records no usage.
         with patch("videos.views.generate_summary", side_effect=RuntimeError("unexpected crash")):
             crashed = self.client.post(reverse("summary"), SYNTHETIC_SUMMARY_PAYLOAD, format="json")
         self.assertEqual(crashed.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -429,7 +408,6 @@ class FailedAIRequestInvariantTests(APITestCase):
             baseline,
         )
 
-        # 3. Later successful attempt uses the preserved last credit and records exactly one event.
         with patch("videos.services.summarize.get_llm", return_value=_StubSummaryLLM()):
             succeeded = self.client.post(reverse("summary"), SYNTHETIC_SUMMARY_PAYLOAD, format="json")
         self.assertEqual(succeeded.status_code, status.HTTP_200_OK)
@@ -439,7 +417,6 @@ class FailedAIRequestInvariantTests(APITestCase):
             baseline + 1,
         )
 
-        # 4. Credit is now exhausted.
         with patch("videos.services.summarize.get_llm", return_value=_StubSummaryLLM()):
             blocked = self.client.post(reverse("summary"), SYNTHETIC_SUMMARY_PAYLOAD, format="json")
         self.assertEqual(blocked.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
@@ -463,14 +440,12 @@ class FailedAIRequestInvariantTests(APITestCase):
                 body = b"".join(resp.streaming_content) if resp.streaming else resp.content
             return resp, body
 
-        # 1. Failure before first token: 0 charge.
         resp, body = post_chat(_StubChatLLM(tokens=[], error=RuntimeError("provider down")))
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertIn(b"data: Error: Something went wrong\n\n", body)
         self.assertNotIn(b"data: [DONE]\n\n", body)
         self.assertEqual(UsageEvent.objects.filter(user=self.user, kind=UsageEvent.KIND_CHAT).count(), baseline)
 
-        # 2. Failure after one or more tokens: 0 charge (pinned by contracts/chat/v1/error_after_token).
         resp, body = post_chat(_StubChatLLM(tokens=["Partial "], error=RuntimeError("mid-stream drop")))
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertIn(b'data: "Partial "\n\n', body)
@@ -478,7 +453,6 @@ class FailedAIRequestInvariantTests(APITestCase):
         self.assertNotIn(b"data: [DONE]\n\n", body)
         self.assertEqual(UsageEvent.objects.filter(user=self.user, kind=UsageEvent.KIND_CHAT).count(), baseline)
 
-        # 3. Usage accounting failure after tokens: 0 charge (pinned by contracts/chat/v1/accounting_error_after_tokens).
         with patch("videos.views.record_usage", side_effect=RuntimeError("db write failed")):
             resp, body = post_chat(_StubChatLLM(tokens=["Complete answer"]))
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
@@ -486,13 +460,11 @@ class FailedAIRequestInvariantTests(APITestCase):
         self.assertNotIn(b"data: [DONE]\n\n", body)
         self.assertEqual(UsageEvent.objects.filter(user=self.user, kind=UsageEvent.KIND_CHAT).count(), baseline)
 
-        # 4. Subsequent successful attempt uses the preserved last credit and records exactly one event.
         resp, body = post_chat(_StubChatLLM(tokens=["Hello ", "world"]))
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertTrue(body.endswith(b"data: [DONE]\n\n"))
         self.assertEqual(UsageEvent.objects.filter(user=self.user, kind=UsageEvent.KIND_CHAT).count(), baseline + 1)
 
-        # 5. Next request is now rate-limited without invoking the provider.
         blocked_llm = _StubChatLLM(tokens=["Should not run"])
         resp, _ = post_chat(blocked_llm)
         self.assertEqual(resp.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
@@ -500,9 +472,6 @@ class FailedAIRequestInvariantTests(APITestCase):
         self.assertEqual(blocked_llm.calls, 0)
 
 
-# --------------------------------------------------------------------------- #
-# Scenarios 4 & 5: Duplicate and delayed Paddle webhook delivery
-# --------------------------------------------------------------------------- #
 class BillingWebhookInvariantTests(APITestCase):
     """Scenarios 4 & 5: idempotent duplicate delivery and stale out-of-order event rejection."""
 
@@ -649,7 +618,6 @@ class BillingWebhookInvariantTests(APITestCase):
             self.assertEqual(get_plan_for(reload_user(self.user)).slug, Plan.FREE)
             self.assertEqual(Subscription.objects.get(user=self.user).status, "canceled")
 
-            # Delayed older activation arrives out of order after cancellation.
             deliver(
                 "evt_00_stale_activate",
                 "subscription.activated",
@@ -667,9 +635,6 @@ class BillingWebhookInvariantTests(APITestCase):
             self.assertEqual(Subscription.objects.get(user=self.user).status, "canceled")
 
 
-# --------------------------------------------------------------------------- #
-# Scenario 6: Activation and expiry agreement across surfaces
-# --------------------------------------------------------------------------- #
 class ActivationAndExpiryAgreementTests(APITestCase):
     """Scenario 6: `get_plan_for`, `/api/plans/me/`, and sync mode agree at every lifecycle point."""
 
@@ -682,12 +647,10 @@ class ActivationAndExpiryAgreementTests(APITestCase):
     def _assert_surfaces_agree(self, expected_slug: str, expected_sync_mode: str):
         expected_plan = Plan.objects.get(slug=expected_slug)
 
-        # 1. Service-level effective plan
         fresh = reload_user(self.user)
         effective = get_plan_for(fresh)
         self.assertEqual(effective.slug, expected_slug)
 
-        # 2. /api/plans/me/ plan and allowances
         self.client.force_authenticate(user=reload_user(self.user))
         me_resp = self.client.get(reverse("my-plan"))
         self.assertEqual(me_resp.status_code, status.HTTP_200_OK)
@@ -700,7 +663,6 @@ class ActivationAndExpiryAgreementTests(APITestCase):
         self.assertEqual(me_body["usage"]["summary"]["limit"], expected_plan.daily_summaries)
         self.assertEqual(me_body["usage"]["chat"]["limit"], expected_plan.daily_chat_messages)
 
-        # 3. sync.services.sync_mode and /api/sync/status/
         self.assertEqual(sync_mode(reload_user(self.user)), expected_sync_mode)
         self.client.force_authenticate(user=reload_user(self.user))
         sync_resp = self.client.get(reverse("sync-status"))
@@ -722,11 +684,9 @@ class ActivationAndExpiryAgreementTests(APITestCase):
         period_end = BASE_TIME + timedelta(days=30)
         grace_end = period_end + RENEWAL_GRACE
 
-        # 0. Initial free state (no retained data).
         with frozen_clock(BASE_TIME):
             self._assert_surfaces_agree(Plan.FREE, MODE_UNAVAILABLE)
 
-        # 1. Activation via subscription.created.
         with frozen_clock(BASE_TIME):
             self.assertTrue(
                 apply_subscription_event(
@@ -743,7 +703,6 @@ class ActivationAndExpiryAgreementTests(APITestCase):
             )
             self._assert_surfaces_agree(Plan.PRO, MODE_ENABLED)
 
-        # Push one synced note so later lapses enter `read_only` instead of `unavailable`.
         note_time = BASE_TIME + timedelta(days=1)
         with frozen_clock(note_time):
             self.client.force_authenticate(user=reload_user(self.user))
@@ -770,7 +729,6 @@ class ActivationAndExpiryAgreementTests(APITestCase):
             self.assertEqual(push_resp.status_code, status.HTTP_200_OK)
             self.assertEqual(push_resp.json()["results"][0]["status"], "applied")
 
-        # 2. Scheduled cancellation at period end: status remains active, paid access retained.
         with frozen_clock(BASE_TIME + timedelta(days=15)):
             self.assertTrue(
                 apply_subscription_event(
@@ -789,22 +747,18 @@ class ActivationAndExpiryAgreementTests(APITestCase):
             self.assertTrue(Subscription.objects.get(user=self.user).cancel_at_period_end)
             self._assert_surfaces_agree(Plan.PRO, MODE_ENABLED)
 
-        # 3. At period_end and up to 1 us before grace expiry: still Pro & enabled.
         for moment in (period_end, period_end + timedelta(days=1), grace_end - timedelta(microseconds=1)):
             with frozen_clock(moment):
                 self._assert_surfaces_agree(Plan.PRO, MODE_ENABLED)
 
-        # 4. At exact expires_at boundary (no webhook arrived): falls back to Free & read_only.
         with frozen_clock(grace_end):
             sync_body = self._assert_surfaces_agree(Plan.FREE, MODE_READ_ONLY)
             self.assertEqual(sync_body["read_only_since"], grace_end.isoformat())
 
-        # 5. Past expires_at: remains Free & read_only.
         with frozen_clock(grace_end + timedelta(microseconds=1)):
             sync_body = self._assert_surfaces_agree(Plan.FREE, MODE_READ_ONLY)
             self.assertEqual(sync_body["read_only_since"], grace_end.isoformat())
 
-        # 6. Re-activation clears read_only clock and restores Pro & enabled across all surfaces.
         reactivate_at = grace_end + timedelta(days=1)
         with frozen_clock(reactivate_at):
             self.assertTrue(
@@ -823,7 +777,6 @@ class ActivationAndExpiryAgreementTests(APITestCase):
             sync_body = self._assert_surfaces_agree(Plan.PRO, MODE_ENABLED)
             self.assertIsNone(sync_body["read_only_since"])
 
-        # 7. Explicit cancellation / downgrade webhook immediately drops to Free & read_only.
         downgrade_at = reactivate_at + timedelta(days=2)
         with frozen_clock(downgrade_at):
             self.assertTrue(

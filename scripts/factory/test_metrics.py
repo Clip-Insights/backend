@@ -224,7 +224,7 @@ class GovernanceTests(unittest.TestCase):
         record["critical_scenarios"] = {"Everything": ["tests/test_chat.py"]}
         self.assertProblem(record, rf"critical_scenarios must include '{SCENARIO}'")
         record["critical_scenarios"][SCENARIO] = ["tests/test_chat.py"]
-        self.assertEqual(self.repo.validate(record), [])  # a repository may add more
+        self.assertEqual(self.repo.validate(record), [])
         for repository in ("unknown", ["example"], None):
             record = governance()
             record["repository"] = repository
@@ -429,7 +429,6 @@ class ScenarioMappingTests(unittest.TestCase):
             for reference in required:
                 with self.subTest(f"{name}: {reference}"):
                     remaining = [t for t in self.record["critical_scenarios"][name] if t != reference]
-                    # A filler keeps the list non-empty. It must not be the reference just removed.
                     filler = "scripts/factory/test_metrics.py" if reference == self.UNRELATED else self.UNRELATED
                     self.assertEqual(self.unmapped(self.mutated({name: [*remaining, filler]})), {name})
 
@@ -461,9 +460,9 @@ class SummaryTests(unittest.TestCase):
     def test_durations_repeat_failures_and_flake_signal(self):
         runs = [
             run(1, "sha1", "failure", "2027-01-04T10:00:00", 2),
-            run(2, "sha1", "failure", "2027-01-04T11:00:00", 4),  # same SHA fails again
+            run(2, "sha1", "failure", "2027-01-04T11:00:00", 4),
             run(3, "sha2", "failure", "2027-01-04T12:00:00", 3),
-            run(4, "sha2", "success", "2027-01-04T13:00:00", 10),  # passes on the same SHA
+            run(4, "sha2", "success", "2027-01-04T13:00:00", 10),
             run(5, "sha3", "success", "2027-01-04T14:00:00", 1),
             run(6, "main", "failure", "2027-01-04T15:00:00", 5, event="push"),
             run(7, "sha4", "cancelled", "2027-01-04T16:00:00", 1),
@@ -473,18 +472,16 @@ class SummaryTests(unittest.TestCase):
             job(1, 1, "failure", "2027-01-04T10:00:05Z", "2027-01-04T10:02:00Z",
                 [("success", "2027-01-04T10:00:20Z"), ("failure", "2027-01-04T10:00:30Z")]),
             job(1, 1, "success", "2027-01-04T10:00:05Z", "2027-01-04T10:01:00Z"),
-            job(3, 1, "failure", "2027-01-04T12:00:00Z", "2027-01-04T12:01:30Z"),  # no step data
+            job(3, 1, "failure", "2027-01-04T12:00:00Z", "2027-01-04T12:01:30Z"),
         ]
         result = metrics.summarize(runs, jobs, governance(), TODAY)
         self.assertEqual(result["runs_completed"], 7)
         self.assertEqual(result["failures"], 4)
         self.assertEqual(result["repeat_failures_unchanged_sha"], {"count": 1, "rate": 0.25})
         self.assertEqual(result["pass_after_fail_unchanged_sha"], 1)
-        # First failures: 30 s (step), 90 s (job), and 240 s and 300 s from whole runs.
         ttf = result["time_to_first_useful_failure_seconds"]
         self.assertEqual((ttf["samples"], ttf["approximated_from_run_duration"]), (4, 2))
         self.assertEqual((ttf["median"], ttf["p95"]), (165.0, 300.0))
-        # PR runs that passed or failed: 2, 4, 3, 10 and 1 minutes. Push and cancelled runs are excluded.
         pr = result["pr_duration_seconds"]
         self.assertEqual((pr["samples"], pr["median"], pr["p95"]), (5, 180.0, 600.0))
         self.assertEqual(result["window"]["first_run"], "2027-01-04T10:00:00Z")
@@ -532,7 +529,7 @@ class SummaryTests(unittest.TestCase):
         self.addCleanup(repo.dir.cleanup)
         with tempfile.TemporaryDirectory() as tmp:
             runs, jobs, out = Path(tmp, "runs.json"), Path(tmp, "jobs.json"), Path(tmp, "metrics.json")
-            runs.write_text(json.dumps([page, page2]))  # gh api --paginate --slurp
+            runs.write_text(json.dumps([page, page2]))
             jobs.write_text(json.dumps({"jobs": []}) + "\n" + json.dumps({"jobs": []}))
             gov = repo.root / "governance.json"
             gov.write_text(json.dumps(governance()))

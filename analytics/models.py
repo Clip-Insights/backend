@@ -1,5 +1,3 @@
-# analytics/models.py
-
 from django.db import models
 
 class AnalyticsData(models.Model):

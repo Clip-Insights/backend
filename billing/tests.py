@@ -12,14 +12,14 @@ from rest_framework.test import APIClient
 
 from billing.models import PaddlePlanMap, Subscription
 from billing.services import apply_subscription_event, plan_for_price_id
-from plans.models import Plan, UserPlan
+from plans.models import UserPlan
 from plans.services import get_plan_for
 
 User = get_user_model()
 
 
 def sync_paddle():
-    call_command("setup_billing", stdout=StringIO())  # noop provider fills fake ids
+    call_command("setup_billing", stdout=StringIO())
 
 
 def make_user(email="user@test.com"):
@@ -88,7 +88,7 @@ class WebhookEventTests(TestCase):
         sub = Subscription.objects.get(user=self.user)
         self.assertEqual((sub.plan.slug, sub.status, sub.billing_cycle), ("pro", "active", "monthly"))
         user_plan = UserPlan.objects.get(user=self.user)
-        self.assertIsNotNone(user_plan.expires_at)  # period end + grace
+        self.assertIsNotNone(user_plan.expires_at)
 
     def test_annual_price_maps_to_annual_cycle(self):
         data = self._event_data(items=[{"price": {"id": self.pro_map.paddle_price_id_annual}}])
@@ -105,7 +105,6 @@ class WebhookEventTests(TestCase):
         past = (now() - timedelta(days=1)).isoformat()
         apply_test_event(
             "subscription.updated", self._event_data(current_billing_period={"ends_at": past}))
-        # expires_at = yesterday + 2 days grace = tomorrow -> still pro
         self.assertEqual(effective_plan(self.user).slug, "pro")
         UserPlan.objects.filter(user=self.user).update(expires_at=now() - timedelta(hours=1))
         self.assertEqual(effective_plan(self.user).slug, "free")
@@ -113,7 +112,6 @@ class WebhookEventTests(TestCase):
     def test_unknown_user_is_skipped_and_unknown_price_grants_nothing(self):
         self.assertFalse(apply_test_event(
             "subscription.created", self._event_data(custom_data={"user_id": None})))
-        # Recorded, so that a replay can apply it once the price is mapped.
         self.assertTrue(apply_test_event(
             "subscription.created", self._event_data(items=[{"price": {"id": "pri_unknown"}}])))
         self.assertFalse(Subscription.objects.exists())
@@ -180,7 +178,7 @@ class BillingEndpointTests(TestCase):
         }
         response = self.client.post(reverse("billing-webhook"),
                                     json.dumps(payload), content_type="application/json")
-        self.assertEqual(response.status_code, 200)  # noop provider accepts signature
+        self.assertEqual(response.status_code, 200)
         self.assertEqual(effective_plan(self.user).slug, "pro")
 
     def test_webhook_ignores_non_subscription_events(self):

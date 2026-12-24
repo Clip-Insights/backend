@@ -78,7 +78,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def fetch(url: str, timeout: float) -> tuple[int, bytes]:
     request = urllib.request.Request(url, method="GET", headers={"User-Agent": "release-health-check"})
     try:
-        with urllib.request.build_opener(NoRedirect).open(request, timeout=timeout) as response:  # noqa: S310 - https only, allowlisted
+        with urllib.request.build_opener(NoRedirect).open(request, timeout=timeout) as response:  # noqa: S310
             return response.status, response.read(4096)
     except urllib.error.HTTPError as exc:
         return exc.code, b""

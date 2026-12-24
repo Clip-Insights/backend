@@ -19,9 +19,6 @@ def name_from_email(email):
 
 
 class UserRegistrationSerializer(serializers.ModelSerializer):
-    # Optional so sign-up needs only email and password. The model column stays
-    # required: create() fills a blank name from the email, the same fallback the
-    # Google sign-up path uses, so greetings and emails never show an empty name.
     name = serializers.CharField(max_length=200, required=False, allow_blank=True)
 
     class Meta:
@@ -103,9 +100,6 @@ class SendPasswordResetEmailSerializer(serializers.Serializer):
             try:
                 Util.send_email(data)
             except Exception as exc:
-                # Don't leak SMTP internals to the client, but log the real
-                # server response (e.g. the SMTPAuthenticationError code) so
-                # the cause is visible in Cloud Run logs.
                 logger.error(
                     "Failed to send password reset email to %s: %s", email, exc
                 )
@@ -141,13 +135,8 @@ class UserPasswordResetSerializer(serializers.Serializer):
             user.save()
             return attrs
 
-        except DjangoUnicodeDecodeError as identifier:
-            PasswordResetTokenGenerator().check_token(user, token)
+        except DjangoUnicodeDecodeError:
             raise serializers.ValidationError("Token is not Valid or Expired")
-
-
-
-# Response envelopes for the OpenAPI document; the login view builds its body by hand.
 
 
 class TokenPairSerializer(serializers.Serializer):
@@ -203,9 +192,6 @@ AccountDeletionBadRequestSerializer = PolymorphicProxySerializer(
     serializers=[AccountDeletionRefusedSerializer, DetailErrorSerializer],
     resource_type_field_name=None,
 )
-
-
-# Request bodies that the views read straight from request.data.
 
 
 class LogoutInputSerializer(serializers.Serializer):

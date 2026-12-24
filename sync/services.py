@@ -32,24 +32,16 @@ from .serializers import MAX_SCREENSHOT_BYTES, TYPE_NOTE, TYPE_SCREENSHOT, item_
 
 logger = logging.getLogger(__name__)
 
-# Gating is the admin-editable Plan.cloud_sync flag (True for pro and premium).
-MODE_ENABLED = "enabled"  # plan has cloud_sync: read and write
-MODE_READ_ONLY = "read_only"  # no cloud_sync, but retained server data: read, export, delete
-MODE_UNAVAILABLE = "unavailable"  # no cloud_sync and nothing stored
+MODE_ENABLED = "enabled"
+MODE_READ_ONLY = "read_only"
+MODE_UNAVAILABLE = "unavailable"
 
-# How long synced data is kept after a user loses cloud_sync (downgrade or
-# expiry) before cleanup_sync deletes it. Re-upgrading in time stops the clock.
 READ_ONLY_RETENTION = timedelta(days=90)
 
 UPLOAD_URL_TTL = timedelta(minutes=10)
 DOWNLOAD_URL_TTL = timedelta(minutes=15)
-# Pending uploads keep their quota reservation until upload_expires_at; the
-# cleanup command waits this much longer so an in-flight commit is not raced.
 PENDING_UPLOAD_GRACE = timedelta(hours=1)
 TOMBSTONE_RETENTION = timedelta(days=90)
-# Rows written within this window may still be joined by slower concurrent
-# transactions with earlier timestamps, so the final cursor of a pull stays
-# behind it. Clients re-receive those few rows; applying them is idempotent.
 FEED_SETTLE = timedelta(seconds=10)
 
 SYNC_MODELS = (Note, Screenshot, Insight)
@@ -78,9 +70,6 @@ class ItemRejected(Exception):
         self.message = message
 
 
-# --------------------------------------------------------------------------- #
-# Plan gating
-# --------------------------------------------------------------------------- #
 def has_retained_data(user) -> bool:
     return any(live(model.objects.filter(user=user)).exists() for model in SYNC_MODELS)
 
@@ -154,9 +143,6 @@ def require_mode(user, *, write: bool) -> tuple[Plan, str]:
     return plan, mode
 
 
-# --------------------------------------------------------------------------- #
-# Quota
-# --------------------------------------------------------------------------- #
 def pending_reserved_bytes(user, exclude_id=None) -> int:
     queryset = Screenshot.objects.filter(
         user=user,
@@ -170,7 +156,6 @@ def pending_reserved_bytes(user, exclude_id=None) -> int:
 
 
 def _storage_full(plan: Plan) -> LimitExceeded:
-    # Same reason and wording as the PDF upload path in files/views.py.
     return LimitExceeded(
         reason="storage_limit",
         message=f"You have used your {plan.storage_limit_mb} MB of storage. "
@@ -182,9 +167,6 @@ def max_screenshot_bytes(plan: Plan) -> int:
     return min(MAX_SCREENSHOT_BYTES, plan.max_file_size_bytes)
 
 
-# --------------------------------------------------------------------------- #
-# Push: last-write-wins upserts and tombstones
-# --------------------------------------------------------------------------- #
 def _check_note_limits(user, plan: Plan, data: dict, existing: Note | None) -> None:
     if len(data["text"]) > plan.max_note_chars:
         raise ItemRejected("note_too_long", f"Notes on your plan can be up to {plan.max_note_chars} characters.")
@@ -223,12 +205,10 @@ def _apply_note(user, plan: Plan, data: dict) -> tuple[str, Note]:
         _check_note_limits(user, plan, data, note)
 
     if note is None:
-        # A delete for a note the server never saw still leaves a tombstone,
-        # so a stale create arriving later loses the LWW comparison.
         note = Note(user=user, client_id=data["client_id"], platform=data["platform"], content_id=data["content_id"])
         note.created_at = data["created_at"]
     if data["deleted"]:
-        note.text = ""  # tombstones keep no content
+        note.text = ""
         note.deleted_at = note.deleted_at or now()
     else:
         note.text = data["text"]
@@ -249,8 +229,6 @@ def _apply_insight(user, plan: Plan, kind: str, data: dict) -> tuple[str, Insigh
             return outcome, insight
     else:
         insight = Insight(**key)
-    # Unlike screenshots, a newer write revives a deleted insight: regenerating
-    # a summary after clearing it must sync.
     insight.text = "" if data["deleted"] else data["text"]
     insight.deleted_at = (insight.deleted_at or now()) if data["deleted"] else None
     insight.client_updated_at = data["updated_at"]
@@ -260,11 +238,10 @@ def _apply_insight(user, plan: Plan, kind: str, data: dict) -> tuple[str, Insigh
 
 
 def _tombstone_screenshot(screenshot: Screenshot, updated_at: datetime) -> None:
-    # The bytes are deleted through the durable queue once this commits.
     queue_object_deletions(ObjectDeletion.STORAGE_PRIVATE, [screenshot.storage_key], REASON_SCREENSHOT_DELETED)
     screenshot.storage_key = ""
     screenshot.deleted_at = now()
-    screenshot.status = Screenshot.STATUS_COMMITTED  # tombstones must reach the feed
+    screenshot.status = Screenshot.STATUS_COMMITTED
     screenshot.upload_expires_at = None
     screenshot.client_updated_at = max(screenshot.client_updated_at, updated_at)
     screenshot.touch()
@@ -272,8 +249,6 @@ def _tombstone_screenshot(screenshot: Screenshot, updated_at: datetime) -> None:
 
 
 def _apply_screenshot_delete(user, plan: Plan, data: dict) -> tuple[str, Screenshot]:
-    # Screenshots are immutable, so there is no newer edit a delete could
-    # overwrite: a delete always wins and the tombstone is final.
     screenshot = Screenshot.objects.select_for_update().filter(user=user, client_id=data["client_id"]).first()
     if screenshot is not None:
         _check_same_content(screenshot, data)
@@ -306,19 +281,12 @@ def apply_push_item(user, plan: Plan, mode: str, item_type: str, data: dict) -> 
                     return _apply_screenshot_delete(user, plan, data)
                 return _apply_insight(user, plan, item_type, data)
         except IntegrityError:
-            # Two requests created the same row concurrently; the retry finds
-            # the winner's row and applies last-write-wins against it.
             if attempt:
                 raise
     raise AssertionError("unreachable")
 
 
-# --------------------------------------------------------------------------- #
-# Screenshot upload: request URL -> client PUTs to bucket -> commit
-# --------------------------------------------------------------------------- #
 def screenshot_key(user, client_id) -> str:
-    # Stable per screenshot (no extension), so a retried request with another
-    # content type overwrites the same object instead of orphaning one.
     return f"sync/{user.id}/screenshots/{client_id}"
 
 
@@ -418,8 +386,6 @@ def commit_screenshot(user, client_id) -> dict:
     plan, _ = require_mode(user, write=True)
     storage = get_private_storage()
 
-    # Check the object size outside any DB transaction/lock so slow storage I/O
-    # never holds a row lock.
     existing = Screenshot.objects.filter(user=user, client_id=client_id).first()
     if existing is None:
         raise SyncError("not_found", "No upload was requested for this screenshot.", status.HTTP_404_NOT_FOUND)
@@ -456,7 +422,6 @@ def commit_screenshot(user, client_id) -> dict:
                     status.HTTP_422_UNPROCESSABLE_ENTITY,
                 ),
             )
-        # Committed usage excludes this row, so this is the authoritative check.
         if size > storage_info(user)["remaining_space"]:
             return "rejected", screenshot, _storage_full(plan)
 
@@ -469,7 +434,6 @@ def commit_screenshot(user, client_id) -> dict:
 
     outcome, screenshot, rejection = run_in_atomic_with_retry(_commit)
     if rejection is not None:
-        # Outside the atomic block so the reservation release is not rolled back.
         _discard_upload(screenshot, storage)
         raise rejection
     return {"status": outcome, "screenshot": screenshot}
@@ -487,9 +451,6 @@ def payload(obj, storage=None) -> dict:
     return item_payload(obj, image_url=url)
 
 
-# --------------------------------------------------------------------------- #
-# Pull: keyset feed over (server_updated_at, id) across all item tables
-# --------------------------------------------------------------------------- #
 class InvalidCursor(SyncError):
     def __init__(self):
         super().__init__("invalid_cursor", "The sync cursor is not valid.", status.HTTP_400_BAD_REQUEST)
@@ -584,9 +545,6 @@ def status_payload(user) -> dict:
     }
 
 
-# --------------------------------------------------------------------------- #
-# Cleanup (management command), downgrade retention and account deletion
-# --------------------------------------------------------------------------- #
 def storage_keys_for_user(user) -> list[str]:
     return list(Screenshot.objects.filter(user=user).exclude(storage_key="").values_list("storage_key", flat=True))
 
@@ -619,7 +577,6 @@ def cleanup(dry_run: bool = False) -> dict:
         "object_errors": 0,
     }
 
-    # 1. Upload URLs never committed: drop the row, queue the (maybe) uploaded object.
     expired = Screenshot.objects.filter(
         status=Screenshot.STATUS_PENDING, upload_expires_at__lt=now() - PENDING_UPLOAD_GRACE
     )
@@ -632,10 +589,6 @@ def cleanup(dry_run: bool = False) -> dict:
                 )
                 screenshot.delete()
 
-    # 2. Read-only retention: start clocks missed by request-time checks (an
-    #    entitlement that simply expired), clear them for re-upgraded users,
-    #    and delete data whose 90 days have passed. The plan is re-resolved
-    #    here, so a user who re-upgraded is never purged.
     horizon = now() - READ_ONLY_RETENTION
     for user in _users_to_check_for_retention():
         had_clock = SyncState.objects.filter(user=user, read_only_since__isnull=False).exists()
@@ -647,13 +600,11 @@ def cleanup(dry_run: bool = False) -> dict:
             if not dry_run:
                 purge_user_sync_data(user, REASON_READ_ONLY_EXPIRED)
 
-    # 3. Tombstones past retention (clients with older cursors get 410).
     tombstone_horizon = now() - TOMBSTONE_RETENTION
     for model in SYNC_MODELS:
         stale = model.objects.filter(deleted_at__lt=tombstone_horizon)
         counts["purged_tombstones"] += stale.count() if dry_run else stale.delete()[0]
 
-    # 4. Queued object deletes (screenshots and PDFs), including retries.
     if dry_run:
         counts["objects_deleted"] = ObjectDeletion.objects.count()
     else:

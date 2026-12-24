@@ -11,7 +11,6 @@ if TYPE_CHECKING:
     from integrations.oauth.base import OAuthVerifier
     from integrations.payment.base import PaymentProvider
     from integrations.storage.base import ObjectStorageProvider
-    from integrations.transcription.base import TranscriptionProvider
     from integrations.vectorstore.base import VectorStoreProvider
 
 _PROVIDERS = {
@@ -19,9 +18,6 @@ _PROVIDERS = {
         "fireworks": "integrations.llm.fireworks.FireworksLLM",
         "gemini": "integrations.llm.gemini.GeminiLLM",
         "noop": "integrations.llm.noop.NoopLLM",
-    },
-    "transcription": {
-        "groq": "integrations.transcription.groq_whisper.GroqWhisperTranscription",
     },
     "embedding": {
         "fireworks": "integrations.embeddings.fireworks.FireworksEmbeddings",
@@ -36,7 +32,6 @@ _PROVIDERS = {
         "s3": "integrations.storage.s3.S3Storage",
         "memory": "integrations.storage.memory.MemoryStorage",
     },
-    # Same providers, separate capability: a bucket without public access.
     "private_storage": {
         "s3": "integrations.storage.s3.PrivateS3Storage",
         "memory": "integrations.storage.memory.MemoryStorage",
@@ -59,15 +54,12 @@ _PROVIDERS = {
     },
 }
 
-# Env var and default provider for each kind. The getters below and the Django
-# system check (core/checks.py) both read this, so they cannot drift apart.
 _SELECTORS = {
     "llm": ("LLM_PROVIDER", "fireworks"),
-    "transcription": ("TRANSCRIPTION_PROVIDER", "groq"),
     "embedding": ("EMBEDDING_PROVIDER", "fireworks"),
     "vectorstore": ("VECTORSTORE_PROVIDER", "cockroach"),
     "storage": ("STORAGE_PROVIDER", "s3"),
-    "private_storage": ("PRIVATE_STORAGE_PROVIDER", None),  # falls back to STORAGE_PROVIDER
+    "private_storage": ("PRIVATE_STORAGE_PROVIDER", None),
     "email": ("EMAIL_PROVIDER", "smtp"),
     "oauth": ("OAUTH_PROVIDER", "google"),
     "analytics": ("ANALYTICS_PROVIDER", "ga4"),
@@ -116,10 +108,6 @@ def _get(kind: str) -> Any:
 
 def get_llm() -> "LLMProvider":
     return cast("LLMProvider", _get("llm"))
-
-
-def get_transcription() -> "TranscriptionProvider":
-    return cast("TranscriptionProvider", _get("transcription"))
 
 
 def get_embeddings() -> "EmbeddingProvider":

@@ -26,7 +26,6 @@ from videos.services.summarize import generate_summary
 
 logger = logging.getLogger(__name__)
 
-# Estimated characters per LLM token, shared with clients via TokenLimitView.
 CHARS_PER_TOKEN = 3
 
 
@@ -57,8 +56,6 @@ class ChatView(APIView):
         plan = get_plan_for(request.user)
         enforce_daily_limit(request.user, plan, UsageEvent.KIND_CHAT)
 
-        # Oversized input is truncated, not rejected: the user still gets an
-        # answer and the client warns about the cut (see product requirement).
         user_query = user_query[: plan.max_chat_query_chars]
         transcript_budget_chars = plan.transcript_token_budget * CHARS_PER_TOKEN
         if transcription:
@@ -69,8 +66,6 @@ class ChatView(APIView):
         def generate_streaming_response():
             def _record_completed_chat():
                 try:
-                    # Single non-retried write before [DONE]: retrying an uncertain
-                    # commit could double-charge, and provider failures never reach here.
                     record_usage(user, UsageEvent.KIND_CHAT)
                 except Exception as exc:
                     raise _UsageAccountingError("Failed to record chat usage") from exc

@@ -16,8 +16,6 @@ class AccountTests(APITestCase):
             name="Test User",
             password="testpassword123"
         )
-        # create_user makes an inactive, unverified user; activate it so login and
-        # JWT-authenticated endpoints work (Django/SimpleJWT reject inactive users).
         self.user.is_active = True
         self.user.is_verified = True
         self.user.save(update_fields=["is_active", "is_verified"])
@@ -154,6 +152,14 @@ class AccountTests(APITestCase):
         response = self.client.post(
             self.change_password_url, data, **self.auth_headers)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_password_reset_rejects_a_non_utf8_user_id(self):
+        response = self.client.post(
+            f"{self.reset_password_url}_w/invalid/", {"password": "newpassword123"}
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password("testpassword123"))
 
     def test_password_reset_request(self):
         data = {"email": "test@example.com"}

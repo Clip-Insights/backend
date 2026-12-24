@@ -25,7 +25,6 @@ import gate
 
 API = "https://api.github.com"
 TIMEOUT_SECONDS = 25 * 60
-# Unauthenticated requests are limited to 60 an hour for each address.
 POLL_SECONDS = 45
 
 
@@ -73,7 +72,6 @@ def wait(
                 return passed
             state = "required checks have not finished"
         except (OSError, ValueError, KeyError, TypeError) as exc:
-            # Rate limits, outages and malformed answers: try again until the deadline.
             state = f"GitHub could not be read ({type(exc).__name__}: {exc})"
         if clock() + POLL_SECONDS > deadline:
             raise gate.GateError(f"gave up after {TIMEOUT_SECONDS // 60} minutes: {state}")

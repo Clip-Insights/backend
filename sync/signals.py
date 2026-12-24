@@ -34,6 +34,5 @@ def update_read_only_clock(sender, instance, raw=False, **kwargs):
 
     from .services import read_only_clock
 
-    # A fresh user instance: the caller's may cache the previous UserPlan.
     user = get_user_model().objects.get(pk=instance.user_id)
     read_only_clock(user, get_plan_for(user))

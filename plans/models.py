@@ -28,7 +28,6 @@ class Plan(models.Model):
     is_active = models.BooleanField(default=True, help_text="Inactive plans are hidden from clients")
     sort_order = models.PositiveSmallIntegerField(default=0)
 
-    # AI limits (rolling 24h windows). Summary and key points are one request.
     daily_summaries = models.PositiveIntegerField(default=0)
     daily_chat_messages = models.PositiveIntegerField(default=0)
     max_chat_query_chars = models.PositiveIntegerField(default=0)
@@ -36,17 +35,13 @@ class Plan(models.Model):
         default=0, help_text="Max transcript tokens sent per AI request (video token limit)"
     )
 
-    # Storage limits
     storage_limit_mb = models.PositiveIntegerField(default=0)
     max_file_size_mb = models.PositiveIntegerField(default=0)
 
-    # Client-enforced limits (notes/screenshots live only in the browser; the
-    # backend is still the single source of truth for their values).
     max_note_chars = models.PositiveIntegerField(default=0)
     max_notes_per_video = models.PositiveIntegerField(default=0)
     max_screenshots_per_video = models.PositiveIntegerField(default=0)
 
-    # Features
     cloud_sync = models.BooleanField(
         default=False,
         help_text="Sync extension notes, screenshots, summaries and key points to the server",

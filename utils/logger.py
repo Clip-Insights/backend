@@ -6,7 +6,6 @@ class TracebackFormatter(logging.Formatter):
     def format(self, record):
         log_msg = super().format(record)
 
-        # Auto include traceback if error
         exc = record.exc_info
         if not exc and record.levelno >= logging.ERROR:
             exc = sys.exc_info()

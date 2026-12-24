@@ -55,7 +55,6 @@ class ObjectDeletionRetryTests(APITestCase):
         self.user_a = make_user("alice-del@example.test", "Alice")
         self.user_b = make_user("bob-del@example.test", "Bob")
 
-        # Unrelated live objects for User A and User B in BOTH buckets.
         self.live_doc_a_key = f"userspace/{self.user_a.id}/live-a.pdf"
         self.live_doc_a_bytes = b"%PDF-live-alice"
         self.documents.put(self.live_doc_a_key, self.live_doc_a_bytes, "application/pdf")
@@ -120,7 +119,6 @@ class ObjectDeletionRetryTests(APITestCase):
                 REASON_SCREENSHOT_DELETED,
             )
 
-        # Succeeded keys were deleted and dequeued; failing keys stayed queued with attempts=1.
         self.assertFalse(self.documents.exists(ok_doc_key))
         self.assertFalse(self.private.exists(ok_priv_key))
         self.assertTrue(self.documents.exists(fail_doc_key))
@@ -135,7 +133,6 @@ class ObjectDeletionRetryTests(APITestCase):
         self.assertEqual(ObjectDeletion.objects.count(), 2)
         self._assert_unrelated_objects_intact()
 
-        # Second transient failure increments attempts cleanly without losing queue rows.
         with (
             patch.object(self.documents, "delete", side_effect=flaky_doc_delete),
             patch.object(self.private, "delete", side_effect=flaky_priv_delete),
@@ -147,7 +144,6 @@ class ObjectDeletionRetryTests(APITestCase):
         self.assertEqual((doc_row.attempts, priv_row.attempts), (2, 2))
         self._assert_unrelated_objects_intact()
 
-        # Storage recovers -> cleanup() drains both queued rows cleanly.
         counts = cleanup()
         self.assertEqual(counts["objects_deleted"], 2)
         self.assertEqual(counts["object_errors"], 0)
@@ -158,7 +154,6 @@ class ObjectDeletionRetryTests(APITestCase):
 
     @override_settings(API_THROTTLE_RATES={"account_delete": "1000/hour"})
     def test_account_deletion_transient_failure_retry_never_deletes_other_users_objects(self):
-        # Seed User A and User B with DB rows matching their storage objects.
         pdf_a_key = f"userspace/{self.user_a.id}/delete-me.pdf"
         self.documents.put(pdf_a_key, b"%PDF-delete-a", "application/pdf")
         File.objects.create(
@@ -214,7 +209,6 @@ class ObjectDeletionRetryTests(APITestCase):
         self.assertTrue(self.documents.exists(self.live_doc_b_key))
         self.assertTrue(self.private.exists(self.live_priv_b_key))
 
-        # Storage recovers -> cleanup_sync drains User A's keys and preserves User B's keys & rows.
         call_command("cleanup_sync", stdout=StringIO())
         self.assertFalse(ObjectDeletion.objects.exists())
         self.assertFalse(self.documents.exists(pdf_a_key))
@@ -239,7 +233,6 @@ class PartialFolderAndFileDeletionRetryTests(APITestCase):
         self.client_a = APIClient()
         self.client_a.force_authenticate(user=self.user_a)
 
-        # Unrelated data belonging to User A (other folder + unfiled + private screenshot) and User B.
         self.other_folder_a = Folder.objects.create(name="Keep Folder", user_id=self.user_a.id)
         self.keep_key_a = f"userspace/{self.user_a.id}/keep.pdf"
         self.keep_bytes_a = b"%PDF-keep-alice"
@@ -327,7 +320,6 @@ class PartialFolderAndFileDeletionRetryTests(APITestCase):
         self.assertEqual(body1["files_remaining"], 1)
         self.assertEqual(len(body1["s3_errors"]), 1)
 
-        # ok_file is gone; flaky_file AND target_folder MUST still exist intact!
         self.assertFalse(File.objects.filter(id=ok_file.id).exists())
         self.assertFalse(self.documents.exists(ok_key))
         self.assertTrue(File.objects.filter(id=flaky_file.id).exists())
@@ -335,7 +327,6 @@ class PartialFolderAndFileDeletionRetryTests(APITestCase):
         self.assertTrue(Folder.objects.filter(id=target_folder.id).exists())
         self._assert_unrelated_data_intact()
 
-        # Once storage recovers, retrying the folder delete removes the remaining file and folder.
         resp2 = self.client_a.delete(
             reverse("folders"), {"folder_id": str(target_folder.id)}, format="json"
         )
@@ -456,7 +447,6 @@ class PartialFolderAndFileDeletionRetryTests(APITestCase):
         self.assertEqual(resp.json(), {"error": "Upload failed. Please try again."})
         self.assertNotIn(secret, resp.content.decode())
         self.assertFalse(File.objects.filter(name="db-fails.pdf").exists())
-        # The uploaded object was removed again, not left orphaned or queued.
         self.assertEqual(set(self.documents.objects), before)
         self.assertFalse(ObjectDeletion.objects.exists())
         self._assert_unrelated_data_intact()

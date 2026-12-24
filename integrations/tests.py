@@ -13,9 +13,6 @@ from integrations.llm.noop import NoopLLM
 from integrations.vectorstore.memory import MemoryVectorStore
 
 
-# --------------------------------------------------------------------------- #
-# APIKeyManager
-# --------------------------------------------------------------------------- #
 def test_key_manager_rotates_round_robin():
     manager = APIKeyManager(["a", "b", "c"])
     assert [manager.get_next_key() for _ in range(4)] == ["a", "b", "c", "a"]
@@ -37,9 +34,6 @@ def test_load_api_keys_missing_raises(monkeypatch):
         load_api_keys("MY_KEYS")
 
 
-# --------------------------------------------------------------------------- #
-# Provider registry
-# --------------------------------------------------------------------------- #
 def test_registry_unknown_provider_raises(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "does-not-exist")
     registry._singletons.clear()
@@ -62,7 +56,6 @@ def test_registry_resolves_embeddings_and_vectorstore(monkeypatch):
     registry._singletons.clear()
     assert isinstance(registry.get_embeddings(), NoopEmbeddings)
     assert isinstance(registry.get_vectorstore(), MemoryVectorStore)
-    # Singleton per provider.
     assert registry.get_vectorstore() is registry.get_vectorstore()
 
 
@@ -78,7 +71,7 @@ def test_registry_resolves_fireworks_providers(monkeypatch):
     embeddings = registry.get_embeddings()
     assert isinstance(llm, FireworksLLM)
     assert isinstance(embeddings, FireworksEmbeddings)
-    assert embeddings.model_id  # env-driven; used as RAG store key prefix
+    assert embeddings.model_id
     assert registry.get_llm() is llm
     assert registry.get_embeddings() is embeddings
 
@@ -134,9 +127,6 @@ def test_fireworks_embeddings_nomic_prefixes(monkeypatch):
     assert captured["kwargs"]["input"] == ["search_query: hello"]
 
 
-# --------------------------------------------------------------------------- #
-# NoopLLM
-# --------------------------------------------------------------------------- #
 def test_noop_complete_and_stream():
     llm = NoopLLM()
     assert llm.complete("hi") == "[noop llm response]"
@@ -151,9 +141,6 @@ def test_noop_structured_returns_model_instance():
     assert isinstance(llm.structured("hi", Sample), Sample)
 
 
-# --------------------------------------------------------------------------- #
-# Embeddings + vector store (RAG layer)
-# --------------------------------------------------------------------------- #
 def test_noop_embeddings_are_deterministic_and_sized():
     embeddings = NoopEmbeddings()
     assert embeddings.embed_query("hello") == embeddings.embed_query("hello")
@@ -171,7 +158,6 @@ def test_memory_store_add_has_and_ranks_by_similarity():
     store.add_video("v1", chunks, embeddings)
 
     assert store.has_video("v1") is True
-    # Query closest to [1,0] should surface "alpha" then "gamma".
     results = store.similarity_search("v1", [1.0, 0.0], k=2)
     assert results == ["alpha", "gamma"]
 

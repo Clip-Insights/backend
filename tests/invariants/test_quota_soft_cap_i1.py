@@ -53,9 +53,6 @@ def next_credit_after_overshoot(user, kind: str, limit: int) -> str:
     return (times[len(times) - limit] + USAGE_WINDOW).isoformat()
 
 
-# --------------------------------------------------------------------------- #
-# Cutoff: blocked at the advertised reset instant, allowed 1 µs later
-# --------------------------------------------------------------------------- #
 class InclusiveCutoffAtResetInstantTests(APITestCase):
     def test_summary_refused_at_advertised_reset_and_admitted_one_microsecond_later(self):
         user = make_user("i1-cutoff@example.test")
@@ -78,20 +75,15 @@ class InclusiveCutoffAtResetInstantTests(APITestCase):
 
         self.assertEqual(advertised.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
         self.assertEqual(advertised.json()["resets_at"], reset.isoformat())
-        # Inclusive cutoff: the event still counts at exactly `resets_at`.
         self.assertEqual(at_reset.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
         self.assertEqual(at_reset.json()["reason"], "daily_summary_limit")
         self.assertEqual(at_reset.json()["resets_at"], reset.isoformat())
         self.assertEqual(me.json()["usage"]["summary"]["used"], limit)
-        # One microsecond later every seeded event has left the window.
         self.assertEqual(after_reset.status_code, status.HTTP_200_OK)
         self.assertEqual(generate.call_count, 1)
         self.assertEqual(charged(user, UsageEvent.KIND_SUMMARY), limit + 1)
 
 
-# --------------------------------------------------------------------------- #
-# Soft cap, chat: two streams admitted on the last credit both finish and charge
-# --------------------------------------------------------------------------- #
 class LastChatCreditSoftCapTests(APITestCase):
     def test_two_chats_admitted_on_last_credit_both_charge_then_next_is_refused(self):
         """No thread is needed: admission runs when the view returns, the charge
@@ -108,7 +100,6 @@ class LastChatCreditSoftCapTests(APITestCase):
         with frozen_clock(T0), patch("videos.services.chat.get_llm", return_value=llm):
             a = first.post(reverse("chat"), CHAT_PAYLOAD, format="json")
             b = second.post(reverse("chat"), CHAT_PAYLOAD, format="json")
-            # Both admitted on the single remaining credit; nothing charged yet.
             self.assertEqual((a.status_code, b.status_code), (200, 200))
             self.assertTrue(a.streaming and b.streaming)
             self.assertEqual(charged(user, UsageEvent.KIND_CHAT), limit - 1)
@@ -119,25 +110,20 @@ class LastChatCreditSoftCapTests(APITestCase):
         for body in bodies:
             self.assertTrue(body.endswith(b"data: [DONE]\n\n"), body)
         self.assertEqual(llm.chat_calls, 2)
-        # Soft cap: overshoot of exactly one (two admitted on one credit).
         self.assertEqual(charged(user, UsageEvent.KIND_CHAT), limit + 1)
 
         self.assertEqual(refused.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
         self.assertEqual(refused.json()["reason"], "daily_chat_limit")
         self.assertEqual(
             refused.json()["resets_at"], next_credit_after_overshoot(user, UsageEvent.KIND_CHAT, limit))
-        self.assertEqual(llm.chat_calls, 2)  # refused before the provider
+        self.assertEqual(llm.chat_calls, 2)
         self.assertEqual(charged(user, UsageEvent.KIND_CHAT), limit + 1)
 
 
-# --------------------------------------------------------------------------- #
-# Soft cap, summary: real overlap on two DB connections
-# --------------------------------------------------------------------------- #
 class LastSummaryCreditSoftCapThreadTests(APITransactionTestCase):
     """Two independent DB connections; ordering via Events, no sleeps."""
 
     def _post_teardown(self):
-        # Same workaround as test_quota_concurrency: keep the migration-seeded plans.
         saved_plans = list(Plan.objects.values())
         super()._post_teardown()
         if saved_plans:
@@ -180,11 +166,11 @@ class LastSummaryCreditSoftCapThreadTests(APITransactionTestCase):
                 client = APIClient()
                 client.force_authenticate(user=reload(user))
                 results[name] = client.post(reverse("summary"), SUMMARY_PAYLOAD, format="json")
-            except BaseException as exc:  # surfaced below
+            except BaseException as exc:
                 errors.append((name, exc))
             finally:
                 if name == "b":
-                    b_generating.set()  # never leave a blocked if b fails early
+                    b_generating.set()
                 connections.close_all()
 
         with frozen_clock(T0), patch("videos.views.generate_summary", side_effect=fake_generate):
@@ -202,7 +188,6 @@ class LastSummaryCreditSoftCapThreadTests(APITransactionTestCase):
             self.assertEqual(
                 (results["a"].status_code, results["b"].status_code), (200, 200),
                 f"a={results['a'].content!r} b={results['b'].content!r}")
-            # B generated while A was in flight and before either was charged.
             self.assertEqual(callers, ["a", "b"])
             self.assertEqual(charged_when_b_generated, [limit - 1])
             self.assertEqual(charged(user, UsageEvent.KIND_SUMMARY), limit + 1)
@@ -215,5 +200,5 @@ class LastSummaryCreditSoftCapThreadTests(APITransactionTestCase):
         self.assertEqual(refused.json()["reason"], "daily_summary_limit")
         self.assertEqual(
             refused.json()["resets_at"], next_credit_after_overshoot(user, UsageEvent.KIND_SUMMARY, limit))
-        self.assertEqual(callers, ["a", "b"])  # refused before generation
+        self.assertEqual(callers, ["a", "b"])
         self.assertEqual(charged(user, UsageEvent.KIND_SUMMARY), limit + 1)

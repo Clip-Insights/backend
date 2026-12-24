@@ -179,7 +179,7 @@ class PaddleWebhookView(APIView):
     """Receives Paddle notifications. Signature-verified, so AllowAny is safe."""
 
     permission_classes = [AllowAny]
-    authentication_classes = []  # Paddle can't send our JWTs
+    authentication_classes = []
 
     @extend_schema(
         auth=[],
@@ -214,5 +214,4 @@ class PaddleWebhookView(APIView):
             apply_subscription_event(event_type, event.get("data") or {}, event_id=event_id, occurred_at=occurred_at)
         else:
             logger.info("Ignoring Paddle event %s", event_type)
-        # Always 200 for processed/ignored events so Paddle doesn't retry forever.
         return Response({"ok": True})

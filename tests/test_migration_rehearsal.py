@@ -37,9 +37,6 @@ def _write(root: Path, rel: str, content: str) -> None:
     path.write_text(content, encoding="utf-8")
 
 
-# --------------------------------------------------------------------------- #
-# 1. Base migration immutability
-# --------------------------------------------------------------------------- #
 def test_immutability_passes_when_base_migrations_are_identical_and_new_ones_added(tmp_path):
     base = tmp_path / "base"
     cand = tmp_path / "cand"
@@ -96,15 +93,7 @@ def test_immutability_fails_on_renamed_migration_and_names_the_original_file(tmp
     assert "sync/migrations/0001_initial.py" in errors[0]
 
 
-# --------------------------------------------------------------------------- #
-# 2. Target computation on a synthetic migration graph
-# --------------------------------------------------------------------------- #
 def test_compute_base_targets_on_synthetic_multi_app_graph():
-    # Candidate graph:
-    #   account: 0001 -> 0002 -> 0003 (candidate adds 0003)
-    #   plans:   0001 -> 0002 (depends on account.0002); candidate adds 0003
-    #   billing: 0001 (brand-new app absent at base)
-    #   sync:    0001 -> (0002_a, 0002_b) -> 0003_merge (base had unmerged branch)
     graph = {
         ("auth", "0001_initial"): set(),
         ("account", "0001_initial"): {("auth", "0001_initial")},
@@ -157,11 +146,9 @@ def test_compute_third_party_base_leaves_respects_first_party_dependencies():
         ("admin", "0001_initial"): {("account", "0001_initial")},
         ("admin", "0002_logentry"): {("admin", "0001_initial")},
     }
-    # When account is absent at base, admin cannot be migrated yet, while sessions can.
     assert compute_third_party_base_leaves(graph, [], ["account"]) == [
         ("sessions", "0001_initial")
     ]
-    # Once account.0001_initial is at base, admin's leaf is included too.
     assert compute_third_party_base_leaves(
         graph, [("account", "0001_initial")], ["account"]
     ) == [
@@ -187,9 +174,6 @@ def test_base_migration_nodes_maps_custom_app_labels(tmp_path):
     }
 
 
-# --------------------------------------------------------------------------- #
-# 3. Deterministic value generator
-# --------------------------------------------------------------------------- #
 def _named(field_obj: models.Field, name: str) -> models.Field:
     field_obj.set_attributes_from_name(name)
     return field_obj
@@ -239,7 +223,7 @@ def test_generator_varies_unique_types_deterministically():
     for field_obj in cases:
         v1 = generate_field_value("app.M", field_obj, 1)
         v2 = generate_field_value("app.M", field_obj, 2)
-        assert v1 == generate_field_value("app.M", field_obj, 1)  # deterministic
+        assert v1 == generate_field_value("app.M", field_obj, 1)
         assert v1 != v2, f"{field_obj.name} did not vary between rows"
 
     assert isinstance(generate_field_value("app.M", cases[3], 1), UUID)
@@ -270,9 +254,6 @@ def test_generator_honors_explicit_field_override():
     assert generate_field_value("app.M", field_obj, 7, overrides=overrides) == "CUSTOM-7"
 
 
-# --------------------------------------------------------------------------- #
-# 4. FK dependency ordering and cycle breaking
-# --------------------------------------------------------------------------- #
 def test_order_models_places_parents_before_children():
     deps = [
         ModelDependency("plans.UserPlan", "account.User", "user", nullable=False),
@@ -312,9 +293,6 @@ def test_order_models_rejects_non_nullable_cycle():
         order_models(["app.A", "app.B"], deps)
 
 
-# --------------------------------------------------------------------------- #
-# 5. Refusals: nothing is reported as verified unless the rehearsal ran
-# --------------------------------------------------------------------------- #
 @pytest.mark.django_db
 def test_rehearsal_refuses_a_database_that_is_not_fresh(tmp_path):
     base = tmp_path / "base"

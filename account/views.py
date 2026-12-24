@@ -56,7 +56,7 @@ from django.utils.encoding import smart_str, DjangoUnicodeDecodeError
 
 logger = logging.getLogger(__name__)
 
-User = get_user_model()  # This will get your custom User model
+User = get_user_model()
 
 
 def get_tokens_for_user(user):
@@ -158,7 +158,6 @@ class UserLoginView(APIView):
                 status=status.HTTP_401_UNAUTHORIZED,
             )
 
-        # authenticate() rejects inactive users; check password first, then gate on verify.
         if not user.is_active or not user.is_verified:
             if settings.ENVIRONMENT != "production":
                 user.is_active = True
@@ -329,8 +328,6 @@ class GoogleLoginView(APIView):
             )
 
         except ValueError as e:
-            # The verifier's message says which check failed (audience, expiry,
-            # clock skew, missing client id) — essential for diagnosing sign-in.
             logger.warning("Google login rejected: %s", e)
             return Response(
                 {'error': 'Invalid Google token'},
@@ -475,9 +472,6 @@ class ResendVerificationView(APIView):
             pass
 
         return Response(success_msg, status=status.HTTP_200_OK)
-
-
-# simplejwt's views, subclassed only to document their bodies.
 
 
 @extend_schema_view(

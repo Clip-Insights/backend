@@ -42,7 +42,7 @@ uv run python manage.py runserver
 
 The API is served at `http://127.0.0.1:8000/`. Health check: `GET /health/`.
 
-Retired transcription integrations are outside the public API; the extension reads video captions directly.
+The extension reads video captions directly.
 
 ### Environment variables
 
@@ -116,7 +116,7 @@ docker run -p 8080:8080 --env-file .env clip-insights-be
 ./  (repository root)
   core/           # settings, root URLs, ASGI/WSGI, health check
   account/        # custom User, auth, JWT, Google OAuth, email
-  videos/         # AI features: chat (RAG), summary, key points, transcribe
+  videos/         # AI features: chat (RAG), summary, key points
   files/          # user file/folder storage on S3 + quota
   plans/          # plans, per-user usage limits & enforcement
   sync/           # paid-plan sync of extension notes/screenshots (cleanup_sync command)
