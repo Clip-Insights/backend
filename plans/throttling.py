@@ -15,10 +15,11 @@ from datetime import UTC, datetime, timedelta
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
+from django.db import DatabaseError
 from django.utils.timezone import now
 from rest_framework.throttling import ScopedRateThrottle
 
-from utils.db import run_in_atomic_with_retry
+from utils.db import is_serialization_failure, run_in_atomic_with_retry
 
 from .models import ThrottleAttempt
 from .services import LimitExceeded
@@ -37,7 +38,14 @@ class ScopedUserThrottle(ScopedRateThrottle):
 class DatabaseScopedUserThrottle(ScopedUserThrottle):
     """Shared cross-instance throttle backed by `plans.ThrottleAttempt`."""
 
+    max_retry_attempts = 12
+    retry_base_backoff = 0.01
+    retry_max_backoff = 0.15
+    retry_max_elapsed = 2.5
+    contention_retry_after = 5.0
+
     def allow_request(self, request, view):
+        self._contention_wait: float | None = None
         self.scope = getattr(view, self.scope_attr, None)
         if not self.scope:
             return True
@@ -57,11 +65,6 @@ class DatabaseScopedUserThrottle(ScopedUserThrottle):
         expires_dt = now_dt + timedelta(seconds=self.duration)
 
         def check_and_record() -> tuple[bool, list[float]]:
-            ThrottleAttempt.objects.filter(
-                scope=self.scope,
-                cache_key=self.key,
-                expires_at__lte=now_dt,
-            ).delete()
             recent = list(
                 ThrottleAttempt.objects.filter(
                     scope=self.scope,
@@ -85,8 +88,28 @@ class DatabaseScopedUserThrottle(ScopedUserThrottle):
             history.insert(0, self.now)
             return True, history
 
-        allowed, self.history = run_in_atomic_with_retry(check_and_record)
+        try:
+            allowed, self.history = run_in_atomic_with_retry(
+                check_and_record,
+                max_attempts=self.max_retry_attempts,
+                base_backoff=self.retry_base_backoff,
+                max_backoff=self.retry_max_backoff,
+                max_elapsed=self.retry_max_elapsed,
+            )
+        except DatabaseError as exc:
+            if is_serialization_failure(exc):
+                # Fail closed under extreme write contention on this throttle key
+                # instead of returning 500; let unrelated DB errors propagate.
+                self._contention_wait = self.contention_retry_after
+                self.history = []
+                return False
+            raise
         return allowed
+
+    def wait(self):
+        if getattr(self, "_contention_wait", None) is not None:
+            return float(self._contention_wait)
+        return super().wait()
 
 
 class RateLimited(LimitExceeded):

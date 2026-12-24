@@ -4,17 +4,18 @@ from .utils import Util
 from .models import User
 from drf_spectacular.utils import PolymorphicProxySerializer
 from rest_framework import serializers, status
-from rest_framework.exceptions import APIException
+from rest_framework.exceptions import APIException, AuthenticationFailed
+from rest_framework_simplejwt import serializers as simplejwt_serializers
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import transaction
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from django.utils.encoding import smart_str, force_bytes, DjangoUnicodeDecodeError
 
 from core.api_schema import DetailErrorSerializer
+from utils.db import run_in_atomic_with_retry
 from .deletion import verify_recent_google_reauth
-from .tokens import revoke_user_refresh_tokens
+from .tokens import revoke_user_refresh_tokens, touch_user_for_token_coordination
 
 logger = logging.getLogger(__name__)
 
@@ -31,9 +32,9 @@ def _validate_new_password(password: str, user=None) -> None:
         raise serializers.ValidationError({"password": list(exc.messages)})
 
 
-def _revoke_user_refresh_tokens(user) -> None:
+def _revoke_user_refresh_tokens(user, *, lock_user: bool = True) -> None:
     """Blacklist all unexpired outstanding refresh tokens for the user after a credential change."""
-    revoke_user_refresh_tokens(user)
+    revoke_user_refresh_tokens(user, lock_user=lock_user)
 
 
 def name_from_email(email):
@@ -141,10 +142,22 @@ class UserChangePasswordSerializer(serializers.Serializer):
                 raise serializers.ValidationError({"google_id_token": [message]})
 
         _validate_new_password(password, user=user)
-        with transaction.atomic():
-            user.set_password(password)
-            user.save(update_fields=["password", "updated_at"])
-            _revoke_user_refresh_tokens(user)
+
+        def _apply_change() -> None:
+            locked_user = User.objects.select_for_update().get(pk=user.pk)
+            if locked_user.has_usable_password():
+                current_password = attrs.get("current_password")
+                if not current_password or not locked_user.check_password(current_password):
+                    raise serializers.ValidationError(
+                        {"current_password": ["Current password is incorrect."]}
+                    )
+            locked_user.set_password(password)
+            locked_user.save(update_fields=["password", "updated_at"])
+            _revoke_user_refresh_tokens(locked_user, lock_user=False)
+            user.password = locked_user.password
+            user.updated_at = locked_user.updated_at
+
+        run_in_atomic_with_retry(_apply_change)
         return attrs
 
 
@@ -205,10 +218,16 @@ class UserPasswordResetSerializer(serializers.Serializer):
             if not PasswordResetTokenGenerator().check_token(user, token):
                 raise serializers.ValidationError("Token is not Valid or Expired")
             _validate_new_password(password, user=user)
-            with transaction.atomic():
-                user.set_password(password)
-                user.save(update_fields=["password", "updated_at"])
-                _revoke_user_refresh_tokens(user)
+
+            def _apply_reset() -> None:
+                locked_user = User.objects.select_for_update().get(pk=user.pk)
+                if not PasswordResetTokenGenerator().check_token(locked_user, token):
+                    raise serializers.ValidationError("Token is not Valid or Expired")
+                locked_user.set_password(password)
+                locked_user.save(update_fields=["password", "updated_at"])
+                _revoke_user_refresh_tokens(locked_user, lock_user=False)
+
+            run_in_atomic_with_retry(_apply_reset)
             return attrs
 
         except (DjangoUnicodeDecodeError, User.DoesNotExist, ValueError):
@@ -237,6 +256,48 @@ class EmailVerificationResponseSerializer(serializers.Serializer):
     token = TokenPairSerializer(
         required=False, help_text="Omitted when the email was already verified; the user signs in as usual."
     )
+
+
+class CoordinatedTokenRefreshSerializer(simplejwt_serializers.TokenRefreshSerializer):
+    """Serialize refresh validation and rotation against per-user credential revocation.
+
+    Acquires a `SELECT ... FOR UPDATE` lock on the token owner's `User` row inside
+    a retryable atomic transaction before re-verifying the blacklist and minting
+    any rotated refresh token, so concurrent password change, password reset, or
+    account deletion cannot miss a newly rotated `OutstandingToken` across
+    instances (with `BLACKLIST_AFTER_ROTATION` either off or on).
+    """
+
+    def validate(self, attrs):
+        # Fast pre-check rejects invalid, expired, or already-blacklisted tokens
+        # without opening a transaction or locking the User row.
+        initial = self.token_class(attrs["refresh"])
+        jwt_settings = simplejwt_serializers.api_settings
+        user_id = initial.payload.get(jwt_settings.USER_ID_CLAIM)
+        if not user_id:
+            return super().validate(attrs)
+
+        def _refresh_locked():
+            try:
+                user = User.objects.select_for_update().get(
+                    **{jwt_settings.USER_ID_FIELD: user_id}
+                )
+            except (User.DoesNotExist, ValueError, DjangoValidationError):
+                raise AuthenticationFailed(
+                    self.error_messages["no_active_account"],
+                    "no_active_account",
+                )
+            if not jwt_settings.USER_AUTHENTICATION_RULE(user):
+                raise AuthenticationFailed(
+                    self.error_messages["no_active_account"],
+                    "no_active_account",
+                )
+            data = super(CoordinatedTokenRefreshSerializer, self).validate(attrs)
+            if jwt_settings.ROTATE_REFRESH_TOKENS:
+                touch_user_for_token_coordination(user.pk)
+            return data
+
+        return run_in_atomic_with_retry(_refresh_locked)
 
 
 class RefreshedTokenSerializer(serializers.Serializer):

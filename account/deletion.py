@@ -21,13 +21,13 @@ tokens are blacklisted first, since their user link is SET_NULL.
 from datetime import UTC, datetime, timedelta
 
 from django.contrib.auth import get_user_model
-from django.db import transaction
 from django.utils.timezone import now
 from rest_framework import status
 from rest_framework.exceptions import APIException
 
 from integrations.oauth.base import OAuthTransportError
 from integrations.registry import get_oauth
+from utils.db import run_in_atomic_with_retry
 from .tokens import revoke_user_refresh_tokens
 
 GOOGLE_REAUTH_MAX_AGE = timedelta(minutes=10)
@@ -127,7 +127,10 @@ def reauthenticate(user, password: str | None, google_id_token: str | None) -> N
         raise AccountDeletionRefused(reason, message, status_code)
 
 
-@transaction.atomic
 def delete_account(user) -> None:
-    revoke_user_refresh_tokens(user)
-    get_user_model().objects.get(pk=user.pk).delete()
+    def _delete() -> None:
+        locked_user = get_user_model().objects.select_for_update().get(pk=user.pk)
+        revoke_user_refresh_tokens(locked_user, lock_user=False)
+        locked_user.delete()
+
+    run_in_atomic_with_retry(_delete)

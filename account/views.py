@@ -5,6 +5,7 @@ from rest_framework.response import Response
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from rest_framework.permissions import IsAuthenticated
+from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from rest_framework_simplejwt.tokens import RefreshToken, TokenError
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from core.api_schema import (
@@ -26,6 +27,7 @@ from .serializers import (
     AccountDeletedSerializer,
     AccountDeletionBadRequestSerializer,
     AccountDeletionRefusedSerializer,
+    CoordinatedTokenRefreshSerializer,
     DeleteAccountInputSerializer,
     EmailVerificationResponseSerializer,
     GoogleLoginInputSerializer,
@@ -49,6 +51,7 @@ from .utils import Util
 from integrations.oauth.base import OAuthTransportError
 from integrations.registry import get_oauth
 from plans.throttling import SharedStructuredThrottleMixin
+from utils.db import run_in_atomic_with_retry
 from .deletion import delete_account, ensure_no_active_subscription, reauthenticate
 from django.utils.http import urlsafe_base64_decode
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
@@ -283,7 +286,12 @@ class UserLogoutView(APIView):
             token = RefreshToken(refresh_token)
             if str(token.get('user_id')) != str(request.user.id):
                 return Response({'error': 'Invalid token'}, status=status.HTTP_400_BAD_REQUEST)
-            token.blacklist()
+
+            def _blacklist() -> None:
+                User.objects.select_for_update().filter(pk=request.user.pk).exists()
+                token.blacklist()
+
+            run_in_atomic_with_retry(_blacklist)
             return Response({'msg': 'Successfully logged out'}, status=status.HTTP_200_OK)
         except TokenError:
             return Response({'error': 'Invalid token'}, status=status.HTTP_400_BAD_REQUEST)
@@ -494,8 +502,9 @@ class ObtainTokenView(TokenObtainPairView):
 @extend_schema_view(
     post=extend_schema(
         auth=[],
+        request=TokenRefreshSerializer,
         responses={200: RefreshedTokenSerializer, 400: PlainBadRequestSerializer, 401: TokenRefusedSerializer},
     )
 )
 class RefreshTokenView(TokenRefreshView):
-    pass
+    serializer_class = CoordinatedTokenRefreshSerializer

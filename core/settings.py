@@ -117,7 +117,9 @@ GOOGLE_ANALYTICS_PROPERTY_ID = os.getenv("GOOGLE_ANALYTICS_PROPERTY_ID", "").str
 WSGI_APPLICATION = "core.wsgi.application"
 
 CORS_ALLOW_CREDENTIALS = True
-CORS_ALLOW_ALL_ORIGINS = False if IS_PRODUCTION else _env_bool("CORS_ALLOW_ALL_ORIGINS", True)
+CORS_ALLOW_ALL_ORIGINS = (
+    False if IS_PRODUCTION else _env_bool("CORS_ALLOW_ALL_ORIGINS", ENVIRONMENT == "development")
+)
 _DEFAULT_PRODUCTION_CORS_ORIGINS = [
     "https://app.clipinsights.org",
     "https://clipinsights.org",
@@ -125,9 +127,20 @@ _DEFAULT_PRODUCTION_CORS_ORIGINS = [
     "https://www.youtube.com",
     "chrome-extension://ccgechmifoecebnimnccgahnoklklilj",
 ]
+# Deterministic public development extension ID for unpacked local/staging Chrome testing only.
+# Never included in _DEFAULT_PRODUCTION_CORS_ORIGINS.
+_UNPACKED_DEV_EXTENSION_ORIGIN = "chrome-extension://afdfonkbhihjnemcdjpgeohjhpjginff"
+_DEFAULT_NON_PRODUCTION_CORS_ORIGINS = [
+    *_DEFAULT_PRODUCTION_CORS_ORIGINS,
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    _UNPACKED_DEV_EXTENSION_ORIGIN,
+]
 CORS_ALLOWED_ORIGINS = _env_list(
     "CORS_ALLOWED_ORIGINS",
-    _DEFAULT_PRODUCTION_CORS_ORIGINS if IS_PRODUCTION else [],
+    _DEFAULT_PRODUCTION_CORS_ORIGINS if IS_PRODUCTION else _DEFAULT_NON_PRODUCTION_CORS_ORIGINS,
 )
 
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

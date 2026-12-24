@@ -106,6 +106,9 @@ def test_production_enforces_cors_ssl_cookies_conservative_hsts_and_safe_jwt_def
     assert not any(host == "*" or host.startswith(".") for host in cfg["ALLOWED_HOSTS"])
     assert cfg["CORS_ALLOW_ALL_ORIGINS"] is False
     assert "https://app.clipinsights.org" in cfg["CORS_ALLOWED_ORIGINS"]
+    assert "chrome-extension://ccgechmifoecebnimnccgahnoklklilj" in cfg["CORS_ALLOWED_ORIGINS"]
+    assert "chrome-extension://afdfonkbhihjnemcdjpgeohjhpjginff" not in cfg["CORS_ALLOWED_ORIGINS"]
+    assert "http://localhost:5173" not in cfg["CORS_ALLOWED_ORIGINS"]
     assert cfg["SECURE_SSL_REDIRECT"] is True
     assert cfg["SECURE_PROXY_SSL_HEADER"] == ["HTTP_X_FORWARDED_PROTO", "https"]
     assert r"^health/$" in cfg["SECURE_REDIRECT_EXEMPT"]
@@ -186,6 +189,8 @@ def test_blank_allowed_hosts_falls_back_to_production_defaults():
 def test_development_disables_https_only_defaults_and_jwt_rotation():
     cfg = load_settings({"DJANGO_ENV": "development"})
     assert cfg["DEBUG"] is True
+    assert cfg["CORS_ALLOW_ALL_ORIGINS"] is True
+    assert "chrome-extension://afdfonkbhihjnemcdjpgeohjhpjginff" in cfg["CORS_ALLOWED_ORIGINS"]
     assert cfg["SECURE_SSL_REDIRECT"] is False
     assert cfg["SESSION_COOKIE_SECURE"] is False
     assert cfg["CSRF_COOKIE_SECURE"] is False
@@ -194,6 +199,17 @@ def test_development_disables_https_only_defaults_and_jwt_rotation():
     assert cfg["SECURE_HSTS_PRELOAD"] is False
     assert cfg["JWT_ROTATE_REFRESH_TOKENS"] is False
     assert cfg["JWT_BLACKLIST_AFTER_ROTATION"] is False
+
+
+def test_staging_enforces_strict_cors_with_exact_unpacked_dev_extension_origin():
+    cfg = load_settings({"DJANGO_ENV": "staging"})
+    assert cfg["CORS_ALLOW_ALL_ORIGINS"] is False
+    assert "chrome-extension://ccgechmifoecebnimnccgahnoklklilj" in cfg["CORS_ALLOWED_ORIGINS"]
+    assert "chrome-extension://afdfonkbhihjnemcdjpgeohjhpjginff" in cfg["CORS_ALLOWED_ORIGINS"]
+
+    strict_dev = load_settings({"DJANGO_ENV": "development", "CORS_ALLOW_ALL_ORIGINS": "False"})
+    assert strict_dev["CORS_ALLOW_ALL_ORIGINS"] is False
+    assert "chrome-extension://afdfonkbhihjnemcdjpgeohjhpjginff" in strict_dev["CORS_ALLOWED_ORIGINS"]
 
 
 def test_no_hardcoded_google_service_account_path():
@@ -342,6 +358,7 @@ class CorsAndHostEnforcementTests(SimpleTestCase):
             "https://evil.example",
             "https://preview-123.vercel.app",
             "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "chrome-extension://afdfonkbhihjnemcdjpgeohjhpjginff",
         ):
             denied = client.get("/health/", HTTP_ORIGIN=bad_origin)
             assert "Access-Control-Allow-Origin" not in denied
