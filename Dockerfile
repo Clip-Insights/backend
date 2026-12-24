@@ -1,4 +1,4 @@
-FROM python:3.13.18-slim AS app-deps
+FROM python:3.15.2-slim AS app-deps
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
@@ -25,7 +25,7 @@ RUN uv sync --frozen --no-dev
 
 RUN python -m compileall -q /opt/venv || true
 
-FROM python:3.13.18-slim AS production
+FROM python:3.15.2-slim AS production
 
 ARG SOURCE_REVISION=unknown
 LABEL org.opencontainers.image.revision=$SOURCE_REVISION
