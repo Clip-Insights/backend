@@ -6,6 +6,8 @@ from drf_spectacular.utils import PolymorphicProxySerializer
 from rest_framework import serializers, status
 from rest_framework.exceptions import APIException, AuthenticationFailed
 from rest_framework_simplejwt import serializers as simplejwt_serializers
+from rest_framework_simplejwt.exceptions import AuthenticationFailed as SimpleJWTAuthenticationFailed
+from django.contrib.auth.models import update_last_login
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -15,7 +17,14 @@ from django.utils.encoding import smart_str, force_bytes, DjangoUnicodeDecodeErr
 from core.api_schema import DetailErrorSerializer
 from utils.db import run_in_atomic_with_retry
 from .deletion import verify_recent_google_reauth
-from .tokens import revoke_user_refresh_tokens, touch_user_for_token_coordination
+from .tokens import (
+    SESSION_ID_CLAIM,
+    SessionRefreshToken,
+    check_password_readonly,
+    revalidate_password_for_locked_user,
+    revoke_user_refresh_tokens,
+    touch_user_for_token_coordination,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +96,12 @@ class UserProfileUpdateSerializer(serializers.ModelSerializer):
         model = User
         fields = ["name"]
 
+    def update(self, instance, validated_data):
+        if "name" in validated_data:
+            instance.name = validated_data["name"]
+            instance.save(update_fields=["name", "updated_at"])
+        return instance
+
 
 class UserChangePasswordSerializer(serializers.Serializer):
     current_password = serializers.CharField(
@@ -120,7 +135,8 @@ class UserChangePasswordSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     {"current_password": ["Current password is required."]}
                 )
-            if not user.check_password(current_password):
+            matched, _ = check_password_readonly(current_password, user.password)
+            if not matched:
                 raise serializers.ValidationError(
                     {"current_password": ["Current password is incorrect."]}
                 )
@@ -143,8 +159,10 @@ class UserChangePasswordSerializer(serializers.Serializer):
 
         _validate_new_password(password, user=user)
 
-        def _apply_change() -> None:
-            locked_user = User.objects.select_for_update().get(pk=user.pk)
+        def _apply_change():
+            locked_user = User.objects.select_for_update().filter(pk=user.pk).first()
+            if locked_user is None:
+                raise SimpleJWTAuthenticationFailed("User not found", code="user_not_found")
             if locked_user.has_usable_password():
                 current_password = attrs.get("current_password")
                 if not current_password or not locked_user.check_password(current_password):
@@ -154,10 +172,11 @@ class UserChangePasswordSerializer(serializers.Serializer):
             locked_user.set_password(password)
             locked_user.save(update_fields=["password", "updated_at"])
             _revoke_user_refresh_tokens(locked_user, lock_user=False)
-            user.password = locked_user.password
-            user.updated_at = locked_user.updated_at
+            return locked_user.password, locked_user.updated_at
 
-        run_in_atomic_with_retry(_apply_change)
+        new_password_hash, new_updated_at = run_in_atomic_with_retry(_apply_change)
+        user.password = new_password_hash
+        user.updated_at = new_updated_at
         return attrs
 
 
@@ -258,15 +277,85 @@ class EmailVerificationResponseSerializer(serializers.Serializer):
     )
 
 
+class CoordinatedTokenObtainPairSerializer(simplejwt_serializers.TokenObtainPairSerializer):
+    """Serialize password-based token issuance against concurrent password change/reset.
+
+    Runs a read-only password pre-check outside the transaction to reject invalid
+    credentials without locking `account_user`, then locks the user row inside a
+    retryable atomic transaction, re-validates the password and active rule
+    against the current locked row on every attempt, mints session-tagged tokens,
+    and touches the row for CockroachDB MVCC coordination.
+    """
+
+    token_class = SessionRefreshToken
+
+    def validate(self, attrs):
+        jwt_settings = simplejwt_serializers.api_settings
+        username = attrs[self.username_field]
+        password = attrs["password"]
+
+        candidate = User.objects.filter(**{self.username_field: username}).first()
+        if candidate is None:
+            User().set_password(password)
+            raise AuthenticationFailed(
+                self.error_messages["no_active_account"],
+                "no_active_account",
+            )
+
+        matched, needs_upgrade = check_password_readonly(password, candidate.password)
+        if not matched or not jwt_settings.USER_AUTHENTICATION_RULE(candidate):
+            raise AuthenticationFailed(
+                self.error_messages["no_active_account"],
+                "no_active_account",
+            )
+
+        candidate_pk = candidate.pk
+        prechecked_hash = candidate.password
+
+        def _issue_locked():
+            locked_user = User.objects.select_for_update().filter(pk=candidate_pk).first()
+            if locked_user is None or not jwt_settings.USER_AUTHENTICATION_RULE(locked_user):
+                raise AuthenticationFailed(
+                    self.error_messages["no_active_account"],
+                    "no_active_account",
+                )
+            if not revalidate_password_for_locked_user(
+                locked_user,
+                password,
+                verified_hash=prechecked_hash,
+                needs_upgrade=needs_upgrade,
+            ):
+                raise AuthenticationFailed(
+                    self.error_messages["no_active_account"],
+                    "no_active_account",
+                )
+
+            refresh = self.get_token(locked_user)
+            data = {
+                "refresh": str(refresh),
+                "access": str(refresh.access_token),
+            }
+            if jwt_settings.UPDATE_LAST_LOGIN:
+                update_last_login(None, locked_user)
+            touch_user_for_token_coordination(locked_user.pk)
+            return locked_user, data
+
+        self.user, data = run_in_atomic_with_retry(_issue_locked)
+        return data
+
+
 class CoordinatedTokenRefreshSerializer(simplejwt_serializers.TokenRefreshSerializer):
-    """Serialize refresh validation and rotation against per-user credential revocation.
+    """Serialize refresh validation and rotation against per-user credential revocation and logout.
 
     Acquires a `SELECT ... FOR UPDATE` lock on the token owner's `User` row inside
     a retryable atomic transaction before re-verifying the blacklist and minting
-    any rotated refresh token, so concurrent password change, password reset, or
-    account deletion cannot miss a newly rotated `OutstandingToken` across
-    instances (with `BLACKLIST_AFTER_ROTATION` either off or on).
+    any rotated refresh token, so concurrent password change, password reset,
+    account deletion, or session logout cannot miss a newly rotated
+    `OutstandingToken` across instances (with `BLACKLIST_AFTER_ROTATION` either
+    off or on).
     """
+
+    token_class = SessionRefreshToken
 
     def validate(self, attrs):
         # Fast pre-check rejects invalid, expired, or already-blacklisted tokens
@@ -292,9 +381,24 @@ class CoordinatedTokenRefreshSerializer(simplejwt_serializers.TokenRefreshSerial
                     self.error_messages["no_active_account"],
                     "no_active_account",
                 )
-            data = super(CoordinatedTokenRefreshSerializer, self).validate(attrs)
+
+            refresh = self.token_class(attrs["refresh"])
+            data = {"access": str(refresh.access_token)}
+
             if jwt_settings.ROTATE_REFRESH_TOKENS:
+                session_id = refresh.session_id
+                if jwt_settings.BLACKLIST_AFTER_ROTATION:
+                    refresh.blacklist()
+
+                refresh.payload[SESSION_ID_CLAIM] = session_id
+                refresh.set_jti()
+                refresh.set_exp()
+                refresh.set_iat()
+                refresh.outstand()
+
+                data["refresh"] = str(refresh)
                 touch_user_for_token_coordination(user.pk)
+
             return data
 
         return run_in_atomic_with_retry(_refresh_locked)

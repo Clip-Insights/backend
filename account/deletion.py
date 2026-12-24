@@ -28,7 +28,7 @@ from rest_framework.exceptions import APIException
 from integrations.oauth.base import OAuthTransportError
 from integrations.registry import get_oauth
 from utils.db import run_in_atomic_with_retry
-from .tokens import revoke_user_refresh_tokens
+from .tokens import check_password_readonly, revoke_user_refresh_tokens
 
 GOOGLE_REAUTH_MAX_AGE = timedelta(minutes=10)
 
@@ -109,7 +109,8 @@ def reauthenticate(user, password: str | None, google_id_token: str | None) -> N
             raise AccountDeletionRefused(
                 "credentials_required", "Enter your password to delete your account.", status.HTTP_400_BAD_REQUEST
             )
-        if not user.check_password(password):
+        matched, _ = check_password_readonly(password, user.password)
+        if not matched:
             raise AccountDeletionRefused(
                 "reauthentication_failed", "The password is incorrect.", status.HTTP_403_FORBIDDEN
             )
@@ -127,10 +128,14 @@ def reauthenticate(user, password: str | None, google_id_token: str | None) -> N
         raise AccountDeletionRefused(reason, message, status_code)
 
 
-def delete_account(user) -> None:
-    def _delete() -> None:
-        locked_user = get_user_model().objects.select_for_update().get(pk=user.pk)
+def delete_account(user) -> bool:
+    """Delete `user` and revoke refresh tokens atomically; returns False if already deleted."""
+    def _delete() -> bool:
+        locked_user = get_user_model().objects.select_for_update().filter(pk=user.pk).first()
+        if locked_user is None:
+            return False
         revoke_user_refresh_tokens(locked_user, lock_user=False)
         locked_user.delete()
+        return True
 
-    run_in_atomic_with_retry(_delete)
+    return run_in_atomic_with_retry(_delete)
