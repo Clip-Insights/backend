@@ -61,14 +61,6 @@
   },
   "active_exceptions": [
     {
-      "id": "boundary-yt-dlp-transcribe",
-      "owner": "@anaswaleedtahir",
-      "reason": "videos/services/transcribe.py imports yt_dlp directly: YouTube audio download has no provider in integrations/ yet. Recorded in KNOWN_EXCEPTIONS in tests/architecture/test_boundaries.py.",
-      "issue": "Clip-Insights/backend#69 (R1 follow-up: extract yt_dlp media adapter)",
-      "expires": "2027-03-31",
-      "replacement_coverage": "tests/architecture/test_boundaries.py fails on any other vendor import, on a stale entry and once this entry expires."
-    },
-    {
       "id": "registry-ga4-provider-skip",
       "owner": "@zubayr-ahmad",
       "reason": "integrations/test_registry.py skips importing integrations.analytics.ga4 because google-analytics-data is not a dependency in pyproject.toml. The skip ends by itself once the module can be imported.",

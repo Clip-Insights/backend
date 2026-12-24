@@ -26,6 +26,10 @@ REQUIRED_INDEXES_AND_CONSTRAINTS: dict[str, list[dict]] = {
     "plans_usageevent": [
         {"name": "usage rolling-window index", "columns": ("user_id", "kind", "created_at"), "index": True},
     ],
+    "plans_throttleattempt": [
+        {"name": "throttle scope/key/expiry index", "columns": ("scope", "cache_key", "expires_at"), "index": True},
+        {"name": "throttle expiry cleanup index", "columns": ("expires_at",), "index": True},
+    ],
     "billing_subscription": [
         {"name": "paddle_subscription_id index", "columns": ("paddle_subscription_id",), "index": True},
         {"name": "user_id unique", "columns": ("user_id",), "unique": True},

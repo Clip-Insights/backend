@@ -5,7 +5,9 @@ from rest_framework.response import Response
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from rest_framework.permissions import IsAuthenticated
-from rest_framework_simplejwt.tokens import RefreshToken, TokenError
+from rest_framework_simplejwt.exceptions import AuthenticationFailed as SimpleJWTAuthenticationFailed
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenRefreshSerializer
+from rest_framework_simplejwt.tokens import TokenError
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from core.api_schema import (
     AccountBadRequestSerializer,
@@ -26,6 +28,8 @@ from .serializers import (
     AccountDeletedSerializer,
     AccountDeletionBadRequestSerializer,
     AccountDeletionRefusedSerializer,
+    CoordinatedTokenObtainPairSerializer,
+    CoordinatedTokenRefreshSerializer,
     DeleteAccountInputSerializer,
     EmailVerificationResponseSerializer,
     GoogleLoginInputSerializer,
@@ -48,23 +52,24 @@ import logging
 from .utils import Util
 from integrations.oauth.base import OAuthTransportError
 from integrations.registry import get_oauth
-from plans.throttling import StructuredThrottleMixin
+from plans.throttling import SharedStructuredThrottleMixin
+from utils.db import run_in_atomic_with_retry
 from .deletion import delete_account, ensure_no_active_subscription, reauthenticate
+from .tokens import (
+    PasswordRejected,
+    get_tokens_for_user,
+    issue_token_pair_for_locked_user,
+    issue_token_pair_for_password,
+    revoke_session_refresh_tokens,
+)
 from django.utils.http import urlsafe_base64_decode
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.utils.encoding import smart_str, DjangoUnicodeDecodeError
+from django.utils.translation import gettext_lazy as _
 
 logger = logging.getLogger(__name__)
 
-User = get_user_model()  # This will get your custom User model
-
-
-def get_tokens_for_user(user):
-    refresh = RefreshToken.for_user(user)
-    return {
-        'refresh': str(refresh),
-        'access': str(refresh.access_token),
-    }
+User = get_user_model()
 
 
 class UserRegistrationView(APIView):
@@ -144,40 +149,40 @@ class UserLoginView(APIView):
         email = serializer.validated_data["email"]
         password = serializer.validated_data["password"]
 
+        def admit(locked_user):
+            if locked_user.is_active and locked_user.is_verified:
+                return True
+            if settings.ENVIRONMENT == "production":
+                return False
+            locked_user.is_active = True
+            locked_user.is_verified = True
+            locked_user.save(update_fields=["is_active", "is_verified", "updated_at"])
+            return True
+
+        user = User.objects.filter(email=email).only("id", "password").first()
         try:
-            user = User.objects.get(email=email)
-        except User.DoesNotExist:
+            if user is None:
+                raise PasswordRejected
+            _user, token_pair = issue_token_pair_for_password(user, password, admit=admit)
+        except PasswordRejected:
             return Response(
                 {"errors": {"non_field_errors": ["Invalid Email or Password"]}},
                 status=status.HTTP_401_UNAUTHORIZED,
             )
-
-        if not user.check_password(password):
+        if token_pair is None:
             return Response(
-                {"errors": {"non_field_errors": ["Invalid Email or Password"]}},
-                status=status.HTTP_401_UNAUTHORIZED,
+                {
+                    "errors": {
+                        "non_field_errors": [
+                            "Please verify your email before logging in."
+                        ]
+                    }
+                },
+                status=status.HTTP_403_FORBIDDEN,
             )
-
-        # authenticate() rejects inactive users; check password first, then gate on verify.
-        if not user.is_active or not user.is_verified:
-            if settings.ENVIRONMENT != "production":
-                user.is_active = True
-                user.is_verified = True
-                user.save(update_fields=["is_active", "is_verified", "updated_at"])
-            else:
-                return Response(
-                    {
-                        "errors": {
-                            "non_field_errors": [
-                                "Please verify your email before logging in."
-                            ]
-                        }
-                    },
-                    status=status.HTTP_403_FORBIDDEN,
-                )
 
         return Response(
-            {"token": get_tokens_for_user(user), "msg": "Login Successful"},
+            {"token": token_pair, "msg": "Login Successful"},
             status=status.HTTP_200_OK,
         )
 
@@ -206,13 +211,20 @@ class UserProfileView(APIView):
         return Response(UserProfileSerializer(request.user).data, status=status.HTTP_200_OK)
 
 
-class UserChangePasswordView(APIView):
+class UserChangePasswordView(SharedStructuredThrottleMixin, APIView):
     renderer_classes = [UserRenderer]
     permission_classes = [IsAuthenticated]
+    throttle_scope = "password_change"
 
     @extend_schema(
         request=UserChangePasswordSerializer,
-        responses={200: MsgSerializer, 400: AccountBadRequestSerializer, 401: WrappedDetailErrorSerializer},
+        responses={
+            200: MsgSerializer,
+            400: AccountBadRequestSerializer,
+            401: WrappedDetailErrorSerializer,
+            429: LimitExceededSerializer,
+            503: WrappedDetailErrorSerializer,
+        },
     )
     def post(self, request, format=None):
         serializer = UserChangePasswordSerializer(
@@ -273,11 +285,7 @@ class UserLogoutView(APIView):
     )
     def post(self, request):
         try:
-            refresh_token = request.data.get('refresh')
-            token = RefreshToken(refresh_token)
-            if str(token.get('user_id')) != str(request.user.id):
-                return Response({'error': 'Invalid token'}, status=status.HTTP_400_BAD_REQUEST)
-            token.blacklist()
+            revoke_session_refresh_tokens(request.user.id, request.data.get('refresh'))
             return Response({'msg': 'Successfully logged out'}, status=status.HTTP_200_OK)
         except TokenError:
             return Response({'error': 'Invalid token'}, status=status.HTTP_400_BAD_REQUEST)
@@ -296,7 +304,7 @@ class GoogleLoginView(APIView):
             503: ErrorMessageSerializer,
         },
         description="400: a missing or rejected Google token (`error`). 503: Google could not be reached. "
-        "401: a rejected Authorization header.",
+        "401: a rejected Authorization header, or the account was deleted during the sign-in.",
     )
     def post(self, request, format=None):
         try:
@@ -306,31 +314,35 @@ class GoogleLoginView(APIView):
 
             idinfo = get_oauth().verify(token)
             email = idinfo["email"]
-            try:
-                user = User.objects.get(email=email)
-                if not user.is_active or not user.is_verified:
-                    user.is_active = True
-                    user.is_verified = True
-                    user.save(update_fields=["is_active", "is_verified", "updated_at"])
-            except User.DoesNotExist:
-                user = User(
-                    email=email,
-                    name=idinfo.get("name", "") or email.split("@")[0],
-                    is_verified=True,
-                    is_active=True,
-                )
-                user.set_unusable_password()
-                user.save()
+            existing_pk = User.objects.filter(email=email).values_list("pk", flat=True).first()
 
-            token = get_tokens_for_user(user)
+            def _sign_in():
+                if existing_pk is None:
+                    user = User(
+                        email=email,
+                        name=idinfo.get("name", "") or email.split("@")[0],
+                        is_verified=True,
+                        is_active=True,
+                    )
+                    user.set_unusable_password()
+                    user.save()
+                else:
+                    user = User.objects.select_for_update().filter(pk=existing_pk).first()
+                    if user is None:
+                        raise SimpleJWTAuthenticationFailed(_("User not found"), code="user_not_found")
+                    if not user.is_active or not user.is_verified:
+                        user.is_active = True
+                        user.is_verified = True
+                        user.save(update_fields=["is_active", "is_verified", "updated_at"])
+                return issue_token_pair_for_locked_user(user)
+
+            token = run_in_atomic_with_retry(_sign_in)
             return Response(
                 {'token': token, 'msg': 'Login Successful'},
                 status=status.HTTP_200_OK
             )
 
         except ValueError as e:
-            # The verifier's message says which check failed (audience, expiry,
-            # clock skew, missing client id) — essential for diagnosing sign-in.
             logger.warning("Google login rejected: %s", e)
             return Response(
                 {'error': 'Invalid Google token'},
@@ -343,7 +355,7 @@ class GoogleLoginView(APIView):
             )
 
 
-class DeleteAccountView(StructuredThrottleMixin, APIView):
+class DeleteAccountView(SharedStructuredThrottleMixin, APIView):
     """Permanently delete the caller's account after re-authentication.
 
     POST (not DELETE) because the request carries credentials in its body.
@@ -369,8 +381,10 @@ class DeleteAccountView(StructuredThrottleMixin, APIView):
     def post(self, request):
         user = request.user
         ensure_no_active_subscription(user)
-        reauthenticate(user, request.data.get("password"), request.data.get("google_id_token"))
-        delete_account(user)
+        password = request.data.get("password")
+        verified_hash = reauthenticate(user, password, request.data.get("google_id_token"))
+        if not delete_account(user, password, verified_hash):
+            raise SimpleJWTAuthenticationFailed(_("User not found"), code="user_not_found")
         logger.info("Account %s deleted by its owner", user.pk)
         return Response({"status": "deleted", "msg": "Your account and its data were deleted."}, status=status.HTTP_200_OK)
 
@@ -392,26 +406,54 @@ class EmailVerificationView(APIView):
         try:
             id = smart_str(urlsafe_base64_decode(uid))
             user = User.objects.get(id=id)
-            
+
             if not PasswordResetTokenGenerator().check_token(user, token):
                 return Response(
                     {'error': 'Token is not valid or expired'},
                     status=status.HTTP_400_BAD_REQUEST
                 )
-            
+
             if user.is_verified:
                 return Response(
                     {'msg': 'Email already verified'},
                     status=status.HTTP_200_OK
                 )
-                
-            user.is_verified = True
-            user.is_active = True
-            user.save()
-            
-            token = get_tokens_for_user(user)
+
+            user_pk = user.pk
+
+            def _verify_and_issue():
+                locked_user = User.objects.select_for_update().filter(pk=user_pk).first()
+                if locked_user is None:
+                    return "not_found", None
+                if not PasswordResetTokenGenerator().check_token(locked_user, token):
+                    return "invalid", None
+                if locked_user.is_verified:
+                    return "already_verified", None
+
+                locked_user.is_verified = True
+                locked_user.is_active = True
+                locked_user.save(update_fields=["is_verified", "is_active", "updated_at"])
+                return "ok", get_tokens_for_user(locked_user)
+
+            outcome, token_pair = run_in_atomic_with_retry(_verify_and_issue)
+            if outcome == "not_found":
+                return Response(
+                    {'error': 'User not found'},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            if outcome == "invalid":
+                return Response(
+                    {'error': 'Token is not valid or expired'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            if outcome == "already_verified":
+                return Response(
+                    {'msg': 'Email already verified'},
+                    status=status.HTTP_200_OK
+                )
+
             return Response(
-                {'token': token, 'msg': 'Email verified successfully'},
+                {'token': token_pair, 'msg': 'Email verified successfully'},
                 status=status.HTTP_200_OK
             )
             
@@ -477,24 +519,23 @@ class ResendVerificationView(APIView):
         return Response(success_msg, status=status.HTTP_200_OK)
 
 
-# simplejwt's views, subclassed only to document their bodies.
-
-
 @extend_schema_view(
     post=extend_schema(
         auth=[],
+        request=TokenObtainPairSerializer,
         responses={200: TokenPairSerializer, 400: PlainBadRequestSerializer, 401: DetailErrorSerializer},
     )
 )
 class ObtainTokenView(TokenObtainPairView):
-    pass
+    serializer_class = CoordinatedTokenObtainPairSerializer
 
 
 @extend_schema_view(
     post=extend_schema(
         auth=[],
+        request=TokenRefreshSerializer,
         responses={200: RefreshedTokenSerializer, 400: PlainBadRequestSerializer, 401: TokenRefusedSerializer},
     )
 )
 class RefreshTokenView(TokenRefreshView):
-    pass
+    serializer_class = CoordinatedTokenRefreshSerializer

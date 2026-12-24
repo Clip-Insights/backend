@@ -19,7 +19,6 @@ from .models import Insight, Note, Screenshot, SyncedItem
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 ONE_MS = timedelta(milliseconds=1)
 
-# A client clock this far ahead of the server would win every future conflict.
 MAX_CLOCK_SKEW = timedelta(minutes=10)
 MAX_INSIGHT_CHARS = 50_000
 MAX_SCREENSHOT_BYTES = 5 * MB
@@ -45,7 +44,7 @@ class EpochMillisField(serializers.Field):
     def to_internal_value(self, data):
         if isinstance(data, bool) or not isinstance(data, (int, float)):
             self.fail("invalid")
-        if data < 0 or data > 32503680000000:  # year 3000
+        if data < 0 or data > 32503680000000:
             self.fail("invalid")
         return from_millis(int(data))
 
@@ -75,8 +74,6 @@ class ItemKeySerializer(serializers.Serializer):
 
 class NoteInSerializer(ItemKeySerializer):
     client_id = serializers.UUIDField()
-    # Length against the plan's max_note_chars is checked in services, where
-    # the plan is known, so it reports a plan-limit reason.
     text = serializers.CharField(allow_blank=True, trim_whitespace=False, default="", max_length=MAX_INSIGHT_CHARS)
     video_timestamp = serializers.FloatField(min_value=0, default=0)
     created_at = EpochMillisField(required=False)
@@ -151,9 +148,6 @@ class ChangesQuerySerializer(serializers.Serializer):
     limit = serializers.IntegerField(min_value=1, max_value=500, default=200)
 
 
-# --------------------------------------------------------------------------- #
-# Response payloads
-# --------------------------------------------------------------------------- #
 def _base(obj: SyncedItem) -> dict:
     return {
         "platform": obj.platform,
@@ -191,9 +185,6 @@ def item_payload(obj, image_url: str | None = None) -> dict:
     return {"type": obj.kind, "client_id": None, **_base(obj), "text": obj.text}
 
 
-# --------------------------------------------------------------------------- #
-# Response envelopes for the OpenAPI document only (never used to render bodies)
-# --------------------------------------------------------------------------- #
 class SyncErrorSerializer(serializers.Serializer):
     """Structured non-quota sync error from sync.services.SyncError."""
 

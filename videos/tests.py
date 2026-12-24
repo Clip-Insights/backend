@@ -6,6 +6,7 @@ patched so the suite is fast, deterministic and offline (FIRST principles).
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.test import override_settings
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
@@ -55,9 +56,6 @@ class DummyLLM:
         return VideoSummary(summary="A concise summary.", keypoints=["Point 1", "Point 2"])
 
 
-# --------------------------------------------------------------------------- #
-# Chat endpoint
-# --------------------------------------------------------------------------- #
 class ChatViewTests(APITestCase):
     def setUp(self):
         self.client = APIClient()
@@ -80,7 +78,7 @@ class ChatViewTests(APITestCase):
         self.assertEqual(data["code"], "limit_exceeded")
         self.assertEqual(data["reason"], "daily_chat_limit")
         self.assertEqual(data["cta"], "upgrade")
-        self.assertIsNotNone(data["resets_at"])  # clients render this in local time
+        self.assertIsNotNone(data["resets_at"])
 
     @patch("videos.views.build_chat_stream", return_value=iter(["data: ok\n\n", "data: [DONE]\n\n"]))
     def test_oversized_query_is_truncated_not_rejected(self, mock_stream):
@@ -118,7 +116,6 @@ class ChatViewTests(APITestCase):
         response = self.client.post(self.url, payload, format="json")
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         content = b"".join(response.streaming_content).decode("utf-8")
-        # Tokens are JSON-encoded so newlines survive the SSE framing.
         self.assertIn('data: "Hello "', content)
         self.assertIn('data: "world"', content)
         self.assertIn("[DONE]", content)
@@ -137,10 +134,22 @@ class ChatViewTests(APITestCase):
         response = self.client.post(self.url, payload, format="json")
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
+    @override_settings(
+        CORS_ALLOW_ALL_ORIGINS=False,
+        CORS_ALLOWED_ORIGINS=["https://www.youtube.com"],
+    )
+    @patch("videos.services.chat.get_llm", return_value=DummyLLM())
+    def test_chat_stream_enforces_cors_allowlist(self, _mock_llm):
+        payload = {"youtube_url": "http://x", "query": "q", "transcription": "Dummy transcription text."}
+        disallowed = self.client.post(self.url, payload, format="json", HTTP_ORIGIN="https://evil.example")
+        b"".join(disallowed.streaming_content)
+        self.assertNotIn("Access-Control-Allow-Origin", disallowed)
 
-# --------------------------------------------------------------------------- #
-# Summary endpoint
-# --------------------------------------------------------------------------- #
+        allowed = self.client.post(self.url, payload, format="json", HTTP_ORIGIN="https://www.youtube.com")
+        b"".join(allowed.streaming_content)
+        self.assertEqual(allowed.get("Access-Control-Allow-Origin"), "https://www.youtube.com")
+
+
 class SummaryViewTests(APITestCase):
     def setUp(self):
         self.client = APIClient()
@@ -198,10 +207,21 @@ class SummaryViewTests(APITestCase):
         response = self.client.post(self.url, payload, format="json")
         self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    def test_unexpected_view_exception_hides_raw_message_and_logs_it(self):
+        secret_detail = "internal upstream provider trace secret-token"
+        with (
+            patch("videos.views.generate_summary", side_effect=RuntimeError(secret_detail)),
+            self.assertLogs("videos.views", level="ERROR") as logs,
+        ):
+            response = self.client.post(
+                self.url, {"youtube_url": "http://x", "transcription": "t"}, format="json"
+            )
+        self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        self.assertNotIn(secret_detail, response.content.decode("utf-8"))
+        self.assertEqual(response.json()["error"], "Summary generation failed. Please try again.")
+        self.assertTrue(any(secret_detail in entry for entry in logs.output))
 
-# --------------------------------------------------------------------------- #
-# Token-limit endpoint
-# --------------------------------------------------------------------------- #
+
 class TokenLimitViewTests(APITestCase):
     def test_anonymous_gets_guest_budget(self):
         response = self.client.get(reverse("tokenlimit"), format="json")
@@ -216,9 +236,6 @@ class TokenLimitViewTests(APITestCase):
         self.assertEqual(response.json()["tokens"], Plan.objects.get(slug=Plan.FREE).transcript_token_budget)
 
 
-# --------------------------------------------------------------------------- #
-# Service-level unit tests (no HTTP layer)
-# --------------------------------------------------------------------------- #
 class SummarizeServiceTests(APITestCase):
     @patch("videos.services.summarize.get_llm", return_value=DummyLLM())
     def test_generate_summary_returns_200_payload(self, _mock_llm):
@@ -229,22 +246,28 @@ class SummarizeServiceTests(APITestCase):
         self.assertEqual(data["slice_time"], -1)
 
     def test_generate_summary_handles_provider_failure(self):
+        secret_detail = "provider down secret-api-key"
+
         class Boom:
             def structured(self, *a, **k):
-                raise RuntimeError("provider down")
+                raise RuntimeError(secret_detail)
 
-        with patch("videos.services.summarize.get_llm", return_value=Boom()):
+        with (
+            patch("videos.services.summarize.get_llm", return_value=Boom()),
+            self.assertLogs("videos.services.summarize", level="ERROR") as logs,
+        ):
             data, code = generate_summary("http://x", "transcript", -1)
         self.assertEqual(code, 500)
         self.assertFalse(data["success"])
-        self.assertIn("error", data)
+        self.assertEqual(data["error"], "Summary generation failed. Please try again.")
+        self.assertNotIn(secret_detail, str(data))
+        self.assertTrue(any(secret_detail in entry for entry in logs.output))
 
 
 class ChatServiceTests(APITestCase):
     def test_history_messages_keeps_last_window_and_roles(self):
         history = [{"role": "user", "content": f"m{i}"} for i in range(10)]
         messages = _history_messages(history)
-        # Only the last CHAT_MEMORY_WINDOW (3) messages are kept: m7, m8, m9.
         self.assertEqual([m["content"] for m in messages], ["m7", "m8", "m9"])
         self.assertTrue(all(m["role"] == "user" for m in messages))
 
@@ -278,10 +301,8 @@ class ChatServiceTests(APITestCase):
             ]))
 
         self.assertIn("Clip Insights", llm.last_system)
-        # History arrives as real chat turns, untouched by the context block.
         self.assertEqual(llm.last_messages[0], {"role": "user", "content": "hi"})
         self.assertEqual(llm.last_messages[1], {"role": "assistant", "content": "hello!"})
-        # The final user turn carries the retrieved context + the actual question.
         final = llm.last_messages[-1]
         self.assertEqual(final["role"], "user")
         self.assertIn("relevant excerpt", final["content"])
@@ -302,13 +323,9 @@ class ChatServiceTests(APITestCase):
 
         mock_llm.return_value = NewlineLLM()
         chunks = list(build_chat_stream("http://x", "q", "", []))
-        # The raw newlines must not appear inside the SSE data payload.
         self.assertEqual(chunks[0], 'data: "line1\\n\\nline2"\n\n')
 
 
-# --------------------------------------------------------------------------- #
-# Chat retrieval (RAG) — embeddings + vector store
-# --------------------------------------------------------------------------- #
 class FakeEmbeddings:
     def embed_documents(self, texts):
         return [[float(len(t)), 0.0] for t in texts]
@@ -332,7 +349,7 @@ class FakeStore:
 
 
 class ChatRetrievalTests(APITestCase):
-    TRANSCRIPT = "word " * 400  # long enough to chunk and to clear MIN_TRANSCRIPT_CHARS
+    TRANSCRIPT = "word " * 400
 
     @patch("videos.services.chat.get_vectorstore")
     @patch("videos.services.chat.get_embeddings", return_value=FakeEmbeddings())
@@ -343,7 +360,7 @@ class ChatRetrievalTests(APITestCase):
         context = _retrieve_context("http://x", self.TRANSCRIPT, "what is this?")
 
         self.assertEqual(context, "chunk-A\n\nchunk-B\n\nchunk-C")
-        self.assertIsNotNone(store.added)  # transcript was embedded + stored
+        self.assertIsNotNone(store.added)
 
     def test_retrieve_skips_short_transcript(self):
         self.assertIsNone(_retrieve_context("http://x", "too short", "q"))
@@ -359,8 +376,6 @@ class ChatRetrievalTests(APITestCase):
         self.assertEqual(chunks[-1], "data: [DONE]\n\n")
 
     def test_chunk_text_overlaps_and_covers(self):
-        # size=4, overlap=1 -> step=3, windows start at 0,3,6 and stop once the
-        # window reaches the end (no tiny trailing chunk).
         self.assertEqual(chunk_text("abcdefghij", size=4, overlap=1), ["abcd", "defg", "ghij"])
 
     def test_chunk_text_short_returns_single(self):

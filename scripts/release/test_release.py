@@ -125,7 +125,6 @@ class GateTests(RepoCase):
         for message, payload in cases.items():
             with self.subTest(message), self.assertRaisesRegex(gate.GateError, re.escape(message)):
                 self.gate(b, payload)
-        # A same-named check from another app is not the required check.
         with self.assertRaisesRegex(gate.GateError, "has no run"):
             self.gate(b, runs(run("backend-verify", b, app="some-other-app")))
 
@@ -211,7 +210,6 @@ class EvidenceTests(RepoCase):
         self.assertEqual(record["live_qualification_policy"],
                          "existing_approved_test_accounts_where_configured_no_paid_calls")
         self.assertTrue(all(v.startswith("sha256:") for v in record["contracts"].values()))
-        # The previous release is recorded but not attested, which stays visible.
         self.assertEqual(len(record["open_risks"]), 1)
 
     def test_contract_digest_reads_the_commit_not_the_working_tree(self):
@@ -299,7 +297,6 @@ exit "${ENGINE_EXIT:-0}"
         (self.source / "scripts/test-backend").chmod(0o755)
         sh(self.source, "add", "-A")
         sh(self.source, "commit", "-qm", "launcher")
-        # What actions/checkout gives a workflow by default: one commit, no main history.
         sh(root, "clone", "-q", "--depth=1", f"file://{self.source}", str(self.clone))
         sh(self.clone, "update-ref", "-d", "refs/remotes/origin/main")
 
@@ -375,7 +372,6 @@ class QualifyImageTests(unittest.TestCase):
                 self.assertIn("never", call)
         deploy = engine.calls[-1]
         self.assertIn("DJANGO_ENV=production", deploy)
-        # The production check uses a fresh synthetic secret, never a stored one.
         keys = {arg for arg in deploy if arg.startswith("SECRET_KEY=")}
         self.assertEqual(len(keys), 1)
         self.assertNotIn(keys.pop(), {arg for arg in qi.controlled_env() if arg.startswith("SECRET_KEY=")})
@@ -621,6 +617,49 @@ class WorkflowSeparationTests(unittest.TestCase):
         self.assertIn("event == 'push'", text)
         self.assertNotIn("git fetch", text)
         self.assertIn("refs/release/main", text)
+
+    def test_security_scanning_dependabot_and_env_example_are_present(self):
+        repo_root = HERE.parents[1]
+        env_example = (repo_root / ".env.example").read_text(encoding="utf-8")
+        for key in (
+            "SECRET_KEY=",
+            "CORS_ALLOWED_ORIGINS=",
+            "CSRF_TRUSTED_ORIGINS=",
+            "JWT_ACCESS_TOKEN_LIFETIME_MINUTES=",
+            "JWT_ROTATE_REFRESH_TOKENS=False",
+            "JWT_BLACKLIST_AFTER_ROTATION=False",
+            "PADDLE_ENV=sandbox",
+            "THROTTLE_PASSWORD_CHANGE=5/hour",
+            "GOOGLE_APPLICATION_CREDENTIALS=",
+        ):
+            self.assertIn(key, env_example)
+        self.assertNotIn("PADDLE_ENVIRONMENT=", env_example)
+        active_lines = {
+            line.strip()
+            for line in env_example.splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        }
+        for blank_optional in (
+            "LLM_MODEL=",
+            "LLM_TEMPERATURE=",
+            "LLM_MAX_OUTPUT_TOKENS=",
+            "EMBEDDING_MODEL=",
+            "EMBEDDING_DIMENSIONS=",
+            "STORAGE_PUBLIC_URL_BASE=",
+            "PRIVATE_STORAGE_PROVIDER=",
+        ):
+            self.assertNotIn(blank_optional, active_lines)
+
+        dependabot = (repo_root / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+        for ecosystem in ('package-ecosystem: "uv"', 'package-ecosystem: "docker"', 'package-ecosystem: "github-actions"'):
+            self.assertIn(ecosystem, dependabot)
+        self.assertNotIn("labels:", dependabot)
+
+        codeql = self.read("codeql.yml")
+        self.assertIn("github/codeql-action/init@", codeql)
+        self.assertIn("github/codeql-action/analyze@", codeql)
+        self.assertIn("languages: python", codeql)
+        self.assertIn("security-events: write", codeql)
 
 
 if __name__ == "__main__":

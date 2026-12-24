@@ -201,7 +201,6 @@ class PolicyTests(unittest.TestCase):
             self.assertNotEqual(data["body_sha256"], edited["body_sha256"])
             self.assertTrue(edited["gaps"])
 
-            # Check the entry point used by Actions, including the report on a failed job.
             event = {"number": 42, "base": {"sha": base}, "head": {"sha": head}, "body": BODY}
             Path("pr.json").write_text(json.dumps({"pull_request": event}))
             env = {

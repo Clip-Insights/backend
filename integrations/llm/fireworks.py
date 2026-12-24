@@ -8,8 +8,6 @@ from pydantic import BaseModel
 
 from integrations.fireworks import fireworks_key_manager, openai_client
 
-# Llama 3.x serverless IDs were retired; gpt-oss-20b is a cheap serverless
-# model that handles Clip Insights summary + RAG chat well enough.
 LLM_MODEL = os.getenv("LLM_MODEL", "accounts/fireworks/models/deepseek-v4-flash")
 LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0"))
 LLM_MAX_OUTPUT_TOKENS = int(os.getenv("LLM_MAX_OUTPUT_TOKENS", "8000"))

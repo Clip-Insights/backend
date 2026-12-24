@@ -123,7 +123,7 @@ The registry maps service capabilities to provider classes and creates instances
 
 Model IDs, credentials, and tuning values are read from environment configuration. Fireworks and Gemini are selectable LLM providers; selecting Gemini is a configuration choice, not an automatic failover mechanism.
 
-Retired transcription and embedding integration code is outside the supported API surface. The extension reads captions through its platform adapter; there is no public audio-transcription route.
+The extension reads captions through its platform adapter and supplies transcript text to chat and summary requests.
 
 ## Runtime and verification
 

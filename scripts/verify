@@ -8,14 +8,12 @@ case "$# ${1:-} ${2:-}" in
   *) echo 'Usage: ./scripts/verify [--fast | --only fast|test]' >&2; exit 2 ;;
 esac
 source scripts/toolchain
-# --check only compares .venv with uv.lock. Installing is bootstrap's job.
 [[ -x .venv/bin/python ]] && uv sync --locked --check --offline >/dev/null 2>&1 || {
   echo 'Missing or outdated dependencies. Run ./scripts/bootstrap.' >&2
   exit 2
 }
 export TZ=UTC CI=1 UV_OFFLINE=1 RUFF_NO_CACHE=true
 builtin_hooks() (
-  # prek needs a repository to list files; a source export (git archive) has none.
   if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     tmp_git=$(mktemp -d) || exit 1
     trap 'rm -rf "$tmp_git"' EXIT
@@ -39,7 +37,6 @@ for group in "${groups[@]}"; do
   run_group "$group" || status=$?
   if (( status )); then
     echo "Reproduce with ./scripts/verify --only $group" >&2
-    # test-backend exits 2 when the container engine or the test image is missing.
     [[ $group == test && $status == 2 ]] && exit 2
     exit 1
   fi

@@ -24,7 +24,7 @@ from billing.models import Subscription
 from files.models import File, Folder
 from integrations.registry import get_private_storage, get_storage
 from plans.models import MB, Plan, UsageEvent, UserPlan
-from sync.models import Insight, Note, ObjectDeletion, Screenshot, SyncState
+from sync.models import Insight, Note, ObjectDeletion, Screenshot
 from sync.serializers import to_millis
 
 User = get_user_model()
@@ -155,7 +155,6 @@ class FilesOwnershipSeparationTests(APITestCase):
                 self.assertEqual(resp_other.status_code, status.HTTP_404_NOT_FOUND)
                 self.assertNotIn(self.folder_a.name, str(resp_other.data))
 
-                # Must match the nonexistent-folder response so folder IDs cannot be probed.
                 resp_missing = self.client_b.patch(
                     f"{prefix}/files/",
                     {"file_id": str(self.file_b.id), "folder_id": unknown_folder},
@@ -164,11 +163,9 @@ class FilesOwnershipSeparationTests(APITestCase):
                 self.assertEqual(resp_missing.status_code, status.HTTP_404_NOT_FOUND)
                 self.assertEqual(resp_other.json(), resp_missing.json())
 
-                # Neither file_b's folder_id nor its name may have mutated.
                 self._assert_user_b_file_untouched()
                 self._assert_user_a_files_untouched()
 
-        # Alice's folder stats must remain unaffected even if a legacy DB row referenced her folder_id.
         stray = File.objects.create(
             user_id=self.user_b.id,
             folder_id=self.folder_a.id,
@@ -188,7 +185,6 @@ class FilesOwnershipSeparationTests(APITestCase):
         unknown_folder = str(uuid.uuid4())
         for prefix in FILES_PREFIXES:
             with self.subTest(prefix=prefix):
-                # User B tries to move User B's file into User A's folder.
                 resp_other_folder = self.client_b.post(
                     f"{prefix}/move-file/",
                     {"file_id": str(self.file_b.id), "new_folder_id": str(self.folder_a.id)},
@@ -197,7 +193,6 @@ class FilesOwnershipSeparationTests(APITestCase):
                 self.assertEqual(resp_other_folder.status_code, status.HTTP_404_NOT_FOUND)
                 self.assertNotIn(self.folder_a.name, str(resp_other_folder.data))
 
-                # Same response for nonexistent folder (no existence oracle).
                 resp_missing_folder = self.client_b.post(
                     f"{prefix}/move-file/",
                     {"file_id": str(self.file_b.id), "new_folder_id": unknown_folder},
@@ -206,7 +201,6 @@ class FilesOwnershipSeparationTests(APITestCase):
                 self.assertEqual(resp_missing_folder.status_code, status.HTTP_404_NOT_FOUND)
                 self.assertEqual(resp_other_folder.json(), resp_missing_folder.json())
 
-                # User B tries to move User A's file into User B's folder.
                 resp_other_file = self.client_b.post(
                     f"{prefix}/move-file/",
                     {"file_id": str(self.file_a.id), "new_folder_id": str(self.folder_b.id)},
@@ -279,7 +273,6 @@ class FilesOwnershipSeparationTests(APITestCase):
                 self.assertEqual(returned_ids, [str(self.file_b.id)])
 
     def test_storage_info_is_scoped_per_user(self):
-        # Give User A a committed screenshot and large file to ensure zero bleed into User B.
         File.objects.create(
             user_id=self.user_a.id,
             path=f"memory://bucket.com/userspace/{self.user_a.id}/big.pdf",
@@ -322,7 +315,6 @@ class SyncOwnershipSeparationTests(APITestCase):
         self.committed_shot_a_id = uuid.uuid4()
         self.pending_shot_a_id = uuid.uuid4()
 
-        # Seed User A's note, summary, keypoints.
         t0 = ms(-120)
         push_resp = self.client_a.post(
             reverse("sync-push"),
@@ -361,7 +353,6 @@ class SyncOwnershipSeparationTests(APITestCase):
         )
         self.assertEqual(push_resp.status_code, status.HTTP_200_OK)
 
-        # Seed User A's committed screenshot.
         self.committed_bytes_a = b"jpeg-alice-committed-bytes"
         up_resp = self.client_a.post(
             reverse("sync-screenshot-upload-url"),
@@ -390,7 +381,6 @@ class SyncOwnershipSeparationTests(APITestCase):
         )
         self.assertEqual(commit_resp.status_code, status.HTTP_200_OK)
 
-        # Seed User A's pending screenshot (bytes already PUT in private bucket).
         self.pending_bytes_a = b"jpeg-alice-pending-bytes"
         pend_resp = self.client_a.post(
             reverse("sync-screenshot-upload-url"),
@@ -450,7 +440,6 @@ class SyncOwnershipSeparationTests(APITestCase):
         self.assertEqual(status_b["storage"]["screenshot_space"], 0)
         self.assertEqual(status_b["storage"]["used_space"], 0)
 
-        # Even passing User A's cursor to changes/ returns zero items for User B.
         cursor_a = self.client_a.get(reverse("sync-changes")).json()["next_cursor"]
         changes_b = self.client_b.get(reverse("sync-changes")).json()
         self.assertEqual(changes_b["items"], [])
@@ -459,7 +448,6 @@ class SyncOwnershipSeparationTests(APITestCase):
         ).json()
         self.assertEqual(changes_b_with_cursor["items"], [])
 
-        # Content lookup on the exact same video returns nothing for User B.
         content_b = self.client_b.get(
             reverse("sync-content"), {"platform": "youtube", "content_id": VIDEO_URL}
         ).json()
@@ -513,7 +501,6 @@ class SyncOwnershipSeparationTests(APITestCase):
             )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
 
-        # Also attempt to tombstone User A's note client_id directly.
         tombstone_note_resp = self.client_b.post(
             reverse("sync-push"),
             {
@@ -532,19 +519,16 @@ class SyncOwnershipSeparationTests(APITestCase):
         )
         self.assertEqual(tombstone_note_resp.status_code, status.HTTP_200_OK)
 
-        # User A's rows and private storage bytes must be 100% intact, with no queued deletion for Alice's key.
         self._assert_user_a_sync_state_untouched()
         self.assertFalse(ObjectDeletion.objects.filter(key=self.committed_key_a).exists())
 
     def test_screenshot_upload_url_commit_and_image_url_are_isolated_per_user(self):
-        # User B cannot read User A's committed or pending screenshot image URL.
         for shot_id in (self.committed_shot_a_id, self.pending_shot_a_id):
             resp = self.client_b.get(reverse("sync-screenshot-image-url", args=[shot_id]))
             self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
             self.assertEqual(resp.json()["reason"], "not_found")
             self.assertNotIn(str(self.user_a.id), str(resp.data))
 
-        # User B cannot commit User A's pending or committed screenshot.
         for shot_id in (self.pending_shot_a_id, self.committed_shot_a_id):
             resp = self.client_b.post(
                 reverse("sync-screenshot-commit"), {"client_id": str(shot_id)}, format="json"
@@ -552,7 +536,6 @@ class SyncOwnershipSeparationTests(APITestCase):
             self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
             self.assertEqual(resp.json()["reason"], "not_found")
 
-        # User B requesting an upload URL with User A's client_id gets a key under User B's namespace.
         resp = self.client_b.post(
             reverse("sync-screenshot-upload-url"),
             {
@@ -598,13 +581,11 @@ class AccountBillingPlansOwnershipTests(APITestCase):
         UsageEvent.objects.create(user=self.user_a, kind=UsageEvent.KIND_CHAT)
 
     def test_profile_password_and_logout_cannot_affect_other_user(self):
-        # User B reading profile gets strictly User B's identity.
         get_resp = self.client_b.get(reverse("profile"))
         self.assertEqual(get_resp.status_code, status.HTTP_200_OK)
         self.assertEqual(get_resp.json()["id"], str(self.user_b.id))
         self.assertEqual(get_resp.json()["email"], self.user_b.email)
 
-        # User B patching profile with User A's id/email never touches User A.
         resp = self.client_b.patch(
             reverse("profile"),
             {"id": str(self.user_a.id), "email": self.user_a.email, "name": "Bob Updated"},
@@ -617,9 +598,10 @@ class AccountBillingPlansOwnershipTests(APITestCase):
         self.assertEqual(self.user_b.email, "bob-acct@example.test")
         self.assertEqual(self.user_b.name, "Bob Updated")
 
-        # User B changing password only updates User B, never User A.
         pw_resp = self.client_b.post(
-            reverse("change-password"), {"password": "bob-new-password-99"}, format="json"
+            reverse("change-password"),
+            {"current_password": "pass12345", "password": "bob-new-password-99"},
+            format="json",
         )
         self.assertEqual(pw_resp.status_code, status.HTTP_200_OK)
         self.user_a.refresh_from_db()
@@ -627,7 +609,6 @@ class AccountBillingPlansOwnershipTests(APITestCase):
         self.assertTrue(self.user_a.check_password("pass12345"))
         self.assertTrue(self.user_b.check_password("bob-new-password-99"))
 
-        # User B attempting to blacklist User A's refresh token must be rejected.
         refresh_a = RefreshToken.for_user(self.user_a)
         logout_resp = self.client_b.post(
             reverse("logout"), {"refresh": str(refresh_a)}, format="json"

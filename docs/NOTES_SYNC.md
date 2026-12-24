@@ -326,6 +326,8 @@ A user who loses `cloud_sync` keeps their synced data **read-only for 90 days** 
 | Re-authentication: **Google-only accounts** (unusable password) send `google_id_token` from a **new** Google sign-in | `400 credentials_required`, `403 reauthentication_failed` (invalid token, or another Google account), `403 reauthentication_stale` (issued more than 10 minutes ago), `503 google_unavailable` |
 | Rate limit `account_delete` (5/hour per user; this also bounds password guessing with a stolen access token) | `429 rate_limited` |
 
+The subscription and password checks run again on the locked user row inside the deletion transaction, and on each retry. A subscription that became active, or a password that changed, after the first check refuses the deletion with the same errors. A Google-only account that got a password in between is refused with `400 credentials_required`.
+
 Request and response:
 
 ```http

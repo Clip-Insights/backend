@@ -8,16 +8,12 @@ import pytest
 from integrations import registry
 
 
-# --------------------------------------------------------------------------- #
-# Object storage: presigned URLs and size checks (no network)
-# --------------------------------------------------------------------------- #
 def _s3_storage(monkeypatch):
     monkeypatch.setenv("STORAGE_ACCESS_KEY_ID", "test-access")
     monkeypatch.setenv("STORAGE_SECRET_ACCESS_KEY", "test-secret")
     monkeypatch.setenv("STORAGE_REGION", "us-west-004")
     monkeypatch.setenv("STORAGE_BUCKET_NAME", "private-bucket")
     monkeypatch.setenv("STORAGE_ENDPOINT_URL", "https://s3.us-west-004.example.com")
-    # Independent of whatever the developer's .env sets for the private bucket.
     monkeypatch.delenv("PRIVATE_STORAGE_ACCESS_KEY_ID", raising=False)
     monkeypatch.delenv("PRIVATE_STORAGE_SECRET_ACCESS_KEY", raising=False)
     from integrations.storage.s3 import S3Storage
@@ -32,7 +28,6 @@ def test_s3_presigned_put_url_signs_key_and_expiry(monkeypatch):
     assert "sync/u/screenshots/a.jpg" in url
     assert "X-Amz-Expires=600" in url
     assert "X-Amz-Signature=" in url
-    # Content-Type is a signed header, so the client must send exactly it.
     assert "content-type" in url.lower()
 
 
@@ -99,15 +94,15 @@ def test_private_s3_storage_uses_private_bucket(monkeypatch):
     assert storage.bucket == "screenshots-private"
     assert "screenshots-private" in storage.presigned_get_url("k.jpg", 60)
     with pytest.raises(NotImplementedError):
-        storage.upload("k.jpg", b"x", "image/jpeg")  # no public URLs for private objects
+        storage.upload("k.jpg", b"x", "image/jpeg")
 
 
 def test_private_s3_storage_fails_closed_without_bucket(monkeypatch):
-    _s3_storage(monkeypatch)  # the public bucket is configured...
+    _s3_storage(monkeypatch)
     monkeypatch.delenv("PRIVATE_STORAGE_BUCKET_NAME", raising=False)
     from integrations.storage.s3 import PrivateS3Storage
 
-    with pytest.raises(ValueError):  # ...but is never used as a fallback
+    with pytest.raises(ValueError):
         PrivateS3Storage()
 
 
@@ -118,7 +113,7 @@ def test_registry_private_storage_is_separate_capability(monkeypatch):
     monkeypatch.delenv("PRIVATE_STORAGE_PROVIDER", raising=False)
     registry._singletons.clear()
     private = registry.get_private_storage()
-    assert isinstance(private, MemoryStorage)  # defaults to STORAGE_PROVIDER's choice
+    assert isinstance(private, MemoryStorage)
     assert private is not registry.get_storage()
     registry._singletons.clear()
 
@@ -132,7 +127,7 @@ def test_private_s3_storage_prefers_scoped_key(monkeypatch):
 
     storage = PrivateS3Storage()
     assert (storage.access_key, storage.secret_key) == ("scoped-access", "scoped-secret")
-    assert "scoped-access" in storage.presigned_get_url("k.jpg", 60)  # signed with the scoped key
+    assert "scoped-access" in storage.presigned_get_url("k.jpg", 60)
 
 
 def test_private_s3_storage_falls_back_to_shared_key(monkeypatch):

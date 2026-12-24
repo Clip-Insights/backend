@@ -3,12 +3,8 @@ from rest_framework import serializers
 
 
 class CheckoutInputSerializer(serializers.Serializer):
-    plan_code = serializers.SlugField()  # plans.Plan.slug
+    plan_code = serializers.SlugField()
     billing_cycle = serializers.ChoiceField(choices=["monthly", "annual"], default="monthly")
-
-
-
-# Response envelope for the OpenAPI document; BillingCatalogView builds the body by hand.
 
 
 class CatalogEntrySerializer(serializers.Serializer):

@@ -31,7 +31,10 @@ class UserManager(BaseUserManager):
         user.is_superuser = True
         user.is_active = True
         user.is_verified = True
-        user.save(using=self._db)
+        user.save(
+            using=self._db,
+            update_fields=["is_staff", "is_superuser", "is_active", "is_verified", "updated_at"],
+        )
         return user
 
 

@@ -35,7 +35,7 @@ OTHER_VIDEO = "https://www.youtube.com/watch?v=xyz789"
 def make_user(email="user@test.com", plan=Plan.PRO):
     user = User.objects.create_user(email=email, name="Test User", password="pass12345")
     UserPlan.objects.filter(user=user).update(plan=Plan.objects.get(slug=plan))
-    return User.objects.get(pk=user.pk)  # fresh instance: no cached user_plan
+    return User.objects.get(pk=user.pk)
 
 
 def ms(delta_seconds=0):
@@ -62,7 +62,7 @@ class SyncTestCase(APITestCase):
     plan = Plan.PRO
 
     def setUp(self):
-        cache.clear()  # throttle counters
+        cache.clear()
         self.storage = get_private_storage()
         self.storage.clear()
         self.user = make_user(plan=self.plan)
@@ -112,9 +112,6 @@ class SyncTestCase(APITestCase):
         return client_id
 
 
-# --------------------------------------------------------------------------- #
-# Plan gating
-# --------------------------------------------------------------------------- #
 class GatingTests(SyncTestCase):
     def test_unauthenticated_is_rejected(self):
         self.client.force_authenticate(user=None)
@@ -159,15 +156,11 @@ class GatingTests(SyncTestCase):
         self.assertEqual((edit["status"], edit["reason"]), ("rejected", "sync_read_only"))
         self.assertEqual(self.upload_request().json()["reason"], "sync_read_only")
 
-        # Deleting retained data is still allowed.
         delete = self.push_one(note_item(client_id, updated=ms(-1), deleted=True))
         self.assertEqual(delete["status"], "applied")
         self.assertEqual(self.client.get(reverse("sync-status")).json()["mode"], "unavailable")
 
 
-# --------------------------------------------------------------------------- #
-# Notes: LWW, idempotency, tombstones, caps
-# --------------------------------------------------------------------------- #
 class NotePushTests(SyncTestCase):
     def test_create_round_trips_fields(self):
         item = note_item(text="first")
@@ -189,7 +182,7 @@ class NotePushTests(SyncTestCase):
 
         stale = self.push_one(note_item(client_id, text="v1", updated=ms(-20)))
         self.assertEqual(stale["status"], "stale")
-        self.assertEqual(stale["item"]["text"], "v2")  # client adopts the server copy
+        self.assertEqual(stale["item"]["text"], "v2")
 
         newer = self.push_one(note_item(client_id, text="v3", updated=ms(-5)))
         self.assertEqual(newer["status"], "applied")
@@ -233,7 +226,6 @@ class NotePushTests(SyncTestCase):
         self.push_one(note_item(deleted_id))
         third = self.push_one(note_item())
         self.assertEqual((third["status"], third["reason"]), ("rejected", "notes_per_video_limit"))
-        # Other content has its own allowance, and tombstones free a slot.
         self.assertEqual(self.push_one(note_item(content_id=OTHER_VIDEO))["status"], "applied")
         self.push_one(note_item(deleted_id, updated=ms(-1), deleted=True))
         self.assertEqual(self.push_one(note_item())["status"], "applied")
@@ -293,9 +285,6 @@ class InsightPushTests(SyncTestCase):
         self.assertEqual((regenerated["status"], regenerated["item"]["deleted"]), ("applied", False))
 
 
-# --------------------------------------------------------------------------- #
-# Screenshots: presigned upload, commit, quota, caps, delete
-# --------------------------------------------------------------------------- #
 class ScreenshotUploadTests(SyncTestCase):
     def test_full_upload_flow(self):
         client_id = uuid.uuid4()
@@ -309,11 +298,10 @@ class ScreenshotUploadTests(SyncTestCase):
         self.assertEqual(key, f"sync/{self.user.id}/screenshots/{client_id}")
         self.assertIn(key, body["upload"]["url"])
 
-        # Pending uploads are invisible to other devices and not yet "used".
         self.assertEqual(self.changes().json()["items"], [])
         self.assertEqual(storage_info(self.user)["screenshot_space"], 0)
 
-        self.storage.put(key, b"x" * 2000, "image/jpeg")  # client PUT, smaller than declared is fine
+        self.storage.put(key, b"x" * 2000, "image/jpeg")
         committed = self.commit(client_id).json()
         self.assertEqual(committed["status"], "committed")
         self.assertEqual(committed["screenshot"]["size_bytes"], 2000)
@@ -326,7 +314,6 @@ class ScreenshotUploadTests(SyncTestCase):
         files_view = self.client.get(reverse("storage-info")).json()
         self.assertEqual(files_view["used_space"], 2000)
 
-        # Retries are idempotent.
         self.assertEqual(self.commit(client_id).json()["status"], "already_committed")
         again = self.upload_request(client_id, size=2048).json()
         self.assertEqual((again["status"], again["upload"]), ("already_committed", None))
@@ -352,7 +339,7 @@ class ScreenshotUploadTests(SyncTestCase):
         self.assertFalse(self.storage.exists(key))
         screenshot = Screenshot.objects.get(client_id=client_id)
         self.assertEqual(screenshot.status, Screenshot.STATUS_PENDING)
-        self.assertLess(screenshot.upload_expires_at, now())  # reservation released
+        self.assertLess(screenshot.upload_expires_at, now())
 
     def test_quota_counts_files_and_is_enforced_before_issuing_url(self):
         plan = Plan.objects.get(slug=Plan.PRO)
@@ -387,7 +374,7 @@ class ScreenshotUploadTests(SyncTestCase):
         Plan.objects.filter(slug=Plan.PRO).update(max_screenshots_per_video=2)
         self.client.force_authenticate(user=User.objects.get(pk=self.user.pk))
         self.upload_screenshot()
-        self.upload_request()  # pending, still holds a slot
+        self.upload_request()
         response = self.upload_request()
         self.assertEqual(response.json()["reason"], "screenshots_per_video_limit")
         self.assertEqual(self.upload_request(content_id=OTHER_VIDEO).status_code, status.HTTP_200_OK)
@@ -396,7 +383,7 @@ class ScreenshotUploadTests(SyncTestCase):
         client_id = self.upload_screenshot(size=1000)
         key = Screenshot.objects.get(client_id=client_id).storage_key
         delete = {"type": "screenshot", "client_id": str(client_id), "content_id": VIDEO,
-                  "updated_at": ms(-100), "deleted": True}  # older clock still wins: screenshots are immutable
+                  "updated_at": ms(-100), "deleted": True}
         with self.captureOnCommitCallbacks(execute=True):
             result = self.push_one(delete)
         self.assertEqual(result["status"], "applied")
@@ -427,9 +414,6 @@ class ScreenshotUploadTests(SyncTestCase):
         self.assertEqual(self.client.get(reverse("sync-screenshot-image-url", args=[uuid.uuid4()])).status_code, 404)
 
 
-# --------------------------------------------------------------------------- #
-# Incremental pull
-# --------------------------------------------------------------------------- #
 class PullTests(SyncTestCase):
     def age_all(self, seconds):
         for model in (Note, Screenshot, Insight):
@@ -468,7 +452,6 @@ class PullTests(SyncTestCase):
     def test_recent_changes_are_repeated_until_settled(self):
         self.push_one(note_item(text="fresh"))
         cursor = self.changes().json()["next_cursor"]
-        # Written inside FEED_SETTLE, so the next pull returns it again (idempotent to apply).
         self.assertEqual(len(self.changes(since=cursor).json()["items"]), 1)
         self.age_all(FEED_SETTLE.total_seconds() + 1)
         cursor = self.changes().json()["next_cursor"]
@@ -494,22 +477,19 @@ class PullTests(SyncTestCase):
         self.push_one(note_item(deleted_id, updated=ms(-20), deleted=True))
         self.push_one(note_item(text="elsewhere", content_id=OTHER_VIDEO))
         self.upload_screenshot()
-        self.upload_request()  # pending: not returned
+        self.upload_request()
 
         items = self.client.get(reverse("sync-content"), {"content_id": VIDEO}).json()["items"]
         self.assertEqual(sorted(i["type"] for i in items), ["note", "screenshot"])
         self.assertEqual([i["text"] for i in items if i["type"] == "note"], ["keep"])
 
 
-# --------------------------------------------------------------------------- #
-# Cleanup command and account deletion
-# --------------------------------------------------------------------------- #
 class CleanupTests(SyncTestCase):
     def test_cleanup_removes_abandoned_uploads_and_old_tombstones(self):
         abandoned = uuid.uuid4()
         self.upload_request(abandoned)
         abandoned_key = Screenshot.objects.get(client_id=abandoned).storage_key
-        self.storage.put(abandoned_key, b"x")  # uploaded but never committed
+        self.storage.put(abandoned_key, b"x")
         Screenshot.objects.filter(client_id=abandoned).update(
             upload_expires_at=now() - PENDING_UPLOAD_GRACE - timedelta(minutes=1)
         )
@@ -561,15 +541,12 @@ class CleanupTests(SyncTestCase):
         self.assertFalse(Note.objects.exists() or Screenshot.objects.exists())
 
 
-# --------------------------------------------------------------------------- #
-# Downgrade: read-only for 90 days, then deleted
-# --------------------------------------------------------------------------- #
 class ReadOnlyRetentionTests(SyncTestCase):
     def set_plan(self, slug, expires_at=None, signal=True):
         plan = Plan.objects.get(slug=slug)
-        if signal:  # what billing webhooks and admin edits do
+        if signal:
             UserPlan.objects.update_or_create(user=self.user, defaults={"plan": plan, "expires_at": expires_at})
-        else:  # no save at all, e.g. a row edited by a bulk update
+        else:
             UserPlan.objects.filter(user=self.user).update(plan=plan, expires_at=expires_at)
         self.user = User.objects.get(pk=self.user.pk)
         self.client.force_authenticate(user=self.user)
@@ -592,7 +569,6 @@ class ReadOnlyRetentionTests(SyncTestCase):
 
         info = storage_info(self.user)
         self.assertEqual((info["screenshot_space"], info["used_space"]), (0, MB))
-        # Retained bytes cannot push a Free user over the PDF limit.
         free = Plan.objects.get(slug=Plan.FREE)
         self.assertEqual(info["remaining_space"], free.storage_limit_bytes - MB)
 
@@ -631,7 +607,7 @@ class ReadOnlyRetentionTests(SyncTestCase):
         SyncState.objects.filter(user=self.user).update(read_only_since=now() - timedelta(days=89))
 
         call_command("cleanup_sync", stdout=StringIO())
-        self.assertTrue(Note.objects.filter(user=self.user).exists())  # day 89: kept
+        self.assertTrue(Note.objects.filter(user=self.user).exists())
 
         SyncState.objects.filter(user=self.user).update(read_only_since=now() - timedelta(days=91))
         out = StringIO()
@@ -650,7 +626,7 @@ class ReadOnlyRetentionTests(SyncTestCase):
         self.push_one(note_item())
         self.set_plan(Plan.FREE)
         SyncState.objects.filter(user=self.user).update(read_only_since=now() - timedelta(days=200))
-        self.set_plan(Plan.PRO, signal=False)  # clock not cleared by a save
+        self.set_plan(Plan.PRO, signal=False)
 
         call_command("cleanup_sync", stdout=StringIO())
         self.assertTrue(Note.objects.filter(user=self.user).exists())
@@ -687,9 +663,6 @@ class CloudSyncFlagTests(SyncTestCase):
         self.assertFalse(plans["free"])
 
 
-# --------------------------------------------------------------------------- #
-# Rate limiting
-# --------------------------------------------------------------------------- #
 THROTTLE_RATES = {
     "sync_read": "2/min",
     "sync_push": "100/min",
@@ -704,14 +677,13 @@ class ThrottleTests(SyncTestCase):
     def test_read_endpoints_are_rate_limited_per_user(self):
         for _ in range(2):
             self.assertEqual(self.changes().status_code, status.HTTP_200_OK)
-        response = self.client.get(reverse("sync-status"))  # same scope as changes
+        response = self.client.get(reverse("sync-status"))
         self.assertEqual(response.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
         body = response.json()
         self.assertEqual((body["code"], body["reason"], body["cta"]), ("limit_exceeded", "rate_limited", "wait"))
         self.assertIn("resets_at", body)
         self.assertGreaterEqual(int(response["Retry-After"]), 1)
 
-        # Other scopes and other users have their own budgets.
         self.assertEqual(self.push(note_item()).status_code, status.HTTP_200_OK)
         self.client.force_authenticate(user=make_user("other@test.com"))
         self.assertEqual(self.changes().status_code, status.HTTP_200_OK)
@@ -725,7 +697,7 @@ class StorageInfoTests(SyncTestCase):
     def test_used_space_is_files_plus_committed_live_screenshots(self):
         File.objects.create(user_id=self.user.id, path="p.com/x", name="a.pdf", size=5 * MB)
         self.upload_screenshot(size=1000)
-        self.upload_request(size=500)  # pending: not used space
+        self.upload_request(size=500)
         deleted = self.upload_screenshot(size=700)
         Screenshot.objects.filter(client_id=deleted).update(deleted_at=now())
 

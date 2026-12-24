@@ -22,11 +22,10 @@ from videos.services.chat import (
     CHAT_ERROR_FRAME,
     build_chat_stream,
 )
-from videos.services.summarize import generate_summary
+from videos.services.summarize import SUMMARY_FAILED_MESSAGE, generate_summary
 
 logger = logging.getLogger(__name__)
 
-# Estimated characters per LLM token, shared with clients via TokenLimitView.
 CHARS_PER_TOKEN = 3
 
 
@@ -57,8 +56,6 @@ class ChatView(APIView):
         plan = get_plan_for(request.user)
         enforce_daily_limit(request.user, plan, UsageEvent.KIND_CHAT)
 
-        # Oversized input is truncated, not rejected: the user still gets an
-        # answer and the client warns about the cut (see product requirement).
         user_query = user_query[: plan.max_chat_query_chars]
         transcript_budget_chars = plan.transcript_token_budget * CHARS_PER_TOKEN
         if transcription:
@@ -69,8 +66,6 @@ class ChatView(APIView):
         def generate_streaming_response():
             def _record_completed_chat():
                 try:
-                    # Single non-retried write before [DONE]: retrying an uncertain
-                    # commit could double-charge, and provider failures never reach here.
                     record_usage(user, UsageEvent.KIND_CHAT)
                 except Exception as exc:
                     raise _UsageAccountingError("Failed to record chat usage") from exc
@@ -90,13 +85,9 @@ class ChatView(APIView):
                 logger.error("Error during chat streaming: %s", e)
                 yield CHAT_ERROR_FRAME
 
-        response = StreamingHttpResponse(
+        return StreamingHttpResponse(
             generate_streaming_response(), content_type="text/event-stream"
         )
-        origin = request.headers.get("Origin")
-        response["Access-Control-Allow-Origin"] = origin or "https://www.youtube.com"
-        response["Access-Control-Allow-Credentials"] = "true"
-        return response
 
 
 class SummaryView(APIView):
@@ -135,8 +126,9 @@ class SummaryView(APIView):
             if http_status == 200:
                 record_usage(request.user, UsageEvent.KIND_SUMMARY)
             return JsonResponse(data, status=http_status)
-        except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        except Exception:
+            logger.exception("Unexpected error generating summary")
+            return Response({"error": SUMMARY_FAILED_MESSAGE}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 class TokenLimitView(APIView):

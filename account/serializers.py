@@ -3,14 +3,48 @@ import os
 from .utils import Util
 from .models import User
 from drf_spectacular.utils import PolymorphicProxySerializer
-from rest_framework import serializers
+from rest_framework import serializers, status
+from rest_framework.exceptions import APIException, AuthenticationFailed
+from rest_framework_simplejwt import serializers as simplejwt_serializers
+from rest_framework_simplejwt.exceptions import AuthenticationFailed as SimpleJWTAuthenticationFailed
+from django.contrib.auth.models import update_last_login
+from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from django.utils.encoding import smart_str, force_bytes, DjangoUnicodeDecodeError
 
 from core.api_schema import DetailErrorSerializer
+from utils.db import run_in_atomic_with_retry
+from .deletion import verify_recent_google_reauth
+from .tokens import (
+    SESSION_ID_CLAIM,
+    PasswordRejected,
+    SessionRefreshToken,
+    check_password_readonly,
+    issue_token_pair_for_password,
+    revoke_user_refresh_tokens,
+    touch_user_for_token_coordination,
+)
 
 logger = logging.getLogger(__name__)
+
+
+class GoogleReauthUnavailable(APIException):
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    default_detail = "Could not reach Google. Please try again."
+
+
+def _validate_new_password(password: str, user=None) -> None:
+    try:
+        validate_password(password, user=user)
+    except DjangoValidationError as exc:
+        raise serializers.ValidationError({"password": list(exc.messages)})
+
+
+def _revoke_user_refresh_tokens(user, *, lock_user: bool = True) -> None:
+    """Blacklist all unexpired outstanding refresh tokens for the user after a credential change."""
+    revoke_user_refresh_tokens(user, lock_user=lock_user)
 
 
 def name_from_email(email):
@@ -19,15 +53,18 @@ def name_from_email(email):
 
 
 class UserRegistrationSerializer(serializers.ModelSerializer):
-    # Optional so sign-up needs only email and password. The model column stays
-    # required: create() fills a blank name from the email, the same fallback the
-    # Google sign-up path uses, so greetings and emails never show an empty name.
     name = serializers.CharField(max_length=200, required=False, allow_blank=True)
 
     class Meta:
         model = User
         fields = ["email", "name", "password"]
         extra_kwargs = {"password": {"write_only": True}}
+
+    def validate(self, attrs):
+        email = attrs.get("email", "")
+        name = (attrs.get("name", "") or "").strip() or (name_from_email(email) if email else "")
+        _validate_new_password(attrs["password"], user=User(email=email, name=name))
+        return attrs
 
     def create(self, validate_data):
         name = (validate_data.pop("name", "") or "").strip()
@@ -60,21 +97,90 @@ class UserProfileUpdateSerializer(serializers.ModelSerializer):
         model = User
         fields = ["name"]
 
+    def update(self, instance, validated_data):
+        if "name" in validated_data:
+            instance.name = validated_data["name"]
+            try:
+                instance.save(update_fields=["name", "updated_at"])
+            except User.NotUpdated:
+                raise SimpleJWTAuthenticationFailed("User not found", code="user_not_found")
+        return instance
+
 
 class UserChangePasswordSerializer(serializers.Serializer):
+    current_password = serializers.CharField(
+        max_length=255,
+        required=False,
+        allow_blank=False,
+        style={"input_type": "password"},
+        write_only=True,
+        help_text="Current password, required for accounts that have a password.",
+    )
+    google_id_token = serializers.CharField(
+        required=False,
+        allow_blank=False,
+        write_only=True,
+        help_text="Recent Google ID token, required for Google-only accounts without a password.",
+    )
     password = serializers.CharField(
         max_length=255, style={"input_type": "password"}, write_only=True
     )
 
     class Meta:
-        fields = ["password"]
+        fields = ["current_password", "google_id_token", "password"]
 
     def validate(self, attrs):
         password = attrs.get("password")
         user = self.context.get("user")
 
-        user.set_password(password)
-        user.save()
+        if user.has_usable_password():
+            current_password = attrs.get("current_password")
+            if not current_password:
+                raise serializers.ValidationError(
+                    {"current_password": ["Current password is required."]}
+                )
+            matched, _ = check_password_readonly(current_password, user.password)
+            if not matched:
+                raise serializers.ValidationError(
+                    {"current_password": ["Current password is incorrect."]}
+                )
+        else:
+            google_id_token = attrs.get("google_id_token")
+            if not google_id_token:
+                raise serializers.ValidationError(
+                    {
+                        "google_id_token": [
+                            "Sign in with Google again to confirm changing your password."
+                        ]
+                    }
+                )
+            failure = verify_recent_google_reauth(user, google_id_token)
+            if failure is not None:
+                _, message, status_code = failure
+                if status_code == status.HTTP_503_SERVICE_UNAVAILABLE:
+                    raise GoogleReauthUnavailable(message)
+                raise serializers.ValidationError({"google_id_token": [message]})
+
+        _validate_new_password(password, user=user)
+
+        def _apply_change():
+            locked_user = User.objects.select_for_update().filter(pk=user.pk).first()
+            if locked_user is None:
+                raise SimpleJWTAuthenticationFailed("User not found", code="user_not_found")
+            if locked_user.has_usable_password():
+                current_password = attrs.get("current_password")
+                if not current_password or not locked_user.check_password(current_password):
+                    raise serializers.ValidationError(
+                        {"current_password": ["Current password is incorrect."]}
+                    )
+            locked_user.set_password(password)
+            locked_user.save(update_fields=["password", "updated_at"])
+            _revoke_user_refresh_tokens(locked_user, lock_user=False)
+            return locked_user.password, locked_user.updated_at
+
+        new_password_hash, new_updated_at = run_in_atomic_with_retry(_apply_change)
+        user.password = new_password_hash
+        user.updated_at = new_updated_at
         return attrs
 
 
@@ -103,9 +209,6 @@ class SendPasswordResetEmailSerializer(serializers.Serializer):
             try:
                 Util.send_email(data)
             except Exception as exc:
-                # Don't leak SMTP internals to the client, but log the real
-                # server response (e.g. the SMTPAuthenticationError code) so
-                # the cause is visible in Cloud Run logs.
                 logger.error(
                     "Failed to send password reset email to %s: %s", email, exc
                 )
@@ -137,17 +240,21 @@ class UserPasswordResetSerializer(serializers.Serializer):
 
             if not PasswordResetTokenGenerator().check_token(user, token):
                 raise serializers.ValidationError("Token is not Valid or Expired")
-            user.set_password(password)
-            user.save()
+            _validate_new_password(password, user=user)
+
+            def _apply_reset() -> None:
+                locked_user = User.objects.select_for_update().get(pk=user.pk)
+                if not PasswordResetTokenGenerator().check_token(locked_user, token):
+                    raise serializers.ValidationError("Token is not Valid or Expired")
+                locked_user.set_password(password)
+                locked_user.save(update_fields=["password", "updated_at"])
+                _revoke_user_refresh_tokens(locked_user, lock_user=False)
+
+            run_in_atomic_with_retry(_apply_reset)
             return attrs
 
-        except DjangoUnicodeDecodeError as identifier:
-            PasswordResetTokenGenerator().check_token(user, token)
+        except (DjangoUnicodeDecodeError, User.DoesNotExist, ValueError):
             raise serializers.ValidationError("Token is not Valid or Expired")
-
-
-
-# Response envelopes for the OpenAPI document; the login view builds its body by hand.
 
 
 class TokenPairSerializer(serializers.Serializer):
@@ -174,8 +281,108 @@ class EmailVerificationResponseSerializer(serializers.Serializer):
     )
 
 
+class CoordinatedTokenObtainPairSerializer(simplejwt_serializers.TokenObtainPairSerializer):
+    """simplejwt's password login, issuing tokens through `issue_token_pair_for_password`.
+
+    Every refusal is the same `no_active_account` error, and an unknown email
+    costs one password hash like a known one.
+    """
+
+    token_class = SessionRefreshToken
+
+    def validate(self, attrs):
+        jwt_settings = simplejwt_serializers.api_settings
+        password = attrs["password"]
+
+        def admit(locked_user):
+            if not jwt_settings.USER_AUTHENTICATION_RULE(locked_user):
+                return False
+            if jwt_settings.UPDATE_LAST_LOGIN:
+                update_last_login(None, locked_user)
+            return True
+
+        candidate = User.objects.filter(**{self.username_field: attrs[self.username_field]}).first()
+        data = None
+        if candidate is None:
+            User().set_password(password)
+        else:
+            try:
+                self.user, data = issue_token_pair_for_password(
+                    candidate, password, precheck=jwt_settings.USER_AUTHENTICATION_RULE, admit=admit
+                )
+            except PasswordRejected:
+                pass
+        if data is None:
+            raise AuthenticationFailed(self.error_messages["no_active_account"], "no_active_account")
+        return data
+
+
+class CoordinatedTokenRefreshSerializer(simplejwt_serializers.TokenRefreshSerializer):
+    """Serialize refresh validation and rotation against per-user credential revocation and logout.
+
+    Acquires a `SELECT ... FOR UPDATE` lock on the token owner's `User` row inside
+    a retryable atomic transaction before re-verifying the blacklist and minting
+    any rotated refresh token, so concurrent password change, password reset,
+    account deletion, or session logout cannot miss a newly rotated
+    `OutstandingToken` across instances (with `BLACKLIST_AFTER_ROTATION` either
+    off or on).
+    """
+
+    token_class = SessionRefreshToken
+
+    def validate(self, attrs):
+        # Fast pre-check rejects invalid, expired, or already-blacklisted tokens
+        # without opening a transaction or locking the User row.
+        initial = self.token_class(attrs["refresh"])
+        jwt_settings = simplejwt_serializers.api_settings
+        user_id = initial.payload.get(jwt_settings.USER_ID_CLAIM)
+        if not user_id:
+            return super().validate(attrs)
+
+        def _refresh_locked():
+            try:
+                user = User.objects.select_for_update().get(
+                    **{jwt_settings.USER_ID_FIELD: user_id}
+                )
+            except (User.DoesNotExist, ValueError, DjangoValidationError):
+                raise AuthenticationFailed(
+                    self.error_messages["no_active_account"],
+                    "no_active_account",
+                )
+            if not jwt_settings.USER_AUTHENTICATION_RULE(user):
+                raise AuthenticationFailed(
+                    self.error_messages["no_active_account"],
+                    "no_active_account",
+                )
+
+            refresh = self.token_class(attrs["refresh"])
+            data = {"access": str(refresh.access_token)}
+
+            if jwt_settings.ROTATE_REFRESH_TOKENS:
+                session_id = refresh.session_id
+                if jwt_settings.BLACKLIST_AFTER_ROTATION:
+                    refresh.blacklist()
+
+                refresh.payload[SESSION_ID_CLAIM] = session_id
+                refresh.set_jti()
+                refresh.set_exp()
+                refresh.set_iat()
+                refresh.outstand()
+
+                data["refresh"] = str(refresh)
+                touch_user_for_token_coordination(user.pk)
+
+            return data
+
+        return run_in_atomic_with_retry(_refresh_locked)
+
+
 class RefreshedTokenSerializer(serializers.Serializer):
     access = serializers.CharField()
+    refresh = serializers.CharField(
+        required=False,
+        help_text="Present when JWT_ROTATE_REFRESH_TOKENS is enabled.",
+    )
 
 
 class TokenRefusedSerializer(serializers.Serializer):
@@ -203,9 +410,6 @@ AccountDeletionBadRequestSerializer = PolymorphicProxySerializer(
     serializers=[AccountDeletionRefusedSerializer, DetailErrorSerializer],
     resource_type_field_name=None,
 )
-
-
-# Request bodies that the views read straight from request.data.
 
 
 class LogoutInputSerializer(serializers.Serializer):

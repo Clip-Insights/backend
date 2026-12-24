@@ -10,16 +10,13 @@ import pytest
 from integrations import registry
 
 
-
 def _missing(module: str) -> bool:
     try:
         return importlib.util.find_spec(module) is None
-    except ModuleNotFoundError:  # a parent package is missing
+    except ModuleNotFoundError:
         return True
 
 
-# Class path prefix -> (module that is known to be absent, why). Each skip ends
-# by itself once the module can be found.
 _KNOWN_MISSING = {
     "integrations.analytics.ga4.": (
         "google.analytics.data_v1beta", "google-analytics-data is not a dependency in pyproject.toml",

@@ -13,7 +13,7 @@ from billing.models import PaddlePlanMap
 from integrations.registry import get_payment
 from plans.models import Plan
 
-ANNUAL_MONTHS = 10  # 12 months for the price of 10
+ANNUAL_MONTHS = 10
 
 
 class Command(BaseCommand):

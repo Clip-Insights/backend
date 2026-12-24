@@ -121,7 +121,6 @@ class PaymentOrderingTests(TestCase):
 
 class ConcurrentBillingTests(APITransactionTestCase):
     def _post_teardown(self):
-        # Preserve migration-seeded plans across CockroachDB's test database flush.
         plans = list(Plan.objects.values())
         super()._post_teardown()
         Plan.objects.bulk_create([Plan(**row) for row in plans])

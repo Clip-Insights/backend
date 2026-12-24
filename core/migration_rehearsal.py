@@ -34,11 +34,8 @@ from django.db.migrations.executor import MigrationExecutor
 from django.db.models import Q
 from django.db.models.signals import post_save
 
-MigrationNode = tuple[str, str]  # (app_label, migration_name)
+MigrationNode = tuple[str, str]
 
-# First-party Django app package names whose concrete models are rehearsed.
-# Package names map to Django app labels via AppConfig (e.g. files -> userspace,
-# videos -> textutils).
 FIRST_PARTY_APP_NAMES: tuple[str, ...] = (
     "account",
     "analytics",
@@ -49,25 +46,12 @@ FIRST_PARTY_APP_NAMES: tuple[str, ...] = (
     "videos",
 )
 
-# Deterministic base timestamps and UUID namespace so runs are reproducible.
 BASE_DATE = date(2026, 1, 1)
 BASE_DATETIME = datetime(2026, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
 REHEARSAL_UUID_NAMESPACE = uuid.UUID("7f5b4a2e-3e0d-4f6a-9a4e-31a5b9d0c111")
 
-# Explicit per-field overrides keyed by ("app_label.ModelName", "field_name") ->
-# callable(seq) -> value. Keep this table minimal and document why each entry
-# cannot be satisfied by the generic type-driven generator.
-#
-# Currently empty: all 15 concrete first-party models are satisfied generically.
-# Note that UUIDField always receives a deterministic UUID from the generator
-# rather than calling its Python default, which keeps values reproducible and
-# avoids userspace.File.folder_id's legacy integer `default=0`.
 FIELD_OVERRIDES: dict[tuple[str, str], Callable[[int], Any]] = {}
 
-# Explicit per-model row overrides keyed by "app_label.ModelName" ->
-# callable(seq, generated_values) -> adjusted_values, for multi-field
-# CheckConstraints or cross-field invariants that single-field overrides cannot
-# express. Keep minimal and justify each entry.
 MODEL_OVERRIDES: dict[str, Callable[[int, dict[str, Any]], dict[str, Any]]] = {}
 
 
@@ -105,7 +89,6 @@ class RehearsalResult:
     new_models_total: int = 0
     new_writes_ok: int = 0
     new_reads_ok: int = 0
-    # True only when this run started from an empty database and left no migration unapplied.
     fresh_db_migrations_verified: bool = False
     duration_seconds: float = 0.0
     failures: list[RehearsalFailure] = field(default_factory=list)
@@ -115,9 +98,6 @@ class RehearsalResult:
         return not self.failures
 
 
-# --------------------------------------------------------------------------- #
-# 1. Immutability check (pure)
-# --------------------------------------------------------------------------- #
 def discover_migration_files(root: Path) -> list[Path]:
     """Return sorted relative paths of every `*/migrations/*.py` file under `root`."""
     if not root.is_dir():
@@ -145,9 +125,6 @@ def check_base_migrations_immutable(base_dir: Path, candidate_dir: Path) -> list
     return errors
 
 
-# --------------------------------------------------------------------------- #
-# 2. Target computation (pure)
-# --------------------------------------------------------------------------- #
 def base_migration_nodes(
     base_dir: Path,
     app_dir_to_label: Mapping[Path, str],
@@ -157,7 +134,6 @@ def base_migration_nodes(
     for rel in discover_migration_files(base_dir):
         if rel.name == "__init__.py":
             continue
-        # rel is e.g. Path("files/migrations/0001_initial.py") -> app_dir is Path("files")
         app_dir = rel.parent.parent
         label = app_dir_to_label.get(app_dir)
         if label is not None:
@@ -241,9 +217,6 @@ def compute_third_party_base_leaves(
     return leaves
 
 
-# --------------------------------------------------------------------------- #
-# 3. FK dependency ordering (pure)
-# --------------------------------------------------------------------------- #
 def order_models(
     model_keys: Iterable[str],
     dependencies: Iterable[ModelDependency],
@@ -303,8 +276,6 @@ def order_models(
         if progressed:
             continue
 
-        # Every remaining model is in (or blocked by) a cycle. Break one
-        # deterministic nullable FK inside `remaining` and retry.
         breakable = [
             dep
             for dep in active_deps
@@ -340,9 +311,6 @@ def extract_model_dependencies(model_list: Iterable[type[models.Model]]) -> list
     return deps
 
 
-# --------------------------------------------------------------------------- #
-# 4. Deterministic value generator (pure)
-# --------------------------------------------------------------------------- #
 def _flatten_choices(choices: Any) -> list[Any]:
     values: list[Any] = []
     for key, label in choices:
@@ -395,7 +363,6 @@ def _fit_string(prefix: str, suffix: str, max_length: int | None, seq: int) -> s
         return candidate
     if len(prefix) <= max_length:
         return prefix[:max_length]
-    # Very short max_length: keep values distinct across seq.
     if max_length == 1:
         alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
         return alphabet[seq % len(alphabet)]
@@ -534,7 +501,6 @@ def generate_field_value(
         raw_float = float(seq) + 0.5
         return float(_apply_numeric_bounds(raw_float, bounds, seq))
 
-    # DateTimeField inherits from DateField, so check it first.
     if isinstance(field_obj, models.DateTimeField):
         return BASE_DATETIME + timedelta(seconds=seq)
 
@@ -607,9 +573,6 @@ def choose_update_field(model: type[models.Model]) -> models.Field | None:
     return None
 
 
-# --------------------------------------------------------------------------- #
-# 5. Database rehearsal runner
-# --------------------------------------------------------------------------- #
 def _first_party_app_dir_to_label(candidate_dir: Path) -> tuple[dict[Path, str], list[str]]:
     """Map relative app directories to Django app labels for first-party apps."""
     root = candidate_dir.resolve()
@@ -666,9 +629,7 @@ class _RowFactory:
     def __init__(self, using: str):
         self.using = using
         self._seq = 0
-        # model_label -> list of created PKs (in creation order)
         self.created_pks: dict[str, list[Any]] = defaultdict(list)
-        # (model_label, field_name) -> set of parent PKs already bound to a unique/O2O FK
         self.used_unique_fk_pks: dict[tuple[str, str], set[Any]] = defaultdict(set)
 
     def next_seq(self) -> int:
@@ -687,8 +648,6 @@ class _RowFactory:
         needs_unique = isinstance(field_obj, models.OneToOneField) or bool(field_obj.unique)
         used = self.used_unique_fk_pks[(model._meta.label, field_obj.name)]
 
-        # Candidate parent PKs: prefer rows created in the current phase, then
-        # earlier phases, then pre-existing DB rows (e.g. data-migrated Plans).
         candidates: list[Any] = []
         candidates.extend(reversed(phase_pks.get(target_label, ())))
         for pk in reversed(self.created_pks.get(target_label, ())):
@@ -703,7 +662,6 @@ class _RowFactory:
         elif candidates:
             return candidates[0]
 
-        # Look up existing rows in the DB for this target model.
         try:
             target_model = apps_registry.get_model(target_label)
         except LookupError:
@@ -717,7 +675,6 @@ class _RowFactory:
                     used.add(pk)
                 return pk
 
-        # Lazily seed an external FK target (e.g. auth.Group or contenttypes.ContentType).
         if target_model._meta.app_label not in set(FIRST_PARTY_APP_NAMES) | {"userspace", "textutils"}:
             created = self.insert_row(target_model, apps_registry, skipped_fields=set(), phase_pks=phase_pks)
             if needs_unique:
@@ -819,7 +776,6 @@ def run_rehearsal(
         base_migration_files=len(discover_migration_files(base_dir)),
     )
 
-    # (a) Base migrations are immutable.
     immutability_errors = check_base_migrations_immutable(base_dir, candidate_dir)
     if immutability_errors:
         result.failures.extend(
@@ -832,7 +788,6 @@ def run_rehearsal(
     connection = connections[using]
     dir_to_label, first_party_labels = _first_party_app_dir_to_label(candidate_dir)
 
-    # (b) Compute base leaf targets and migrate the fresh DB to that prior schema.
     executor = MigrationExecutor(connection)
     if executor.loader.applied_migrations:
         result.failures.append(
@@ -882,7 +837,6 @@ def run_rehearsal(
     if all_base_targets:
         executor.migrate(all_base_targets, plan=base_plan)
 
-    # (c) Seed at the prior schema using prior-state historical models.
     prior_models = _concrete_models_for_apps(prior_apps, first_party_labels)
     prior_by_label = {m._meta.label: m for m in prior_models}
     prior_order, prior_skipped = order_models(
@@ -917,7 +871,6 @@ def run_rehearsal(
         result.duration_seconds = time.monotonic() - started
         return result
 
-    # (d) Apply the candidate migrations (to full candidate graph leaves).
     executor = MigrationExecutor(connection)
     full_targets = executor.loader.graph.leaf_nodes()
     candidate_plan = executor.migration_plan(full_targets)
@@ -935,7 +888,6 @@ def run_rehearsal(
         result.duration_seconds = time.monotonic() - started
         return result
 
-    # Record row counts immediately after candidate migrations (before old/new inserts).
     current_models = _concrete_models_for_apps(live_apps, first_party_labels)
     current_by_label = {m._meta.label: m for m in current_models}
     current_order, current_skipped = order_models(
@@ -963,13 +915,11 @@ def run_rehearsal(
                 RehearsalFailure(phase="post-migrate count", target=label, error=_format_db_error(exc))
             )
 
-    # (e) Old code still works against the migrated schema.
     old_inserted_pks: dict[str, list[Any]] = defaultdict(list)
     for label in prior_order:
         old_model = prior_by_label[label]
         old_attnames = [f.attname for f in old_model._meta.local_concrete_fields]
 
-        # Old INSERT (only old columns)
         try:
             factory.insert_row(
                 old_model,
@@ -983,7 +933,6 @@ def run_rehearsal(
                 RehearsalFailure(phase="old insert", target=label, error=_format_db_error(exc))
             )
 
-        # Old SELECT over all old fields
         try:
             pks = seeded_pks[label]
             rows = list(
@@ -999,7 +948,6 @@ def run_rehearsal(
                 RehearsalFailure(phase="old read", target=label, error=_format_db_error(exc))
             )
 
-        # Old UPDATE of one old field
         update_field = choose_update_field(old_model)
         if update_field is None:
             result.old_updates_ok += 1
@@ -1033,7 +981,6 @@ def run_rehearsal(
                     )
                 )
 
-    # (f) New code works: create a row per concrete model and read every row back.
     new_inserted_pks: dict[str, list[Any]] = defaultdict(list)
     with _mute_post_save():
         for label in current_order:

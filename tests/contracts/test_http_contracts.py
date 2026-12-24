@@ -27,7 +27,6 @@ from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase, override_settings
 from django.urls import Resolver404, resolve
-from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
 from rest_framework.throttling import SimpleRateThrottle
 
@@ -55,7 +54,6 @@ FIXTURE_FILES = (
 )
 SECTIONS = ("success", "error", "null", "extra_field", "invalid_type")
 SINGLE_SAMPLE_SECTIONS = ("success", "null", "extra_field")
-# A response without a body has no fields to extend or mistype.
 BODY_SECTIONS = {"extra_field", "invalid_type"}
 METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
 
@@ -71,9 +69,6 @@ CURSOR_PLACEHOLDER = "<cursor>"
 _fixture_cache: dict[str, dict] = {}
 
 
-# --------------------------------------------------------------------------- #
-# Fixture access
-# --------------------------------------------------------------------------- #
 def load_fixture(name: str) -> dict:
     if name not in _fixture_cache:
         _fixture_cache[name] = json.loads((CONTRACT_DIR / name).read_text(encoding="utf-8"))
@@ -101,9 +96,6 @@ def iso(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-# --------------------------------------------------------------------------- #
-# Semantic type predicates used by the invalid_type samples
-# --------------------------------------------------------------------------- #
 def _is_number(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
@@ -187,9 +179,6 @@ def project(body, template):
     return body
 
 
-# --------------------------------------------------------------------------- #
-# Bundle integrity and metadata
-# --------------------------------------------------------------------------- #
 class HttpContractManifestTests(SimpleTestCase):
     def test_manifest_lists_every_json_fixture_with_exact_bytes_and_digest(self):
         manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
@@ -241,7 +230,7 @@ class HttpContractManifestTests(SimpleTestCase):
                 self.assertTrue(200 <= candidate["success"]["status"] < 300, f"{where}.success must be 2xx")
             self.assertTrue(candidate["error"], f"{where} needs at least one error sample")
             for case, sample in candidate["error"].items():
-                if not sample.get("partial_error"):  # a per-item rejection inside a 200 batch
+                if not sample.get("partial_error"):
                     self.assertGreaterEqual(sample["status"], 400, f"{where}.error.{case}")
                 self.assertTrue(sample["semantics"], f"{where}.error.{case}")
             if has_body(candidate):
@@ -263,7 +252,6 @@ class HttpContractManifestTests(SimpleTestCase):
             if not has_body(candidate):
                 continue
             bodies = [json.dumps(candidate[section]["body"], sort_keys=True) for section in SINGLE_SAMPLE_SECTIONS]
-            # Set only where answering an empty input differently would leak something.
             same = candidate.get("null_matches_success", False)
             self.assertEqual(bodies[0] == bodies[1], same, candidate["id"])
             self.assertEqual(len(set(bodies)), 2 if same else 3, f"{candidate['id']} must keep success, null and extra_field distinct")
@@ -283,20 +271,28 @@ class HttpContractManifestTests(SimpleTestCase):
     def test_invalid_type_samples_violate_their_declared_predicates(self):
         for name, candidate in all_operations():
             success = candidate["success"]["body"]
+            valid_bodies = [
+                success,
+                *(
+                    variant["body"]
+                    for variant in candidate.get("variants", {}).values()
+                    if variant.get("status") == candidate["success"]["status"] and "body" in variant
+                ),
+            ]
             for case, sample in candidate.get("invalid_type", {}).items():
                 where = f"{candidate['id']}.invalid_type.{case}"
                 self.assertTrue(sample["violations"], where)
                 for violation in sample["violations"]:
                     predicate = PREDICATES[violation["expected"]]
-                    self.assertTrue(predicate(lookup(success, violation["path"])), f"{where}: valid sample must satisfy {violation}")
+                    self.assertTrue(
+                        any(predicate(lookup(body, violation["path"])) for body in valid_bodies),
+                        f"{where}: valid sample must satisfy {violation}",
+                    )
                     actual = lookup(sample["body"], violation["path"])
                     self.assertFalse(predicate(actual), f"{where}: invalid sample must violate {violation}")
                     self.assertEqual(type_name(actual), violation["actual"], where)
 
 
-# --------------------------------------------------------------------------- #
-# Shared helpers for the real-view tests
-# --------------------------------------------------------------------------- #
 def make_user(plan: str = Plan.FREE, *, email: str = EMAIL, name: str = NAME, user_id: str = USER_ID,
               active: bool = True, verified: bool | None = None):
     is_verified = active if verified is None else verified
@@ -304,7 +300,7 @@ def make_user(plan: str = Plan.FREE, *, email: str = EMAIL, name: str = NAME, us
     user.set_password(PASSWORD)
     user.save()
     UserPlan.objects.filter(user=user).update(plan=Plan.objects.get(slug=plan))
-    return User.objects.get(pk=user.pk)  # fresh instance: no cached user_plan
+    return User.objects.get(pk=user.pk)
 
 
 def apply_fixture_plans():
@@ -342,9 +338,6 @@ class ContractCase(APITestCase):
         self.assertEqual(response.json() if body is None else body, sample["body"])
 
 
-# --------------------------------------------------------------------------- #
-# Profile
-# --------------------------------------------------------------------------- #
 class ProfileContractTests(ContractCase):
     url = "/api/account/profile/"
 
@@ -383,9 +376,6 @@ class ProfileContractTests(ContractCase):
         self.assertEqual(project(extra, response.json()), response.json())
 
 
-# --------------------------------------------------------------------------- #
-# Email login
-# --------------------------------------------------------------------------- #
 class EmailLoginContractTests(ContractCase):
     url = "/api/account/login/"
 
@@ -397,7 +387,7 @@ class EmailLoginContractTests(ContractCase):
         return APIClient().post(self.url, payload, format="json")
 
     def normalized(self, response) -> dict:
-        body = copy.deepcopy(response.json())  # response.json() is cached; do not mutate it
+        body = copy.deepcopy(response.json())
         for key in ("refresh", "access"):
             self.assertEqual(body["token"][key].count("."), 2, "tokens are JWTs")
             body["token"][key] = JWT_PLACEHOLDER
@@ -451,9 +441,6 @@ class EmailLoginContractTests(ContractCase):
         self.assertSample(self.post(null["request"]), null)
 
 
-# --------------------------------------------------------------------------- #
-# Public plans and billing catalog
-# --------------------------------------------------------------------------- #
 class PublicPlansContractTests(ContractCase):
     url = "/api/plans/"
 
@@ -505,7 +492,7 @@ class BillingCatalogContractTests(ContractCase):
     def get_sorted(self):
         response = APIClient().get(self.url)
         body = copy.deepcopy(response.json())
-        body["catalog"] = sorted(body["catalog"], key=lambda row: row["plan_slug"])  # view order is unspecified
+        body["catalog"] = sorted(body["catalog"], key=lambda row: row["plan_slug"])
         return response, body
 
     def test_catalog_renders_prices_annual_selection_and_paddle_ids(self):
@@ -536,9 +523,6 @@ class BillingCatalogContractTests(ContractCase):
         self.assertSample(APIClient().delete(self.url), sample)
 
 
-# --------------------------------------------------------------------------- #
-# Signed-in plan, usage counters and quota 429
-# --------------------------------------------------------------------------- #
 class MyPlanContractTests(ContractCase):
     url = "/api/plans/me/"
 
@@ -676,9 +660,6 @@ class QuotaContractTests(ContractCase):
         self.assertEqual((quota["body"]["reason"], quota["body"]["cta"]), ("daily_chat_limit", "upgrade"))
 
 
-# --------------------------------------------------------------------------- #
-# Files and folders (canonical + legacy routes)
-# --------------------------------------------------------------------------- #
 class FilesContractTests(ContractCase):
     def setUp(self):
         super().setUp()
@@ -703,7 +684,7 @@ class FilesContractTests(ContractCase):
             )
             if item["folder_id"] != NIL_UUID:
                 created.folder_id = uuid.UUID(item["folder_id"])
-            created.save()  # a file without a folder keeps the model default
+            created.save()
 
     def seed_folders(self):
         for item in self.folders_op["success"]["body"]:
@@ -741,7 +722,7 @@ class FilesContractTests(ContractCase):
         self.seed_folders()
         self.seed_files(self.files_op["success"]["body"]["files"][:1])
         for route, response in self.get_both(self.folders_op):
-            body = sorted(response.json(), key=lambda folder: folder["created_date"])  # view order is unspecified
+            body = sorted(response.json(), key=lambda folder: folder["created_date"])
             self.assertSample(response, self.folders_op["success"], body=body)
             self.assertIsInstance(response.json(), list, route)
             self.assertNotIn("user_id", response.json()[0], "user_id is write-only")
@@ -805,7 +786,6 @@ class FilesContractTests(ContractCase):
             self.assertSample(response, op["error"]["max_file_size"])
             self.assertNotIn("resets_at", response.json())
 
-        # Fill the 100 MB free storage quota in DB metadata, then try uploading a small PDF.
         File.objects.create(
             user_id=USER_ID,
             name="full.pdf",
@@ -826,7 +806,6 @@ class FilesContractTests(ContractCase):
             File.objects.filter(user_id=USER_ID).delete()
             self.seed_files(self.files_op["success"]["body"]["files"][:1])
             self.assertSample(self.client.patch(route, op["success"]["request"], format="json"), op["success"])
-            # Reset and verify moving back to unfiled (nil UUID) preserves name.
             File.objects.filter(user_id=USER_ID).delete()
             self.seed_files(self.files_op["success"]["body"]["files"][:1])
             self.assertSample(self.client.patch(route, op["null"]["request"], format="json"), op["null"])
@@ -924,9 +903,6 @@ class FilesContractTests(ContractCase):
         )
 
 
-# --------------------------------------------------------------------------- #
-# Cloud sync
-# --------------------------------------------------------------------------- #
 class SyncContractCase(ContractCase):
     plan = Plan.PRO
 
@@ -959,7 +935,7 @@ class SyncContractCase(ContractCase):
         upload = self.send("sync_screenshot_upload_url", op["success"])
         self.assertSample(upload, op["success"])
         key = f"sync/{USER_ID}/screenshots/{op['success']['request']['client_id']}"
-        self.storage.put(key, b"x" * op["success"]["request"]["size_bytes"], "image/jpeg")  # the client's direct PUT
+        self.storage.put(key, b"x" * op["success"]["request"]["size_bytes"], "image/jpeg")
         commit_op = self.ops["sync_screenshot_commit"]
         commit = self.send("sync_screenshot_commit", commit_op["success"])
         self.assertSample(commit, commit_op["success"])
@@ -1093,22 +1069,18 @@ class SyncScreenshotContractTests(SyncContractCase):
 
     def test_screenshot_image_url_returns_fresh_presigned_url_and_404_for_tombstone_or_pending(self):
         op = self.ops["sync_screenshot_image_url"]
-        # Pending (uncommitted) screenshot has no live downloadable URL -> 404.
         self.send("sync_screenshot_upload_url", self.ops["sync_screenshot_upload_url"]["success"])
         self.assertSample(self.client.get(op["routes"]["canonical"]), op["null"])
 
-        # After commit, returns exact presigned URL and TTL.
         key = f"sync/{USER_ID}/screenshots/{self.ops['sync_screenshot_upload_url']['success']['request']['client_id']}"
         self.storage.put(key, b"x" * self.ops["sync_screenshot_upload_url"]["success"]["request"]["size_bytes"], "image/jpeg")
         self.send("sync_screenshot_commit", self.ops["sync_screenshot_commit"]["success"])
         self.assertSample(self.client.get(op["routes"]["canonical"]), op["success"])
 
-        # Deleted tombstone -> 404 null sample; unknown id -> 404 not_found.
         self.push(self.ops["sync_push"]["variants"]["screenshot_tombstone"])
         self.assertSample(self.client.get(op["null"]["route"]), op["null"])
         self.assertSample(self.client.get(op["error"]["not_found"]["route"]), op["error"]["not_found"])
 
-        # Auth and plan gate.
         self.assertSample(APIClient().get(op["routes"]["canonical"]), op["error"]["unauthenticated"])
         free = self.authed(make_user(Plan.FREE, email="free@example.test", user_id="00000000-0000-4000-8000-0000000000b4"))
         self.assertSample(free.get(op["routes"]["canonical"]), op["error"]["sync_not_available"])

@@ -9,6 +9,8 @@ from videos.prompts import SUMMARY_PROMPT
 
 logger = logging.getLogger(__name__)
 
+SUMMARY_FAILED_MESSAGE = "Summary generation failed. Please try again."
+
 
 class VideoSummary(BaseModel):
     """Structured output the LLM is constrained to return."""
@@ -22,11 +24,11 @@ def generate_summary(youtube_url: str, transcript: str, slice_time: int) -> tupl
     release_connection()
     try:
         result = get_llm().structured(SUMMARY_PROMPT.format(transcript=transcript), VideoSummary)
-    except Exception as e:
-        logger.error("Summary generation failed: %s", e)
+    except Exception:
+        logger.exception("Summary generation failed")
         return {
             "success": False,
-            "error": f"API error: {str(e)}",
+            "error": SUMMARY_FAILED_MESSAGE,
             "message": "Sorry, there was some error in generating the response. Please try again.",
         }, 500
 

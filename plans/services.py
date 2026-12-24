@@ -30,9 +30,6 @@ logger = logging.getLogger(__name__)
 
 USAGE_WINDOW = timedelta(hours=24)
 
-# Plans change rarely (admin edits only), so a short in-process cache saves a
-# DB round-trip on every gated request. Kept small on purpose: worst case an
-# admin edit takes up to PLAN_CACHE_TTL seconds to reach a running instance.
 PLAN_CACHE_TTL = 60.0
 _plan_cache: dict[str, tuple[Plan, float]] = {}
 
@@ -45,7 +42,6 @@ def _get_plan(slug: str) -> Plan:
     _plan_cache[slug] = (plan, time.monotonic() + PLAN_CACHE_TTL)
     return plan
 
-# Maps a usage kind to its limit column on Plan and a human message.
 DAILY_LIMIT_FIELDS = {
     UsageEvent.KIND_SUMMARY: ("daily_summaries", "summaries"),
     UsageEvent.KIND_CHAT: ("daily_chat_messages", "chat messages"),
@@ -81,9 +77,8 @@ def ensure_user_plan(user) -> UserPlan:
     created before the plans app existed, so their first authenticated request
     self-heals the missing row (and /plans/me/ shows real zeroed usage).
     """
-    # Same cache `user.user_plan` uses, but filled with the plan in one query.
     rel = UserPlan.user.field.remote_field
-    user_plan = rel.get_cached_value(user, default=None)  # None is cached after a failed lookup
+    user_plan = rel.get_cached_value(user, default=None)
     if user_plan is not None:
         return user_plan
     user_plan = UserPlan.objects.select_related("plan").filter(user=user).first()
@@ -191,8 +186,6 @@ def usage_summary(user, plan: Plan) -> dict:
     `resets_at` (UTC ISO-8601, null when nothing is counted) is when `used`
     next decreases, so clients can show when a depleted limit unblocks.
     """
-    # One grouped query for all kinds; the oldest event in the window is when
-    # the next allowance returns (same as limit_resets_at with skip=0).
     rows = (
         UsageEvent.objects.filter(user=user, created_at__gte=now() - USAGE_WINDOW)
         .values("kind")

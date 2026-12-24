@@ -25,8 +25,6 @@ class Command(BaseCommand):
         parser.add_argument("--report", type=Path, help="Write the result as JSON for release evidence.")
 
     def handle(self, *args, base: Path, report: Path | None, **options):
-        # Refuse to run outside the isolated test container even if invoked
-        # without core.settings_test.
         try:
             isolation.test_database(os.environ)
         except isolation.IsolationError as error:
@@ -34,7 +32,6 @@ class Command(BaseCommand):
 
         result = run_rehearsal(base, Path(settings.BASE_DIR))
         if report:
-            # The launcher records the tested commit, or marks it dirty, next to the base files.
             candidate = base / "CANDIDATE"
             report.write_text(json.dumps({
                 "schema_version": 2,

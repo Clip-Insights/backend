@@ -78,7 +78,6 @@ An exception is any rule that the checks knowingly do not enforce: an allowed bo
 
 | ID | Applied in | Expires |
 | --- | --- | --- |
-| `boundary-yt-dlp-transcribe` | `KNOWN_EXCEPTIONS` in `tests/architecture/test_boundaries.py` | 2027-03-31 |
 | `registry-ga4-provider-skip` | `_KNOWN_MISSING` in `integrations/test_registry.py` | 2027-03-31 |
 
 ## Intermittent tests

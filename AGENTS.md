@@ -1,6 +1,6 @@
 # Clip Insights backend
 
-Django REST API for video and PDF insights: transcription, summarization, RAG chat, file storage, plans, billing and paid-plan sync. This repository is the backend on its own. Every path below is relative to the repository root, and every command runs from it.
+Django REST API for video and PDF insights: summarization, RAG chat, file storage, plans, billing and paid-plan sync. This repository is the backend on its own. Every path below is relative to the repository root, and every command runs from it.
 
 Read this file, then [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for setup and [docs/VALIDATION.md](docs/VALIDATION.md) for how verification works.
 
@@ -11,7 +11,7 @@ Read this file, then [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for setup and [d
 | `core/` | Settings, root URLs, health check, test isolation guards |
 | `account/` | JWT auth, Google OAuth, email, account deletion |
 | `files/` | User file storage (app label `userspace`) |
-| `videos/` | Transcribe, summarize, chat (app label `textutils`) |
+| `videos/` | Summarize transcripts, chat (app label `textutils`) |
 | `plans/` | Plans, per-user usage limits and enforcement (guest, free, pro, premium) |
 | `billing/` | Checkout configuration, subscriptions and webhooks |
 | `sync/` | Paid-plan sync of extension notes and screenshots |

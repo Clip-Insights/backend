@@ -19,7 +19,7 @@ class UnexpectedNetworkAccess(AssertionError):
 
 
 def _is_local(address) -> bool:
-    if isinstance(address, (str, bytes)):  # AF_UNIX path
+    if isinstance(address, (str, bytes)):
         return True
     host = address[0]
     if host == "localhost":
@@ -45,9 +45,6 @@ def _guarded(real):
     return connect
 
 
-# The test container has no network anyway; this turns a hang or a DNS error
-# into a message that names the address. Database traffic goes through libpq,
-# not Python sockets, and stays on loopback.
 socket.socket.connect = _guarded(_real_connect)
 socket.socket.connect_ex = _guarded(_real_connect_ex)
 
@@ -59,7 +56,7 @@ def _reset_process_state():
 
     registry._singletons.clear()
     plan_services._plan_cache.clear()
-    cache.clear()  # throttle counters
+    cache.clear()
 
 
 @pytest.fixture(autouse=True)

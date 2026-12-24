@@ -67,7 +67,7 @@ BASELINE_PREFIX = "baseline:"
 class SubscriptionState:
     """What one Paddle subscription looks like after every event recorded for it."""
 
-    event: SubscriptionEvent  # the event that decides status, period and cancellation
+    event: SubscriptionEvent
     plan: Plan
     billing_cycle: str
     started_at: datetime
@@ -111,8 +111,6 @@ def current_subscription(events):
     baseline = next((event for event in events if event.event_id.startswith(BASELINE_PREFIX)), None)
     by_subscription = defaultdict(list)
     for event in events:
-        # History before the baseline was never recorded, so an older event of another
-        # subscription may already have been superseded. It cannot grant access.
         if baseline and event.subscription_id != baseline.subscription_id and event.occurred_at < baseline.occurred_at:
             continue
         by_subscription[event.subscription_id].append(event)
@@ -139,7 +137,6 @@ def _apply(event_type, data, event_id, occurred_at):
     except (AttributeError, ValueError):
         logger.warning("Paddle event %s without custom_data.user_id; skipping", event_type)
         return False
-    # The user row serializes every event and checkout for this account.
     user = User.objects.select_for_update().filter(pk=user_id).first()
     if not user:
         logger.warning("Paddle event %s for unknown user %s; skipping", event_type, user_id)
@@ -158,8 +155,6 @@ def _apply(event_type, data, event_id, occurred_at):
     _resolve_prices(user)
     after = current_subscription(recorded.all())
 
-    # A replay, a late older event or a conflicting subscription changes nothing,
-    # so it must not touch the entitlement or a newer checkout either.
     if after is None or (before and before.event.pk == after.event.pk):
         if after and after.event.subscription_id != facts["subscription_id"]:
             logger.warning("Paddle event %s is for a subscription that is not current", event_id)
@@ -185,7 +180,7 @@ def _event_facts(data):
     if ends_at is not None and is_naive(ends_at):
         return None
     if status in ENTITLED and ends_at is None:
-        return None  # would grant access without an end
+        return None
     return {
         "subscription_id": sub_id,
         "status": status,
@@ -241,8 +236,5 @@ def _project(user, state):
         )
         CheckoutLease.objects.filter(user=user).delete()
     else:
-        # canceled / paused / past_due: entitlement lapses now. (With
-        # cancel-at-period-end Paddle keeps status=active until the period is
-        # over, so users retain access they have paid for.)
         free = Plan.objects.get(slug=Plan.FREE)
         UserPlan.objects.update_or_create(user=user, defaults={"plan": free, "expires_at": None})

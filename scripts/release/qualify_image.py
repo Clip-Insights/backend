@@ -27,7 +27,6 @@ from typing import Any
 REVISION_LABEL = "org.opencontainers.image.revision"
 ENGINE_ERROR = 125
 
-# Runs inside the image with `python -I`. Prints one JSON object.
 PROBE = r"""
 import json, os, ssl
 from importlib import metadata
@@ -79,7 +78,6 @@ def parse_lock_export(text: str) -> tuple[dict[str, str], set[str]]:
     return versions, unconditional
 
 
-# Installers and the project itself, which `uv export --no-emit-project` leaves out.
 NOT_IN_LOCK = {"pip", "setuptools", "wheel", "uv", "clip-insights-be"}
 
 

@@ -87,3 +87,44 @@ class SerializableRetryTests(TransactionTestCase):
         self.assertEqual(calls, 1)
         self.assertFalse(is_serialization_failure(OperationalError("plain")))
         self.assertTrue(is_serialization_failure(self._serialization_error()))
+
+    def test_retries_with_bounded_jittered_backoff_and_respects_max_elapsed(self):
+        slept: list[float] = []
+        calls = 0
+
+        def flaky():
+            nonlocal calls
+            calls += 1
+            if calls < 4:
+                raise self._serialization_error()
+            return "recovered"
+
+        with (
+            patch("utils.db.random.uniform", side_effect=lambda low, high: high),
+            patch("utils.db.time.sleep", side_effect=slept.append),
+        ):
+            result = run_in_atomic_with_retry(
+                flaky, max_attempts=5, base_backoff=0.01, max_backoff=0.025, max_elapsed=5.0
+            )
+        self.assertEqual(result, "recovered")
+        self.assertEqual(calls, 4)
+        self.assertEqual(slept, [0.01, 0.02, 0.025])
+
+        # Stops once the elapsed budget is exhausted without sleeping further.
+        exhausted_calls = 0
+
+        def always_conflict():
+            nonlocal exhausted_calls
+            exhausted_calls += 1
+            raise self._serialization_error()
+
+        with (
+            patch("utils.db.time.monotonic", side_effect=lambda: 100.0 if exhausted_calls == 0 else 100.6),
+            patch("utils.db.time.sleep") as mock_sleep,
+        ):
+            with self.assertRaises(OperationalError):
+                run_in_atomic_with_retry(
+                    always_conflict, max_attempts=10, base_backoff=0.05, max_backoff=0.2, max_elapsed=0.5
+                )
+        self.assertEqual(exhausted_calls, 1)
+        mock_sleep.assert_not_called()

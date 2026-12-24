@@ -47,9 +47,6 @@ def net_dir(tmp_path, *names):
     return directory
 
 
-# --------------------------------------------------------------------------- #
-# Guards, without Django
-# --------------------------------------------------------------------------- #
 def test_accepts_the_launcher_environment(tmp_path):
     database = isolation.test_database(launcher_env(tmp_path), net_dir(tmp_path, "lo"))
     assert database["HOST"] == "127.0.0.1"
@@ -102,9 +99,6 @@ def test_test_providers_never_select_a_network_provider():
     assert isolation.TEST_PROVIDERS["OAUTH_PROVIDER"] == "unconfigured"
 
 
-# --------------------------------------------------------------------------- #
-# Fresh interpreters on a copy with a synthetic .env and a connection spy
-# --------------------------------------------------------------------------- #
 SPY = textwrap.dedent(
     """
     import os, socket
@@ -155,7 +149,6 @@ def project_copy(tmp_path):
             and not name.endswith((".py", ".html"))
         ]
 
-    # Every app, so that without the guard Django would get as far as connecting.
     for path in BACKEND_DIR.iterdir():
         if path.name not in {"scripts", ".venv"} and any(path.glob("*.py")):
             shutil.copytree(path, root / path.name, ignore=source_only)
@@ -194,7 +187,7 @@ def test_direct_pytest_stops_before_any_connection(project_copy):
     result = run(
         root, spy_dir, log,
         ["-m", "pytest", "-p", "no:cacheprovider", "core/tests.py"],
-        {"DJANGO_SETTINGS_MODULE": "core.settings"},  # an inherited override must lose
+        {"DJANGO_SETTINGS_MODULE": "core.settings"},
     )
     output = result.stdout + result.stderr
     assert result.returncode != 0, output

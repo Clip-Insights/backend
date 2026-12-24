@@ -22,13 +22,7 @@ from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[2]
 GOVERNANCE = Path(__file__).with_name("governance.json")
-# Pinned here, so that a change to governance.json alone cannot replace who approves a release
-# or drop a critical scenario. This file is identical in all four repositories.
 RELEASE_APPROVERS = ("anaswaleedtahir", "zubayr-ahmad")
-# The scenario inventory and the least each scenario must list, kept apart from governance.json
-# so that editing the record alone cannot repoint a scenario at unrelated tests. A record may
-# list more. To rename, move or replace a required test, change it here and in governance.json
-# in one reviewed change, and copy this file to the other three repositories (README.md).
 REQUIRED_TESTS = {
     "backend": {
         "Tests never reach a non-loopback database or network": (
@@ -187,7 +181,6 @@ REQUIRED_TESTS = {
         "Release gate refuses unverified SHAs and unqualified archives": ("scripts/release/release.test.mjs",),
     },
 }
-# How far ahead `expires` may be. Renewing needs a reviewed change each time.
 MAX_DAYS = {"active_exceptions": 120, "intermittent_tests": 30}
 TARGETS_STATUSES = ("establish_after_first_two_weeks", "established")
 REQUIRED_RUNBOOKS = (
@@ -209,14 +202,10 @@ JS_TEST_FILE = re.compile(r".+\.(test|spec)\.[cm]?[jt]sx?")
 JS_COMMENT = re.compile(r"^\s*(?://[^\n]*|/\*.*?\*/)", re.M | re.S)
 JS_TEST = re.compile(r"\b(?:it|test)(?:\.(?!skip|todo|fixme|describe)\w+)*\s*[(`]")
 FAILED = ("failure", "timed_out")
-# [text](target) and ![alt](target), optionally followed by a "title".
 INLINE_LINK = re.compile(r"!?\[(?:[^\]\\]|\\.)*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
 REFERENCE_LINK = re.compile(r"^\s{0,3}\[[^\]]+\]:\s*<?(\S+?)>?(?:\s+.*)?$", re.M)
 FENCE = re.compile(r"^(\s{0,3})(`{3,}|~{3,}).*?^\1\2[`~]*\s*$", re.M | re.S)
 INLINE_CODE = re.compile(r"(`+)(?:(?!\1).)+?\1", re.S)
-
-
-# --------------------------------------------------------------------------- validate
 
 
 def _parse_date(value):
@@ -278,7 +267,6 @@ def _test_problem(root, reference, needs_name):
     elif JS_TEST_FILE.fullmatch(target.name):
         source = JS_COMMENT.sub("", source)
         tests = JS_TEST.search(source)
-        # The title follows `it(` or `test(`, or the table of `it.each([...])(`.
         title = rf"""(?:\b(?:it|test)(?:\.(?!describe)\w+)*|\))\s*\(\s*(["'`]){re.escape(name)}\1"""
         found = re.search(title, source)
     else:
@@ -363,7 +351,7 @@ def broken_links(root, doc, github=None):
                 problems.append(f"{doc} links to a missing file in this repository: {target}")
             continue
         if re.match(r"^[a-z][a-z0-9+.-]*:", target, re.I) or target.startswith(("#", "//")):
-            continue  # external URL, mailto: or same-page anchor
+            continue
         path = unquote(re.split(r"[#?]", target, maxsplit=1)[0])
         if not path:
             continue
@@ -476,9 +464,6 @@ def validate(governance, root, today):
         elif doc.endswith(".md"):
             errors.extend(broken_links(root, doc, github))
     return errors
-
-
-# -------------------------------------------------------------------------- summarize
 
 
 def load_json_stream(text):
@@ -596,7 +581,7 @@ def summarize(runs, jobs, governance, today):
             continue
         failures += 1
         if key in failed_shas:
-            repeats += 1  # the same workflow failed again on an unchanged commit
+            repeats += 1
         failed_shas.add(key)
         seconds, exact = _first_failure_seconds(run, jobs_by_attempt.get((run.get("id"), _attempt(run)), []))
         if seconds is not None:
@@ -617,7 +602,7 @@ def summarize(runs, jobs, governance, today):
         "generated_on": today.isoformat(),
         "window": {"first_run": min(starts) if starts else None, "last_run": max(starts) if starts else None},
         "targets_status": governance.get("targets_status"),
-        "runs_completed": len(runs),  # attempts, including those replaced by a re-run
+        "runs_completed": len(runs),
         "time_to_first_useful_failure_seconds": {
             "samples": len(first_failure),
             "approximated_from_run_duration": approximated,
@@ -675,9 +660,6 @@ def markdown(summary):
         ),
     ]
     return "\n".join(lines)
-
-
-# ------------------------------------------------------------------------------- CLI
 
 
 def _today(value):

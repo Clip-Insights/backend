@@ -18,9 +18,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 RUN_DIR = Path("/run/clip")
-# Mounted by the launcher only when CLIP_TEST_REPORT_DIR is set on the host.
 REPORT_DIR = Path("/report")
-# Mounted by the launcher only for `--export-openapi`.
 EXPORT_DIR = Path("/export")
 MANAGE = [sys.executable, "manage.py"]
 SETTINGS = "--settings=core.settings_test"
@@ -124,7 +122,6 @@ def verify(argv: list[str], env: dict[str, str]) -> int:
     ]
     for name, step in steps:
         print(f"test-backend: running {name}", flush=True)
-        # Any non-zero code fails the step, including pytest's 5 (no tests collected).
         code = step()
         if name == "pytest":
             summarize(junit)
@@ -132,7 +129,6 @@ def verify(argv: list[str], env: dict[str, str]) -> int:
                 shutil.copyfile(junit, REPORT_DIR / "junit.xml")
         if code != 0:
             print(f"test-backend: {name} failed (exit {code})", file=sys.stderr)
-            # 1, whatever the tool returned: 2 is reserved for missing prerequisites.
             return 1
     return 0
 
@@ -157,8 +153,6 @@ def main(argv: list[str]) -> int:
 
     node = start_database()
     try:
-        # Django's test runner creates test_<NAME>, so the user needs CREATEDB
-        # and nothing else.
         setup = sql(
             f"CREATE USER {USER}; ALTER USER {USER} WITH CREATEDB; "
             f"CREATE DATABASE {NAME} OWNER {USER};"

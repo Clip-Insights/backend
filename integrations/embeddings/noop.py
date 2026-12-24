@@ -6,7 +6,7 @@ NOOP_DIMENSIONS = 16
 
 
 def _vector(text: str) -> list[float]:
-    digest = hashlib.sha256(text.encode("utf-8")).digest()  # 32 bytes = 16 shorts
+    digest = hashlib.sha256(text.encode("utf-8")).digest()
     return [value / 32768.0 for value in struct.unpack(f">{NOOP_DIMENSIONS}h", digest)]
 
 

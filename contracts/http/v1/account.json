@@ -61,6 +61,23 @@
           "semantics": [
             "Field errors are keyed by field under `errors`."
           ]
+        },
+        "weak_password": {
+          "status": 400,
+          "request": {
+            "email": "new@example.test",
+            "password": "short"
+          },
+          "body": {
+            "errors": {
+              "password": [
+                "This password is too short. It must contain at least 8 characters."
+              ]
+            }
+          },
+          "semantics": [
+            "Django's AUTH_PASSWORD_VALIDATORS reject weak passwords under `errors.password`."
+          ]
         }
       },
       "null": {
@@ -323,13 +340,14 @@
       "success": {
         "status": 200,
         "request": {
+          "current_password": "synthetic-password-1",
           "password": "synthetic-password-2"
         },
         "body": {
           "msg": "Password Changed Successfully"
         },
         "semantics": [
-          "The new password works at the next sign-in; tokens already issued stay valid."
+          "Requires `current_password` for password accounts (or a recent `google_id_token` for Google-only accounts). Revokes existing refresh tokens so other sessions cannot refresh; already-issued stateless access tokens remain valid until their short expiry (5 minutes by default)."
         ]
       },
       "error": {
@@ -345,6 +363,93 @@
           },
           "semantics": [
             "Nothing changes."
+          ]
+        },
+        "missing_current_password": {
+          "status": 400,
+          "request": {
+            "password": "synthetic-password-2"
+          },
+          "body": {
+            "errors": {
+              "current_password": [
+                "Current password is required."
+              ]
+            }
+          },
+          "semantics": [
+            "Accounts with a password must send `current_password`; nothing changes."
+          ]
+        },
+        "wrong_current_password": {
+          "status": 400,
+          "request": {
+            "current_password": "wrong-password",
+            "password": "synthetic-password-2"
+          },
+          "body": {
+            "errors": {
+              "current_password": [
+                "Current password is incorrect."
+              ]
+            }
+          },
+          "semantics": [
+            "The password stays unchanged."
+          ]
+        },
+        "weak_password": {
+          "status": 400,
+          "request": {
+            "current_password": "synthetic-password-1",
+            "password": "short"
+          },
+          "body": {
+            "errors": {
+              "password": [
+                "This password is too short. It must contain at least 8 characters."
+              ]
+            }
+          },
+          "semantics": [
+            "Django's AUTH_PASSWORD_VALIDATORS reject weak passwords under `errors.password`; the password stays unchanged."
+          ]
+        },
+        "google_reauth_required": {
+          "status": 400,
+          "request": {
+            "password": "synthetic-password-2"
+          },
+          "body": {
+            "errors": {
+              "google_id_token": [
+                "Sign in with Google again to confirm changing your password."
+              ]
+            }
+          },
+          "semantics": [
+            "Google-only accounts without a usable password must send a recent `google_id_token`."
+          ]
+        },
+        "rate_limited": {
+          "status": 429,
+          "request": {
+            "current_password": "wrong-password",
+            "password": "synthetic-password-2"
+          },
+          "throttle_rate": "1/hour",
+          "response_headers": {
+            "Retry-After": "3600"
+          },
+          "body": {
+            "code": "limit_exceeded",
+            "reason": "rate_limited",
+            "message": "Too many requests. Try again in 3600 seconds.",
+            "cta": "wait",
+            "resets_at": "2026-01-15T13:00:00+00:00"
+          },
+          "semantics": [
+            "Throttled per user (5/hour default) using the shared structured 429 envelope to slow password guessing."
           ]
         },
         "unauthenticated": {
@@ -600,6 +705,22 @@
           "semantics": [
             "The token stays usable."
           ]
+        },
+        "weak_password": {
+          "status": 400,
+          "request": {
+            "password": "short"
+          },
+          "body": {
+            "errors": {
+              "password": [
+                "This password is too short. It must contain at least 8 characters."
+              ]
+            }
+          },
+          "semantics": [
+            "Weak passwords are rejected under `errors.password`; the password stays unchanged and the token stays usable."
+          ]
         }
       },
       "null": {
@@ -789,7 +910,7 @@
           "access": "<jwt>"
         },
         "semantics": [
-          "Only a new access token. The refresh token is not rotated, so the client keeps the one it has."
+          "Returns a fresh access token. By default (`JWT_ROTATE_REFRESH_TOKENS=False`), `refresh` is omitted so older clients keep using their existing refresh token; when rotation is enabled, a rotated `refresh` token is included (see `variants.rotated`)."
         ]
       },
       "error": {
@@ -817,6 +938,19 @@
           },
           "semantics": [
             "A refresh token cannot be used after `logout`."
+          ]
+        },
+        "rotated_token": {
+          "status": 401,
+          "request": {
+            "refresh": "<jwt>"
+          },
+          "body": {
+            "detail": "Token is blacklisted",
+            "code": "token_not_valid"
+          },
+          "semantics": [
+            "When both `JWT_ROTATE_REFRESH_TOKENS=True` and `JWT_BLACKLIST_AFTER_ROTATION=True`, the previous refresh token is blacklisted and rejected if replayed."
           ]
         },
         "missing_refresh": {
@@ -882,6 +1016,36 @@
             }
           ],
           "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "numeric_refresh": {
+          "status": 200,
+          "body": {
+            "access": "<jwt>",
+            "refresh": 5
+          },
+          "violations": [
+            {
+              "path": "refresh",
+              "expected": "string",
+              "actual": "number"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      },
+      "variants": {
+        "rotated": {
+          "status": 200,
+          "request": {
+            "refresh": "<jwt>"
+          },
+          "body": {
+            "access": "<jwt>",
+            "refresh": "<jwt>"
+          },
+          "semantics": [
+            "When `JWT_ROTATE_REFRESH_TOKENS=True`, returns a rotated `refresh` token alongside `access`; rotation-aware clients must persist it."
+          ]
         }
       }
     },

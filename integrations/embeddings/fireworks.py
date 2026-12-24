@@ -3,10 +3,8 @@ import os
 
 from integrations.fireworks import fireworks_key_manager, openai_client
 
-# 768 dimensions, the size of the existing video_transcript_chunks column.
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "nomic-ai/nomic-embed-text-v1.5")
 
-# Nomic models are trained with task prefixes and retrieve worse without them.
 _NOMIC_DOCUMENT, _NOMIC_QUERY = "search_document: ", "search_query: "
 
 

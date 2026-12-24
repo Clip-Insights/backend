@@ -148,7 +148,6 @@ class ChatStreamContractViewTests(APITestCase):
             ("error_after_token", ["Hi"], RuntimeError("provider disconnected")),
         ]
 
-        # accounting_error_after_tokens is verified in its own dedicated test below.
         emitted_ids = {
             fid
             for fid, entry in self.manifest["fixtures"].items()
@@ -161,7 +160,6 @@ class ChatStreamContractViewTests(APITestCase):
                 with self.subTest(route=route, fixture=fixture_id):
                     entry = self.manifest["fixtures"][fixture_id]
                     expected_backend = entry["expected_backend"]
-                    # Candidate metadata cannot redefine success or charging.
                     self.assertEqual(expected_backend, {
                         "http_status": 200,
                         "usage_delta": int(error is None),
@@ -201,10 +199,8 @@ class ChatStreamContractViewTests(APITestCase):
                         usage_after_chunk.append((chunk, self._chat_usage_count() - before))
 
                 self.assertEqual(b"".join(chunks), _read_fixture(self.manifest, "success"))
-                # During token frames the stream has not finished, so usage delta is still 0.
                 self.assertEqual(usage_after_chunk[0], (b'data: "Hi"\n\n', 0))
                 self.assertEqual(usage_after_chunk[1], (b'data: "\\nworld"\n\n', 0))
-                # By the time [DONE] is emitted, usage has already been recorded exactly once.
                 self.assertEqual(usage_after_chunk[2], (DONE_MARKER, 1))
                 self.assertEqual(len(usage_after_chunk), 3)
 

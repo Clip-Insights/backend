@@ -38,8 +38,6 @@ K1 = CONTRACTS / "http" / "v1"
 OASDIFF = "oasdiff"
 HTTP_METHODS = frozenset({"get", "put", "post", "patch", "delete", "options", "head", "trace"})
 
-# Recorded K1 statuses that the schema leaves undocumented on purpose: DRF's
-# generic 405 body is the same on every route and no client parses it.
 UNDOCUMENTED_STATUSES = {("plans_list", 405), ("billing_catalog", 405)}
 
 
@@ -59,9 +57,6 @@ def _coverage():
     return json.loads(COVERAGE.read_text(encoding="utf-8"))
 
 
-# 1. Snapshot
-
-
 def test_tracked_document_matches_generated_schema(schema):
     tracked = (ROOT / SCHEMA_PATH).read_text(encoding="utf-8")
     assert tracked == render(schema), (
@@ -72,9 +67,6 @@ def test_tracked_document_matches_generated_schema(schema):
 
 def test_generation_is_deterministic(schema):
     assert render(build_schema()) == render(schema)
-
-
-# 2. Coverage
 
 
 def _django_api_operations(patterns=None) -> set[str]:
@@ -91,7 +83,6 @@ def _django_api_operations(patterns=None) -> set[str]:
                 walk(pattern.url_patterns, prefix + str(pattern.pattern))
             elif isinstance(pattern, URLPattern):
                 route = prefix + str(pattern.pattern)
-                # re_path() patterns keep their regex anchors (`^api/...$`).
                 if not route.replace("^", "").startswith("api/"):
                     continue
                 view = getattr(pattern.callback, "cls", None)
@@ -178,9 +169,6 @@ def test_k1_legacy_aliases_stay_documented(schema):
             )
 
 
-# 3. Recorded bodies against the schema
-
-
 def _k1_operations():
     for path in sorted(K1.glob("*.json")):
         if path.name != "manifest.json":
@@ -206,7 +194,6 @@ def _validator(schema, operation_key, status):
         return None
     body_schema = response["content"]["application/json"]["schema"]
     document = {**body_schema, "components": schema["components"]}
-    # Read validator: response bodies must carry their required readOnly fields too.
     return OAS30ReadValidator(document, format_checker=OAS30ReadValidator.FORMAT_CHECKER)
 
 
@@ -334,9 +321,6 @@ def test_login_refusal_must_carry_a_non_field_message(schema, body):
     assert not _login_validator(schema, 403).is_valid(body)
 
 
-# 4. Compatibility with supported releases
-
-
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -401,7 +385,6 @@ def _release_source() -> tuple[Path, str]:
     sha = revision.read_text().strip()
     if (BASE / "contracts" / "openapi").is_dir():
         return BASE / "contracts" / "openapi" / "releases", f"base revision {sha[:12]}"
-    # Only the change that introduces contracts/openapi/ has no baselines to inherit.
     warnings.warn(f"Base {sha[:12]} predates contracts/openapi/; checking this change's own baselines.")
     return RELEASES, "this change (bootstrap)"
 
@@ -473,7 +456,7 @@ def test_operations_modeled_after_a_release_are_not_its_contracts(schema, tmp_pa
     the operation later changes that stub; the release must not treat it as a promise."""
     modeled = sorted(_coverage()["modeled"])
     later, earlier = modeled[-1], set(modeled[:-1])
-    baseline = _replace_first_2xx(schema, later)  # the release's stub differs from today's model
+    baseline = _replace_first_2xx(schema, later)
     candidate = tmp_path / "candidate.json"
     candidate.write_text(render(schema), encoding="utf-8")
     assert _check_release(baseline, earlier, candidate, tmp_path).returncode == 0
@@ -484,15 +467,12 @@ def test_operations_modeled_after_a_release_are_not_its_contracts(schema, tmp_pa
 def test_release_manifest_in_this_change_is_consistent():
     """Baselines a change adds must be well-formed; they take effect once merged."""
     releases = json.loads((RELEASES / "manifest.json").read_text(encoding="utf-8"))["releases"]
-    # Once merged, this manifest becomes the base of every later change; an empty one
-    # would fail them all, including a change that restores it.
     assert releases, "releases/manifest.json must list at least one supported release"
     assert len({release["id"] for release in releases}) == len(releases)
     coverage = _coverage()
     contracted = _contracted_keys(coverage)
     for release in releases:
         assert _sha256(RELEASES / release["schema"]) == release["sha256"], release["id"]
-        # Cut a release with the operations modeled or aliased at that moment.
         operations = release.get("operations")
         assert operations, f"release {release['id']}: list the operations it promises in `operations`"
         assert operations == sorted(set(operations)), f"release {release['id']}: `operations` must be sorted and unique"
@@ -501,9 +481,6 @@ def test_release_manifest_in_this_change_is_consistent():
         assert sorted(set(operations) - contracted) == [], (
             f"release {release['id']}: promises operations that are not modeled or aliased"
         )
-
-
-# 5. The rule set itself
 
 
 def _component(document, name):
@@ -522,7 +499,6 @@ def _mutations():
     def became_nullable(document):
         _component(document, "Plan")["properties"]["slug"]["nullable"] = True
 
-    # name -> (mutation, the oasdiff rule that must report it)
     return {
         "removed required property": (remove_required_property, "response-required-property-removed"),
         "wrong primitive": (wrong_primitive, "response-property-type-changed"),
@@ -535,8 +511,6 @@ def test_breaking_mutations_fail_even_with_an_updated_snapshot(schema, tmp_path,
     mutate, rule = _mutations()[name]
     mutated = copy.deepcopy(schema)
     mutate(mutated)
-    # The change ships the edited serializer and a regenerated snapshot together:
-    # the snapshot check is satisfied, so only the release comparison can catch it.
     snapshot = tmp_path / "snapshot.json"
     snapshot.write_text(render(mutated), encoding="utf-8")
     assert snapshot.read_text(encoding="utf-8") == render(mutated)

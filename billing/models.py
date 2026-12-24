@@ -16,8 +16,6 @@ class PaddlePlanMap(models.Model):
     paddle_product_id = models.CharField(max_length=64, blank=True, default="")
     paddle_price_id_monthly = models.CharField(max_length=64, blank=True, default="")
     paddle_price_id_annual = models.CharField(max_length=64, blank=True, default="")
-    # Annual is sold at 10x monthly (two months free); stored so the pricing
-    # page can display it without recomputing the discount rule.
     annual_price_usd = models.DecimalField(max_digits=7, decimal_places=2, default=0)
 
     def __str__(self):

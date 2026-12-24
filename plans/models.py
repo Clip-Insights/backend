@@ -28,7 +28,6 @@ class Plan(models.Model):
     is_active = models.BooleanField(default=True, help_text="Inactive plans are hidden from clients")
     sort_order = models.PositiveSmallIntegerField(default=0)
 
-    # AI limits (rolling 24h windows). Summary and key points are one request.
     daily_summaries = models.PositiveIntegerField(default=0)
     daily_chat_messages = models.PositiveIntegerField(default=0)
     max_chat_query_chars = models.PositiveIntegerField(default=0)
@@ -36,17 +35,13 @@ class Plan(models.Model):
         default=0, help_text="Max transcript tokens sent per AI request (video token limit)"
     )
 
-    # Storage limits
     storage_limit_mb = models.PositiveIntegerField(default=0)
     max_file_size_mb = models.PositiveIntegerField(default=0)
 
-    # Client-enforced limits (notes/screenshots live only in the browser; the
-    # backend is still the single source of truth for their values).
     max_note_chars = models.PositiveIntegerField(default=0)
     max_notes_per_video = models.PositiveIntegerField(default=0)
     max_screenshots_per_video = models.PositiveIntegerField(default=0)
 
-    # Features
     cloud_sync = models.BooleanField(
         default=False,
         help_text="Sync extension notes, screenshots, summaries and key points to the server",
@@ -105,3 +100,29 @@ class UsageEvent(models.Model):
 
     def __str__(self):
         return f"{self.user_id} {self.kind} @ {self.created_at:%Y-%m-%d %H:%M}"
+
+
+class ThrottleAttempt(models.Model):
+    """Shared sliding-window throttle history persisted in the primary database.
+
+    Enforces rate limits across multiple Cloud Run instances for low-frequency,
+    security-sensitive endpoints (`password_change`, `account_delete`) without
+    requiring a separate Redis or Memcached service.
+    """
+
+    scope = models.CharField(max_length=64)
+    cache_key = models.CharField(max_length=255)
+    created_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        indexes = [
+            models.Index(
+                fields=["scope", "cache_key", "expires_at"],
+                name="plans_throt_scope_key_exp_idx",
+            ),
+            models.Index(fields=["expires_at"], name="plans_throt_exp_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.scope}:{self.cache_key} @ {self.created_at:%Y-%m-%d %H:%M}"

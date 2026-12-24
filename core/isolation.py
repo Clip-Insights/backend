@@ -19,9 +19,6 @@ SUPPORTED_COMMAND = "./scripts/test-backend"
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 NET_DIR = Path("/sys/class/net")
 
-# Providers that never leave the process. OAuth and transcription have no such
-# provider in the registry: core/settings_test.py registers test doubles for them, which
-# refuse every call so a test must patch them explicitly.
 TEST_PROVIDERS = {
     "LLM_PROVIDER": "noop",
     "EMBEDDING_PROVIDER": "noop",
@@ -32,7 +29,6 @@ TEST_PROVIDERS = {
     "ANALYTICS_PROVIDER": "noop",
     "PAYMENT_PROVIDER": "noop",
     "OAUTH_PROVIDER": "unconfigured",
-    "TRANSCRIPTION_PROVIDER": "unconfigured",
     "LLM_API_KEYS": "test-key",
     "FIREWORKS_API_KEYS": "test-key",
 }
@@ -95,5 +91,4 @@ def test_database(environ: Mapping[str, str], net_dir: Path = NET_DIR) -> dict:
     return database_target(environ)
 
 
-# Not a test, despite the name: keep pytest from collecting it if imported.
 test_database.__test__ = False

@@ -14,12 +14,15 @@ import json
 from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock, patch
 
+from django.conf import settings
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.core.cache import cache
 from django.db import transaction
 from django.test import SimpleTestCase, override_settings
 from rest_framework.test import APIClient
 from rest_framework.throttling import SimpleRateThrottle
+from rest_framework_simplejwt import serializers as simplejwt_serializers
+from rest_framework_simplejwt.settings import APISettings, DEFAULTS, IMPORT_STRINGS
 
 from account.views import get_tokens_for_user
 from billing.models import CheckoutLease, PaddlePlanMap, Subscription
@@ -71,7 +74,7 @@ def records(operation_id: str, *labels: str):
                     with self.subTest(sample=label, route=route), transaction.atomic():
                         cache.clear()
                         self.check(build(self, sample, route), sample)
-                        transaction.set_rollback(True)  # each sample starts from an empty account
+                        transaction.set_rollback(True)
 
         test.__name__, test.__doc__ = build.__name__, build.__doc__
         return test
@@ -127,7 +130,6 @@ class AccountRecordedTests(RecordedCase):
     def link(self, route, user):
         return route.replace("<token>", PasswordResetTokenGenerator().make_token(user))
 
-    # Sign-up
     @records("signup", "success", "variants.email_not_sent")
     def test_signup_creates_an_unverified_account(self, sample, route):
         fails = "could not send" in sample["body"]["msg"]
@@ -144,14 +146,13 @@ class AccountRecordedTests(RecordedCase):
         with override_settings(ENVIRONMENT=sample["environment"]):
             return self.send(APIClient(), sample, route)
 
-    @records("signup", "error.email_taken", "error.missing_password", "null")
+    @records("signup", "error.email_taken", "error.missing_password", "error.weak_password", "null")
     def test_signup_refusals(self, sample, route):
         make_user()
         response = self.send(APIClient(), sample, route)
         self.assertEqual(User.objects.count(), 1)
         return response
 
-    # Profile and passwords
     @records("profile_update", "success", "variants.email_is_ignored", "error.blank_name", "null")
     def test_profile_update(self, sample, route):
         return self.send(self.signed_in(), sample, route, "patch")
@@ -166,11 +167,35 @@ class AccountRecordedTests(RecordedCase):
         self.assertTrue(self.can_sign_in(NEW_PASSWORD))
         return response
 
-    @records("password_change", "error.missing_password", "null")
+    @records(
+        "password_change",
+        "error.missing_password",
+        "error.missing_current_password",
+        "error.wrong_current_password",
+        "error.weak_password",
+        "null",
+    )
     def test_refused_password_change_keeps_the_password(self, sample, route):
         response = self.send(self.signed_in(), sample, route)
         self.assertTrue(self.can_sign_in(PASSWORD))
         return response
+
+    @records("password_change", "error.google_reauth_required")
+    def test_google_only_password_change_needs_recent_google_sign_in(self, sample, route):
+        response = self.send(self.google_only_client(), sample, route)
+        self.assertFalse(User.objects.get(pk=USER_ID).has_usable_password())
+        return response
+
+    @records("password_change", "error.rate_limited")
+    def test_password_change_is_rate_limited(self, sample, route):
+        client = self.signed_in()
+        with (
+            override_settings(API_THROTTLE_RATES={"password_change": sample["throttle_rate"]}),
+            patch.object(SimpleRateThrottle, "timer", staticmethod(lambda: 1000.0)),
+            patch("plans.throttling.now", return_value=FIXED_NOW),
+        ):
+            self.assertEqual(self.send(client, sample, route).status_code, 400)
+            return self.send(client, sample, route)
 
     @records("password_change", "error.unauthenticated")
     def test_password_change_needs_a_session(self, sample, route):
@@ -199,13 +224,18 @@ class AccountRecordedTests(RecordedCase):
         self.check(self.send(APIClient(), sample, link), OPS["password_reset_confirm"]["error"]["expired_or_used_token"])
         return response
 
-    @records("password_reset_confirm", "error.expired_or_used_token", "error.missing_password", "null")
+    @records(
+        "password_reset_confirm",
+        "error.expired_or_used_token",
+        "error.missing_password",
+        "error.weak_password",
+        "null",
+    )
     def test_refused_password_reset_keeps_the_password(self, sample, route):
         response = self.send(APIClient(), sample, self.link(route, make_user()))
         self.assertTrue(self.can_sign_in(PASSWORD))
         return response
 
-    # Tokens
     @records("token_obtain", "success", "error.invalid_credentials", "error.missing_password", "null")
     def test_token_obtain(self, sample, route):
         make_user()
@@ -213,10 +243,52 @@ class AccountRecordedTests(RecordedCase):
 
     @records("token_refresh", "success")
     def test_token_refresh_returns_a_working_access_token(self, sample, route):
-        response = APIClient().post(route, {"refresh": get_tokens_for_user(make_user())["refresh"]}, format="json")
-        client = APIClient(HTTP_AUTHORIZATION=f"Bearer {response.json()['access']}")
+        original_refresh = get_tokens_for_user(make_user())["refresh"]
+        response = APIClient().post(route, {"refresh": original_refresh}, format="json")
+        body = response.json()
+        self.assertNotIn("refresh", body)
+        client = APIClient(HTTP_AUTHORIZATION=f"Bearer {body['access']}")
+        self.assertEqual(client.get("/api/account/profile/").json()["id"], USER_ID)
+        # Reusing the same refresh token succeeds by default so older clients keep working.
+        second = APIClient().post(route, {"refresh": original_refresh}, format="json")
+        self.assertEqual(second.status_code, 200)
+        return response
+
+    @records("token_refresh", "variants.rotated")
+    def test_token_refresh_returns_rotated_refresh_token_when_enabled(self, sample, route):
+        original_refresh = get_tokens_for_user(make_user())["refresh"]
+        rotated_api_settings = APISettings(
+            user_settings={
+                **settings.SIMPLE_JWT,
+                "ROTATE_REFRESH_TOKENS": True,
+                "BLACKLIST_AFTER_ROTATION": False,
+            },
+            defaults=DEFAULTS,
+            import_strings=IMPORT_STRINGS,
+        )
+        with patch.object(simplejwt_serializers, "api_settings", rotated_api_settings):
+            response = APIClient().post(route, {"refresh": original_refresh}, format="json")
+        body = response.json()
+        self.assertNotEqual(body["refresh"], original_refresh)
+        client = APIClient(HTTP_AUTHORIZATION=f"Bearer {body['access']}")
         self.assertEqual(client.get("/api/account/profile/").json()["id"], USER_ID)
         return response
+
+    @records("token_refresh", "error.rotated_token")
+    def test_a_rotated_refresh_token_cannot_be_reused(self, sample, route):
+        body = {"refresh": get_tokens_for_user(make_user())["refresh"]}
+        strict_api_settings = APISettings(
+            user_settings={
+                **settings.SIMPLE_JWT,
+                "ROTATE_REFRESH_TOKENS": True,
+                "BLACKLIST_AFTER_ROTATION": True,
+            },
+            defaults=DEFAULTS,
+            import_strings=IMPORT_STRINGS,
+        )
+        with patch.object(simplejwt_serializers, "api_settings", strict_api_settings):
+            self.assertEqual(APIClient().post(route, body, format="json").status_code, 200)
+            return APIClient().post(route, body, format="json")
 
     @records("token_refresh", "error.logged_out_token")
     def test_a_logged_out_token_cannot_be_refreshed(self, sample, route):
@@ -250,7 +322,6 @@ class AccountRecordedTests(RecordedCase):
     def test_logout_needs_a_session(self, sample, route):
         return self.send(APIClient(), sample, route)
 
-    # Google
     def google(self, target, sample, route, client, **verify):
         with patch(target, return_value=Mock(verify=Mock(**verify))):
             return self.send(client, sample, route)
@@ -270,7 +341,6 @@ class AccountRecordedTests(RecordedCase):
     def test_google_login_when_google_is_down(self, sample, route):
         return self.google("account.views.get_oauth", sample, route, APIClient(), side_effect=OAuthTransportError("down"))
 
-    # Email verification
     @records("email_verify", "success")
     def test_email_verification_activates_the_account(self, sample, route):
         response = APIClient().get(self.link(route, make_user(active=False)))
@@ -310,7 +380,6 @@ class AccountRecordedTests(RecordedCase):
             response = APIClient().post("/api/account/resend-verification/", {"email": email}, format="json")
             self.check(response, OPS["verification_resend"]["success"])
 
-    # Deletion
     @records("account_delete", "success")
     def test_account_deletion(self, sample, route):
         response = self.send(self.signed_in(), sample, route)

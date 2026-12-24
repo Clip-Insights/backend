@@ -18,10 +18,6 @@ Transcript:
 {transcript}"""
 
 
-# Conversational chat (RAG). The system prompt is static — persona and behaviour
-# only — so providers can cache it. The retrieved transcript excerpts change per
-# turn, so they travel inside the final user message (see build_chat_user_message),
-# clearly delimited from what the user actually typed.
 CHAT_SYSTEM_PROMPT = """You are Clip Insights, a helpful AI assistant that sits \
 in a side panel next to a YouTube video the user is watching.
 

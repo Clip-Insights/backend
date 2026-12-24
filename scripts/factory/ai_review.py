@@ -25,7 +25,6 @@ class Skip(Exception):
 
 
 def request(host, path, token, payload=None):
-    # Fixed hosts and no redirects. Never print request bodies, error bodies or headers.
     connection = HTTPSConnection(host, timeout=60)
     headers = {
         "Authorization": "Bearer " + token,
@@ -146,7 +145,6 @@ def review(pr, repo, token, model, key):
         "criteria": [dict(row, id=i) for i, row in enumerate(criteria, 1)],
     }
     content = json.dumps(data, ensure_ascii=False)
-    # Check the original strings before JSON escaping can mask a quoted credential.
     raw = [pr["title"], pr["body"] or "", *paths, *(c["patch"] for c in changes)]
     if len(content.encode()) > MAX_BYTES or any(SECRET.search(value) for value in raw):
         raise Skip("Oversized or potentially sensitive input. Review manually.")
