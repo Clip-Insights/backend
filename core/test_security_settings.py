@@ -105,10 +105,15 @@ def test_production_enforces_cors_ssl_cookies_conservative_hsts_and_safe_jwt_def
     ]
     assert not any(host == "*" or host.startswith(".") for host in cfg["ALLOWED_HOSTS"])
     assert cfg["CORS_ALLOW_ALL_ORIGINS"] is False
-    assert "https://app.clipinsights.org" in cfg["CORS_ALLOWED_ORIGINS"]
-    assert "chrome-extension://ccgechmifoecebnimnccgahnoklklilj" in cfg["CORS_ALLOWED_ORIGINS"]
-    assert "chrome-extension://afdfonkbhihjnemcdjpgeohjhpjginff" not in cfg["CORS_ALLOWED_ORIGINS"]
-    assert "http://localhost:5173" not in cfg["CORS_ALLOWED_ORIGINS"]
+    site_origins = {
+        "https://app.clipinsights.org",
+        "https://clipinsights.org",
+        "https://www.clipinsights.org",
+    }
+    assert set(cfg["CORS_ALLOWED_ORIGINS"]) == site_origins | {
+        "https://www.youtube.com",
+        "chrome-extension://ccgechmifoecebnimnccgahnoklklilj",
+    }
     assert cfg["SECURE_SSL_REDIRECT"] is True
     assert cfg["SECURE_PROXY_SSL_HEADER"] == ["HTTP_X_FORWARDED_PROTO", "https"]
     assert r"^health/$" in cfg["SECURE_REDIRECT_EXEMPT"]
@@ -121,7 +126,10 @@ def test_production_enforces_cors_ssl_cookies_conservative_hsts_and_safe_jwt_def
     assert cfg["SECURE_HSTS_SECONDS"] == 300
     assert cfg["SECURE_HSTS_INCLUDE_SUBDOMAINS"] is False
     assert cfg["SECURE_HSTS_PRELOAD"] is False
-    assert "https://app.clipinsights.org" in cfg["CSRF_TRUSTED_ORIGINS"]
+    assert set(cfg["CSRF_TRUSTED_ORIGINS"]) == site_origins | {
+        "https://api.clipinsights.org",
+        "https://clipinsights-159611886407.europe-west1.run.app",
+    }
     assert cfg["JWT_ACCESS_SECONDS"] == 300
     assert cfg["JWT_REFRESH_DAYS"] == 7
     assert cfg["JWT_ROTATE_REFRESH_TOKENS"] is False
