@@ -599,7 +599,9 @@ class AccountBillingPlansOwnershipTests(APITestCase):
         self.assertEqual(self.user_b.name, "Bob Updated")
 
         pw_resp = self.client_b.post(
-            reverse("change-password"), {"password": "bob-new-password-99"}, format="json"
+            reverse("change-password"),
+            {"current_password": "pass12345", "password": "bob-new-password-99"},
+            format="json",
         )
         self.assertEqual(pw_resp.status_code, status.HTTP_200_OK)
         self.user_a.refresh_from_db()

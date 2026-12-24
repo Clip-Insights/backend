@@ -3,14 +3,41 @@ import os
 from .utils import Util
 from .models import User
 from drf_spectacular.utils import PolymorphicProxySerializer
-from rest_framework import serializers
+from rest_framework import serializers, status
+from rest_framework.exceptions import APIException
+from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from django.utils.encoding import smart_str, force_bytes, DjangoUnicodeDecodeError
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
 from core.api_schema import DetailErrorSerializer
+from .deletion import verify_recent_google_reauth
 
 logger = logging.getLogger(__name__)
+
+
+class GoogleReauthUnavailable(APIException):
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    default_detail = "Could not reach Google. Please try again."
+
+
+def _validate_new_password(password: str, user=None) -> None:
+    try:
+        validate_password(password, user=user)
+    except DjangoValidationError as exc:
+        raise serializers.ValidationError({"password": list(exc.messages)})
+
+
+def _revoke_user_refresh_tokens(user) -> None:
+    """Blacklist all outstanding refresh tokens for the user after a credential change.
+
+    Existing stateless access tokens remain valid until their short expiry (5 minutes by default).
+    """
+    for token in OutstandingToken.objects.filter(user=user):
+        BlacklistedToken.objects.get_or_create(token=token)
 
 
 def name_from_email(email):
@@ -25,6 +52,12 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
         model = User
         fields = ["email", "name", "password"]
         extra_kwargs = {"password": {"write_only": True}}
+
+    def validate(self, attrs):
+        email = attrs.get("email", "")
+        name = (attrs.get("name", "") or "").strip() or (name_from_email(email) if email else "")
+        _validate_new_password(attrs["password"], user=User(email=email, name=name))
+        return attrs
 
     def create(self, validate_data):
         name = (validate_data.pop("name", "") or "").strip()
@@ -59,19 +92,63 @@ class UserProfileUpdateSerializer(serializers.ModelSerializer):
 
 
 class UserChangePasswordSerializer(serializers.Serializer):
+    current_password = serializers.CharField(
+        max_length=255,
+        required=False,
+        allow_blank=False,
+        style={"input_type": "password"},
+        write_only=True,
+        help_text="Current password, required for accounts that have a password.",
+    )
+    google_id_token = serializers.CharField(
+        required=False,
+        allow_blank=False,
+        write_only=True,
+        help_text="Recent Google ID token, required for Google-only accounts without a password.",
+    )
     password = serializers.CharField(
         max_length=255, style={"input_type": "password"}, write_only=True
     )
 
     class Meta:
-        fields = ["password"]
+        fields = ["current_password", "google_id_token", "password"]
 
     def validate(self, attrs):
         password = attrs.get("password")
         user = self.context.get("user")
 
-        user.set_password(password)
-        user.save()
+        if user.has_usable_password():
+            current_password = attrs.get("current_password")
+            if not current_password:
+                raise serializers.ValidationError(
+                    {"current_password": ["Current password is required."]}
+                )
+            if not user.check_password(current_password):
+                raise serializers.ValidationError(
+                    {"current_password": ["Current password is incorrect."]}
+                )
+        else:
+            google_id_token = attrs.get("google_id_token")
+            if not google_id_token:
+                raise serializers.ValidationError(
+                    {
+                        "google_id_token": [
+                            "Sign in with Google again to confirm changing your password."
+                        ]
+                    }
+                )
+            failure = verify_recent_google_reauth(user, google_id_token)
+            if failure is not None:
+                _, message, status_code = failure
+                if status_code == status.HTTP_503_SERVICE_UNAVAILABLE:
+                    raise GoogleReauthUnavailable(message)
+                raise serializers.ValidationError({"google_id_token": [message]})
+
+        _validate_new_password(password, user=user)
+        with transaction.atomic():
+            user.set_password(password)
+            user.save(update_fields=["password", "updated_at"])
+            _revoke_user_refresh_tokens(user)
         return attrs
 
 
@@ -131,11 +208,14 @@ class UserPasswordResetSerializer(serializers.Serializer):
 
             if not PasswordResetTokenGenerator().check_token(user, token):
                 raise serializers.ValidationError("Token is not Valid or Expired")
-            user.set_password(password)
-            user.save()
+            _validate_new_password(password, user=user)
+            with transaction.atomic():
+                user.set_password(password)
+                user.save(update_fields=["password", "updated_at"])
+                _revoke_user_refresh_tokens(user)
             return attrs
 
-        except DjangoUnicodeDecodeError:
+        except (DjangoUnicodeDecodeError, User.DoesNotExist, ValueError):
             raise serializers.ValidationError("Token is not Valid or Expired")
 
 
@@ -165,6 +245,10 @@ class EmailVerificationResponseSerializer(serializers.Serializer):
 
 class RefreshedTokenSerializer(serializers.Serializer):
     access = serializers.CharField()
+    refresh = serializers.CharField(
+        required=False,
+        help_text="Present when JWT_ROTATE_REFRESH_TOKENS is enabled.",
+    )
 
 
 class TokenRefusedSerializer(serializers.Serializer):

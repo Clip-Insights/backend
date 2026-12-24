@@ -271,12 +271,23 @@ class HttpContractManifestTests(SimpleTestCase):
     def test_invalid_type_samples_violate_their_declared_predicates(self):
         for name, candidate in all_operations():
             success = candidate["success"]["body"]
+            valid_bodies = [
+                success,
+                *(
+                    variant["body"]
+                    for variant in candidate.get("variants", {}).values()
+                    if variant.get("status") == candidate["success"]["status"] and "body" in variant
+                ),
+            ]
             for case, sample in candidate.get("invalid_type", {}).items():
                 where = f"{candidate['id']}.invalid_type.{case}"
                 self.assertTrue(sample["violations"], where)
                 for violation in sample["violations"]:
                     predicate = PREDICATES[violation["expected"]]
-                    self.assertTrue(predicate(lookup(success, violation["path"])), f"{where}: valid sample must satisfy {violation}")
+                    self.assertTrue(
+                        any(predicate(lookup(body, violation["path"])) for body in valid_bodies),
+                        f"{where}: valid sample must satisfy {violation}",
+                    )
                     actual = lookup(sample["body"], violation["path"])
                     self.assertFalse(predicate(actual), f"{where}: invalid sample must violate {violation}")
                     self.assertEqual(type_name(actual), violation["actual"], where)

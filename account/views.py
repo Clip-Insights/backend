@@ -205,13 +205,20 @@ class UserProfileView(APIView):
         return Response(UserProfileSerializer(request.user).data, status=status.HTTP_200_OK)
 
 
-class UserChangePasswordView(APIView):
+class UserChangePasswordView(StructuredThrottleMixin, APIView):
     renderer_classes = [UserRenderer]
     permission_classes = [IsAuthenticated]
+    throttle_scope = "password_change"
 
     @extend_schema(
         request=UserChangePasswordSerializer,
-        responses={200: MsgSerializer, 400: AccountBadRequestSerializer, 401: WrappedDetailErrorSerializer},
+        responses={
+            200: MsgSerializer,
+            400: AccountBadRequestSerializer,
+            401: WrappedDetailErrorSerializer,
+            429: LimitExceededSerializer,
+            503: WrappedDetailErrorSerializer,
+        },
     )
     def post(self, request, format=None):
         serializer = UserChangePasswordSerializer(

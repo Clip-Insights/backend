@@ -46,6 +46,7 @@ from .utils import storage_key_from_path as _storage_key_from_path
 logger = logging.getLogger(__name__)
 NIL_UUID = uuid.UUID(int=0)
 UPLOAD_FAILED_MESSAGE = "Upload failed. Please try again."
+DELETE_FAILED_MESSAGE = "Failed to delete file. Please try again."
 
 
 def _user_id(request) -> str:
@@ -233,8 +234,9 @@ class FileAPIView(APIView):
             get_storage().delete(_storage_key_from_path(file.path))
             file.delete()
             return Response({"message": "File deleted successfully"}, status=status.HTTP_200_OK)
-        except Exception as e:
-            return Response({"error": f"Failed to delete file from S3: {str(e)}"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        except Exception:
+            logger.exception("Failed to delete file %s from storage", file.id)
+            return Response({"error": DELETE_FAILED_MESSAGE}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 class FolderAPIView(APIView):
@@ -342,8 +344,13 @@ class FolderAPIView(APIView):
                         s3_deletion_errors.append(f"Failed to delete {file.name}: still exists after deletion")
                         continue
                 successfully_deleted_files.append(file.id)
-            except Exception as e:
-                s3_deletion_errors.append(f"Failed to delete {file.name}: {str(e)}")
+            except Exception:
+                logger.exception(
+                    "Failed to delete file %s (%s) from storage during folder delete",
+                    file.id,
+                    file.name,
+                )
+                s3_deletion_errors.append(f"Failed to delete {file.name}.")
 
         if successfully_deleted_files:
             File.objects.filter(id__in=successfully_deleted_files).delete()

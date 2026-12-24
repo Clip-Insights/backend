@@ -22,7 +22,7 @@ from videos.services.chat import (
     CHAT_ERROR_FRAME,
     build_chat_stream,
 )
-from videos.services.summarize import generate_summary
+from videos.services.summarize import SUMMARY_FAILED_MESSAGE, generate_summary
 
 logger = logging.getLogger(__name__)
 
@@ -85,13 +85,9 @@ class ChatView(APIView):
                 logger.error("Error during chat streaming: %s", e)
                 yield CHAT_ERROR_FRAME
 
-        response = StreamingHttpResponse(
+        return StreamingHttpResponse(
             generate_streaming_response(), content_type="text/event-stream"
         )
-        origin = request.headers.get("Origin")
-        response["Access-Control-Allow-Origin"] = origin or "https://www.youtube.com"
-        response["Access-Control-Allow-Credentials"] = "true"
-        return response
 
 
 class SummaryView(APIView):
@@ -130,8 +126,9 @@ class SummaryView(APIView):
             if http_status == 200:
                 record_usage(request.user, UsageEvent.KIND_SUMMARY)
             return JsonResponse(data, status=http_status)
-        except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        except Exception:
+            logger.exception("Unexpected error generating summary")
+            return Response({"error": SUMMARY_FAILED_MESSAGE}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 class TokenLimitView(APIView):

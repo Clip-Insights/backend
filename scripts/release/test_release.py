@@ -618,6 +618,49 @@ class WorkflowSeparationTests(unittest.TestCase):
         self.assertNotIn("git fetch", text)
         self.assertIn("refs/release/main", text)
 
+    def test_security_scanning_dependabot_and_env_example_are_present(self):
+        repo_root = HERE.parents[1]
+        env_example = (repo_root / ".env.example").read_text(encoding="utf-8")
+        for key in (
+            "SECRET_KEY=",
+            "CORS_ALLOWED_ORIGINS=",
+            "CSRF_TRUSTED_ORIGINS=",
+            "JWT_ACCESS_TOKEN_LIFETIME_MINUTES=",
+            "JWT_ROTATE_REFRESH_TOKENS=False",
+            "JWT_BLACKLIST_AFTER_ROTATION=False",
+            "PADDLE_ENV=sandbox",
+            "THROTTLE_PASSWORD_CHANGE=5/hour",
+            "GOOGLE_APPLICATION_CREDENTIALS=",
+        ):
+            self.assertIn(key, env_example)
+        self.assertNotIn("PADDLE_ENVIRONMENT=", env_example)
+        active_lines = {
+            line.strip()
+            for line in env_example.splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        }
+        for blank_optional in (
+            "LLM_MODEL=",
+            "LLM_TEMPERATURE=",
+            "LLM_MAX_OUTPUT_TOKENS=",
+            "EMBEDDING_MODEL=",
+            "EMBEDDING_DIMENSIONS=",
+            "STORAGE_PUBLIC_URL_BASE=",
+            "PRIVATE_STORAGE_PROVIDER=",
+        ):
+            self.assertNotIn(blank_optional, active_lines)
+
+        dependabot = (repo_root / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+        for ecosystem in ('package-ecosystem: "uv"', 'package-ecosystem: "docker"', 'package-ecosystem: "github-actions"'):
+            self.assertIn(ecosystem, dependabot)
+        self.assertNotIn("labels:", dependabot)
+
+        codeql = self.read("codeql.yml")
+        self.assertIn("github/codeql-action/init@", codeql)
+        self.assertIn("github/codeql-action/analyze@", codeql)
+        self.assertIn("languages: python", codeql)
+        self.assertIn("security-events: write", codeql)
+
 
 if __name__ == "__main__":
     unittest.main()

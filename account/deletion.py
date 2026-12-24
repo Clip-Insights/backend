@@ -62,6 +62,47 @@ def ensure_no_active_subscription(user) -> None:
         )
 
 
+def verify_recent_google_reauth(user, google_id_token: str | None) -> tuple[str, str, int] | None:
+    """Verify a fresh Google ID token for a Google-only account.
+
+    Returns None when valid, or (reason, message, http_status) when refused.
+    """
+    if not google_id_token:
+        return (
+            "credentials_required",
+            "Sign in with Google again to confirm.",
+            status.HTTP_400_BAD_REQUEST,
+        )
+    try:
+        info = get_oauth().verify(google_id_token)
+    except OAuthTransportError:
+        return (
+            "google_unavailable",
+            "Could not reach Google. Please try again.",
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+    except ValueError:
+        return (
+            "reauthentication_failed",
+            "The Google sign-in could not be verified.",
+            status.HTTP_403_FORBIDDEN,
+        )
+    if (info.get("email") or "").lower() != user.email.lower():
+        return (
+            "reauthentication_failed",
+            "Sign in with the Google account of this profile.",
+            status.HTTP_403_FORBIDDEN,
+        )
+    issued_at = info.get("issued_at")
+    if not issued_at or now() - datetime.fromtimestamp(issued_at, tz=UTC) > GOOGLE_REAUTH_MAX_AGE:
+        return (
+            "reauthentication_stale",
+            "Sign in with Google again to confirm; that sign-in is too old.",
+            status.HTTP_403_FORBIDDEN,
+        )
+    return None
+
+
 def reauthenticate(user, password: str | None, google_id_token: str | None) -> None:
     if user.has_usable_password():
         if not password:
@@ -80,27 +121,10 @@ def reauthenticate(user, password: str | None, google_id_token: str | None) -> N
             "Sign in with Google again to confirm deleting your account.",
             status.HTTP_400_BAD_REQUEST,
         )
-    try:
-        info = get_oauth().verify(google_id_token)
-    except OAuthTransportError:
-        raise AccountDeletionRefused(
-            "google_unavailable", "Could not reach Google. Please try again.", status.HTTP_503_SERVICE_UNAVAILABLE
-        )
-    except ValueError:
-        raise AccountDeletionRefused(
-            "reauthentication_failed", "The Google sign-in could not be verified.", status.HTTP_403_FORBIDDEN
-        )
-    if (info.get("email") or "").lower() != user.email.lower():
-        raise AccountDeletionRefused(
-            "reauthentication_failed", "Sign in with the Google account of this profile.", status.HTTP_403_FORBIDDEN
-        )
-    issued_at = info.get("issued_at")
-    if not issued_at or now() - datetime.fromtimestamp(issued_at, tz=UTC) > GOOGLE_REAUTH_MAX_AGE:
-        raise AccountDeletionRefused(
-            "reauthentication_stale",
-            "Sign in with Google again to confirm; that sign-in is too old.",
-            status.HTTP_403_FORBIDDEN,
-        )
+    failure = verify_recent_google_reauth(user, google_id_token)
+    if failure is not None:
+        reason, message, status_code = failure
+        raise AccountDeletionRefused(reason, message, status_code)
 
 
 @transaction.atomic

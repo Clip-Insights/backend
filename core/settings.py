@@ -18,15 +18,48 @@ load_dotenv()
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 ENVIRONMENT = os.getenv("DJANGO_ENV", "development")
-DEBUG = ENVIRONMENT != "production"
+IS_PRODUCTION = ENVIRONMENT == "production"
+DEBUG = not IS_PRODUCTION
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    return int(raw.strip())
+
+
+def _env_list(name: str, default: list[str] | None = None) -> list[str]:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return list(default or [])
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
 
 _DEV_ONLY_SECRET_KEY = "django-insecure-dev-only-never-use-in-production"
 SECRET_KEY = os.getenv("SECRET_KEY", "").strip()
 if not SECRET_KEY:
-    if ENVIRONMENT == "production":
+    if IS_PRODUCTION:
         raise ImproperlyConfigured("SECRET_KEY must be set when DJANGO_ENV=production.")
     SECRET_KEY = _DEV_ONLY_SECRET_KEY
-ALLOWED_HOSTS = ["*"]
+
+_DEFAULT_PRODUCTION_HOSTS = [
+    "clipinsights-159611886407.europe-west1.run.app",
+    "api.clipinsights.org",
+    "localhost",
+    "127.0.0.1",
+]
+ALLOWED_HOSTS = _env_list(
+    "ALLOWED_HOSTS",
+    _DEFAULT_PRODUCTION_HOSTS if IS_PRODUCTION else ["*"],
+)
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -78,12 +111,50 @@ TEMPLATES = [
         },
     },
 ]
-GOOGLE_CREDENTIALS_JSON = BASE_DIR / "analytics" / "clip-insights-459600-ee0c751a2ac3.json"
-GOOGLE_ANALYTICS_PROPERTY_ID = 472110674
+GOOGLE_APPLICATION_CREDENTIALS = os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
+GOOGLE_ANALYTICS_PROPERTY_ID = os.getenv("GOOGLE_ANALYTICS_PROPERTY_ID", "").strip()
 
 WSGI_APPLICATION = "core.wsgi.application"
+
 CORS_ALLOW_CREDENTIALS = True
-CORS_ALLOW_ALL_ORIGINS = True
+CORS_ALLOW_ALL_ORIGINS = False if IS_PRODUCTION else _env_bool("CORS_ALLOW_ALL_ORIGINS", True)
+_DEFAULT_PRODUCTION_CORS_ORIGINS = [
+    "https://app.clipinsights.org",
+    "https://clipinsights.org",
+    "https://www.clipinsights.org",
+    "https://www.youtube.com",
+    "chrome-extension://ccgechmifoecebnimnccgahnoklklilj",
+]
+CORS_ALLOWED_ORIGINS = _env_list(
+    "CORS_ALLOWED_ORIGINS",
+    _DEFAULT_PRODUCTION_CORS_ORIGINS if IS_PRODUCTION else [],
+)
+
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+SECURE_SSL_REDIRECT = _env_bool("SECURE_SSL_REDIRECT", IS_PRODUCTION)
+SECURE_REDIRECT_EXEMPT = [r"^health/$"]
+SESSION_COOKIE_SECURE = _env_bool("SESSION_COOKIE_SECURE", IS_PRODUCTION)
+CSRF_COOKIE_SECURE = _env_bool("CSRF_COOKIE_SECURE", IS_PRODUCTION)
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = os.getenv("SESSION_COOKIE_SAMESITE", "Lax").strip() or "Lax"
+CSRF_COOKIE_SAMESITE = os.getenv("CSRF_COOKIE_SAMESITE", "Lax").strip() or "Lax"
+SECURE_CONTENT_TYPE_NOSNIFF = True
+# Conservative initial HSTS rollout (5 min, no preload); ramp up via env vars after HTTPS verification.
+SECURE_HSTS_SECONDS = _env_int("SECURE_HSTS_SECONDS", 300 if IS_PRODUCTION else 0)
+SECURE_HSTS_INCLUDE_SUBDOMAINS = _env_bool("SECURE_HSTS_INCLUDE_SUBDOMAINS", False)
+SECURE_HSTS_PRELOAD = _env_bool("SECURE_HSTS_PRELOAD", False)
+
+_DEFAULT_PRODUCTION_CSRF_ORIGINS = [
+    "https://app.clipinsights.org",
+    "https://clipinsights.org",
+    "https://www.clipinsights.org",
+    "https://api.clipinsights.org",
+    "https://clipinsights-159611886407.europe-west1.run.app",
+]
+CSRF_TRUSTED_ORIGINS = _env_list(
+    "CSRF_TRUSTED_ORIGINS",
+    _DEFAULT_PRODUCTION_CSRF_ORIGINS if IS_PRODUCTION else [],
+)
 
 DATABASES = {
     "default": {
@@ -161,11 +232,23 @@ API_THROTTLE_RATES = {
     "sync_upload": os.getenv("THROTTLE_SYNC_UPLOAD", "30/min"),
     "sync_commit": os.getenv("THROTTLE_SYNC_COMMIT", "30/min"),
     "account_delete": os.getenv("THROTTLE_ACCOUNT_DELETE", "5/hour"),
+    "password_change": os.getenv("THROTTLE_PASSWORD_CHANGE", "5/hour"),
 }
 
+_JWT_ACCESS_MINUTES = _env_int("JWT_ACCESS_TOKEN_LIFETIME_MINUTES", 5)
+_JWT_REFRESH_DAYS = _env_int("JWT_REFRESH_TOKEN_LIFETIME_DAYS", 7)
+if _JWT_ACCESS_MINUTES <= 0:
+    raise ImproperlyConfigured("JWT_ACCESS_TOKEN_LIFETIME_MINUTES must be a positive integer.")
+if _JWT_REFRESH_DAYS <= 0:
+    raise ImproperlyConfigured("JWT_REFRESH_TOKEN_LIFETIME_DAYS must be a positive integer.")
+
 SIMPLE_JWT = {
-    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=5),
-    "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=_JWT_ACCESS_MINUTES),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=_JWT_REFRESH_DAYS),
+    # Default off for backwards compatibility with older clients (e.g. extension v4.1.0);
+    # enable in stages via env vars after rotation-aware clients are adopted (see docs/RELEASE.md).
+    "ROTATE_REFRESH_TOKENS": _env_bool("JWT_ROTATE_REFRESH_TOKENS", False),
+    "BLACKLIST_AFTER_ROTATION": _env_bool("JWT_BLACKLIST_AFTER_ROTATION", False),
 }
 
 EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"

@@ -1,7 +1,12 @@
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.conf import settings
+from django.core.cache import cache
 from django.test import override_settings
+from rest_framework.throttling import SimpleRateThrottle
+from rest_framework_simplejwt import serializers as simplejwt_serializers
+from rest_framework_simplejwt.settings import APISettings, DEFAULTS, IMPORT_STRINGS
 from rest_framework.test import APITestCase
 from rest_framework import status
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -148,10 +153,274 @@ class AccountTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
 
     def test_change_password(self):
-        data = {"password": "newpassword123"}
+        existing_refresh = str(self.tokens)
+        data = {"current_password": "testpassword123", "password": "newpassword123"}
         response = self.client.post(
             self.change_password_url, data, **self.auth_headers)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password("newpassword123"))
+
+        # Previously issued refresh tokens are blacklisted so other sessions cannot mint new access tokens.
+        replayed = self.client.post(
+            "/api/account/refresh-token/", {"refresh": existing_refresh}, format="json"
+        )
+        self.assertEqual(replayed.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        # Fresh login with the new password issues working tokens.
+        relogin = self.client.post(
+            self.login_url,
+            {"email": "test@example.com", "password": "newpassword123"},
+            format="json",
+        )
+        self.assertEqual(relogin.status_code, status.HTTP_200_OK)
+        self.assertIn("access", relogin.json()["token"])
+
+    def test_change_password_rejects_missing_or_wrong_current_password(self):
+        existing_refresh = str(self.tokens)
+        for payload in (
+            {"password": "newpassword123"},
+            {"current_password": "wrongpassword", "password": "newpassword123"},
+        ):
+            response = self.client.post(
+                self.change_password_url, payload, format="json", **self.auth_headers
+            )
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn("current_password", response.json()["errors"])
+            self.user.refresh_from_db()
+            self.assertTrue(self.user.check_password("testpassword123"))
+        # Refused attempts must not revoke the user's active refresh token.
+        still_valid = self.client.post(
+            "/api/account/refresh-token/", {"refresh": existing_refresh}, format="json"
+        )
+        self.assertEqual(still_valid.status_code, status.HTTP_200_OK)
+
+    def test_change_password_is_rate_limited_with_structured_429(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        with (
+            override_settings(API_THROTTLE_RATES={"password_change": "2/hour"}),
+            patch.object(SimpleRateThrottle, "timer", staticmethod(lambda: 1000.0)),
+        ):
+            for _ in range(2):
+                resp = self.client.post(
+                    self.change_password_url,
+                    {"current_password": "wrongpassword", "password": "newpassword123"},
+                    format="json",
+                    **self.auth_headers,
+                )
+                self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+            throttled = self.client.post(
+                self.change_password_url,
+                {"current_password": "testpassword123", "password": "newpassword123"},
+                format="json",
+                **self.auth_headers,
+            )
+        self.assertEqual(throttled.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+        self.assertEqual(throttled["Retry-After"], "3600")
+        body = throttled.json()
+        self.assertEqual(body["code"], "limit_exceeded")
+        self.assertEqual(body["reason"], "rate_limited")
+        self.assertEqual(body["cta"], "wait")
+        self.assertIn("resets_at", body)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password("testpassword123"))
+
+    def test_password_reset_confirm_revokes_existing_refresh_tokens(self):
+        from django.contrib.auth.tokens import PasswordResetTokenGenerator
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        existing_refresh = str(self.tokens)
+        uid = urlsafe_base64_encode(force_bytes(str(self.user.id)))
+        token = PasswordResetTokenGenerator().make_token(self.user)
+        reset = self.client.post(
+            f"{self.reset_password_url}{uid}/{token}/",
+            {"password": "ResetPassword99!"},
+            format="json",
+        )
+        self.assertEqual(reset.status_code, status.HTTP_200_OK)
+        replayed = self.client.post(
+            "/api/account/refresh-token/", {"refresh": existing_refresh}, format="json"
+        )
+        self.assertEqual(replayed.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_weak_password_is_refused_on_signup_change_and_reset(self):
+        signup = self.client.post(
+            self.register_url,
+            {"email": "weak@example.com", "password": "a"},
+            format="json",
+        )
+        self.assertEqual(signup.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("password", signup.json()["errors"])
+        self.assertFalse(User.objects.filter(email="weak@example.com").exists())
+
+        change = self.client.post(
+            self.change_password_url,
+            {"current_password": "testpassword123", "password": "a"},
+            format="json",
+            **self.auth_headers,
+        )
+        self.assertEqual(change.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("password", change.json()["errors"])
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password("testpassword123"))
+
+        from django.contrib.auth.tokens import PasswordResetTokenGenerator
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        uid = urlsafe_base64_encode(force_bytes(str(self.user.id)))
+        token = PasswordResetTokenGenerator().make_token(self.user)
+        reset = self.client.post(
+            f"{self.reset_password_url}{uid}/{token}/",
+            {"password": "a"},
+            format="json",
+        )
+        self.assertEqual(reset.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("password", reset.json()["errors"])
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password("testpassword123"))
+
+    def test_google_only_account_change_password_requires_recent_google_reauth(self):
+        from datetime import UTC, datetime, timedelta
+        from integrations.oauth.base import OAuthTransportError
+
+        google_user = User.objects.create_user(email="googleonly@example.com", name="Google User")
+        google_user.set_unusable_password()
+        google_user.is_active = True
+        google_user.is_verified = True
+        google_user.save()
+        headers = {"HTTP_AUTHORIZATION": f"Bearer {RefreshToken.for_user(google_user).access_token}"}
+
+        missing = self.client.post(
+            self.change_password_url, {"password": "StrongPassword99!"}, format="json", **headers
+        )
+        self.assertEqual(missing.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("google_id_token", missing.json()["errors"])
+
+        stale_iat = int((datetime.now(UTC) - timedelta(minutes=11)).timestamp())
+        with patch("account.deletion.get_oauth") as mock_oauth:
+            mock_oauth.return_value.verify.return_value = {
+                "email": "googleonly@example.com",
+                "issued_at": stale_iat,
+            }
+            stale = self.client.post(
+                self.change_password_url,
+                {"google_id_token": "stale-token", "password": "StrongPassword99!"},
+                format="json",
+                **headers,
+            )
+        self.assertEqual(stale.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("google_id_token", stale.json()["errors"])
+
+        with patch("account.deletion.get_oauth") as mock_oauth:
+            mock_oauth.return_value.verify.side_effect = OAuthTransportError("down")
+            down = self.client.post(
+                self.change_password_url,
+                {"google_id_token": "token", "password": "StrongPassword99!"},
+                format="json",
+                **headers,
+            )
+        self.assertEqual(down.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+
+        fresh_iat = int(datetime.now(UTC).timestamp())
+        with patch("account.deletion.get_oauth") as mock_oauth:
+            mock_oauth.return_value.verify.return_value = {
+                "email": "googleonly@example.com",
+                "issued_at": fresh_iat,
+            }
+            ok = self.client.post(
+                self.change_password_url,
+                {"google_id_token": "fresh-token", "password": "StrongPassword99!"},
+                format="json",
+                **headers,
+            )
+        self.assertEqual(ok.status_code, status.HTTP_200_OK)
+        google_user.refresh_from_db()
+        self.assertTrue(google_user.check_password("StrongPassword99!"))
+
+    def test_refresh_token_default_mode_preserves_old_clients(self):
+        """With rotation off (default), refresh omits `refresh` and old clients can reuse it."""
+        original_refresh = str(self.tokens)
+        first = self.client.post(
+            "/api/account/refresh-token/", {"refresh": original_refresh}, format="json"
+        )
+        self.assertEqual(first.status_code, status.HTTP_200_OK)
+        self.assertIn("access", first.json())
+        self.assertNotIn("refresh", first.json())
+
+        second = self.client.post(
+            "/api/account/refresh-token/", {"refresh": original_refresh}, format="json"
+        )
+        self.assertEqual(second.status_code, status.HTTP_200_OK)
+        self.assertIn("access", second.json())
+        self.assertNotIn("refresh", second.json())
+
+    def test_refresh_token_staged_rotation_without_blacklist_allows_both_old_and_new_clients(self):
+        """Phase 2 rollout: rotation on, blacklist off lets updated clients rotate while old clients still refresh."""
+        original_refresh = str(self.tokens)
+        staged_api_settings = APISettings(
+            user_settings={
+                **settings.SIMPLE_JWT,
+                "ROTATE_REFRESH_TOKENS": True,
+                "BLACKLIST_AFTER_ROTATION": False,
+            },
+            defaults=DEFAULTS,
+            import_strings=IMPORT_STRINGS,
+        )
+        with patch.object(simplejwt_serializers, "api_settings", staged_api_settings):
+            first = self.client.post(
+                "/api/account/refresh-token/", {"refresh": original_refresh}, format="json"
+            )
+            self.assertEqual(first.status_code, status.HTTP_200_OK)
+            rotated_refresh = first.json()["refresh"]
+            self.assertNotEqual(rotated_refresh, original_refresh)
+
+            # Old client ignoring `refresh` still succeeds on second refresh.
+            old_client_retry = self.client.post(
+                "/api/account/refresh-token/", {"refresh": original_refresh}, format="json"
+            )
+            self.assertEqual(old_client_retry.status_code, status.HTTP_200_OK)
+
+            # Updated client using rotated refresh also succeeds.
+            new_client_next = self.client.post(
+                "/api/account/refresh-token/", {"refresh": rotated_refresh}, format="json"
+            )
+            self.assertEqual(new_client_next.status_code, status.HTTP_200_OK)
+
+    def test_refresh_token_rotates_and_blacklists_previous_token_when_enabled(self):
+        """Phase 3 rollout: rotation on + blacklist on rejects replayed refresh tokens."""
+        original_refresh = str(self.tokens)
+        strict_api_settings = APISettings(
+            user_settings={
+                **settings.SIMPLE_JWT,
+                "ROTATE_REFRESH_TOKENS": True,
+                "BLACKLIST_AFTER_ROTATION": True,
+            },
+            defaults=DEFAULTS,
+            import_strings=IMPORT_STRINGS,
+        )
+        with patch.object(simplejwt_serializers, "api_settings", strict_api_settings):
+            first = self.client.post(
+                "/api/account/refresh-token/", {"refresh": original_refresh}, format="json"
+            )
+            self.assertEqual(first.status_code, status.HTTP_200_OK)
+            new_refresh = first.json()["refresh"]
+            self.assertNotEqual(new_refresh, original_refresh)
+
+            replayed = self.client.post(
+                "/api/account/refresh-token/", {"refresh": original_refresh}, format="json"
+            )
+            self.assertEqual(replayed.status_code, status.HTTP_401_UNAUTHORIZED)
+
+            second = self.client.post(
+                "/api/account/refresh-token/", {"refresh": new_refresh}, format="json"
+            )
+            self.assertEqual(second.status_code, status.HTTP_200_OK)
+            self.assertIn("access", second.json())
+            self.assertIn("refresh", second.json())
 
     def test_password_reset_rejects_a_non_utf8_user_id(self):
         response = self.client.post(

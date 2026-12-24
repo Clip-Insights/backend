@@ -3,8 +3,8 @@
   "version": "v1",
   "fixtures": {
     "account.json": {
-      "bytes": 41322,
-      "sha256": "cfee75cd475428c75fd5557324cab64bc3981d24fc2d727844a814cbc5d78e92",
+      "bytes": 46705,
+      "sha256": "ebfd50dff9f613acbc4f100c6414df459e7c0a337bb288dba1a5b0f899c47eef",
       "description": "Sign-up, verification, tokens, passwords, Google sign-in, profile edits and account deletion.",
       "operations": [
         "signup",

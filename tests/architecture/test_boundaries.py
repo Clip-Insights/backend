@@ -351,7 +351,7 @@ invalid_urlpatterns = [*valid_urlpatterns, path("unknown/", UnknownScopeView.as_
 class ThrottleScopeCheckTests(SimpleTestCase):
     def test_real_routes_declare_only_configured_scopes(self):
         scopes = core_checks.declared_throttle_scopes()
-        self.assertTrue({"sync_read", "sync_push", "account_delete"} <= set(scopes))
+        self.assertTrue({"sync_read", "sync_push", "account_delete", "password_change"} <= set(scopes))
         self.assertEqual(core_checks.check_throttle_scopes(None), [])
 
     def check_with(self, patterns):

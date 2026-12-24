@@ -89,6 +89,37 @@ After moving traffic, check `/health/`, then one existing read and one write wit
 
 Record each rehearsal here with the date, operator, revisions involved, commands run and the time to recover. **No rehearsal has been recorded.**
 
+## Security rollout prerequisites
+
+### Staged JWT refresh-token rotation
+
+`JWT_ROTATE_REFRESH_TOKENS` and `JWT_BLACKLIST_AFTER_ROTATION` both default to `False` so installed clients that do not persist rotated refresh tokens (such as Chrome extension `v4.1.0` and older open web tabs) continue working on subsequent refreshes. Enable rotation strictly in stages:
+
+1. **Clients first:** Deploy this backend release with both flags `False`, then ship the rotation-aware web app (with Web Locks cross-tab serialization) and Chrome extension (with the service-worker refresh coordinator).
+2. **Verify adoption, then rotate without blacklisting:** Once the updated web app and Chrome extension are live and adopted, set `JWT_ROTATE_REFRESH_TOKENS=True` while keeping `JWT_BLACKLIST_AFTER_ROTATION=False`. Updated clients persist rotated refresh tokens while remaining legacy clients can still refresh.
+3. **Enable blacklisting after legacy tokens expire:** After confirming legacy client usage has aged out past `JWT_REFRESH_TOKEN_LIFETIME_DAYS` (7 days default), set `JWT_BLACKLIST_AFTER_ROTATION=True` to enforce single-use replay protection.
+
+### Conservative HSTS ramp-up
+
+Production defaults to `SECURE_HSTS_SECONDS=300`, `SECURE_HSTS_INCLUDE_SUBDOMAINS=False`, and `SECURE_HSTS_PRELOAD=False`. After verifying HTTPS and redirects on `api.clipinsights.org` and the Cloud Run service URL, ramp `SECURE_HSTS_SECONDS` gradually (`300` -> `86400` -> `2592000` -> `31536000`). Enable `SECURE_HSTS_INCLUDE_SUBDOMAINS=True` and `SECURE_HSTS_PRELOAD=True` only after confirming every subdomain under the served host permanently supports HTTPS.
+
+### Cloud Run `ALLOWED_HOSTS`, health probes, and Paddle webhooks
+
+Production `ALLOWED_HOSTS` defaults to a tight allowlist: `clipinsights-159611886407.europe-west1.run.app`, `api.clipinsights.org`, `localhost`, and `127.0.0.1` (never add wildcard `.run.app` or `*`). Before deploying:
+
+- Check the Cloud Run service's serving URLs (`gcloud run services describe clipinsights --region europe-west1 --format='value(status.url,metadata.annotations)'`). If any client, monitor, or webhook still hits the legacy hash URL (`clipinsights-<hash>-ew.a.run.app`), include that exact hostname in `ALLOWED_HOSTS` (and `CSRF_TRUSTED_ORIGINS` if browser forms use it).
+- Check the live and sandbox Paddle webhook destination URLs in Paddle Developer Tools -> Notifications and confirm their exact hostname is present in `ALLOWED_HOSTS`.
+- Check Cloud Run startup/liveness probe configuration. Default TCP probes and the container `HEALTHCHECK` (`http://localhost:$PORT/health/`) work with the default allowlist; if a custom HTTP probe sends an internal IP `Host` header, set an explicit `Host` header on the probe rather than loosening `ALLOWED_HOSTS`.
+
+### Password change/reset session and throttling limitations
+
+- `POST /api/account/change-password/` is throttled via `THROTTLE_PASSWORD_CHANGE` (default `5/hour`, matching `account_delete`). Because Django's default `LocMemCache` is per-process, limits apply per Cloud Run instance until a shared cache backend is configured.
+- Both password change and password reset blacklist all `OutstandingToken` refresh tokens for the user so other devices cannot mint new access tokens. Already-issued stateless access tokens remain valid until their short expiry (5 minutes by default). Because `change-password` keeps its v1 `{"msg": ...}` response without returning new tokens, the calling session will also re-authenticate when its current access token expires.
+
+### Repository security automation (external GitHub settings)
+
+`.github/dependabot.yml` configures weekly version-update PRs for `uv`, `docker`, and `github-actions` (without custom labels until repository labels are created), and `.github/workflows/codeql.yml` runs Python CodeQL analysis. Repository-level GitHub **Dependabot alerts**, **Dependabot security updates**, and **Secret scanning** are currently disabled/unverified and must be enabled by a repository administrator in GitHub Settings -> Code security and analysis.
+
 ## Open release risks
 
 - **Deployment path.** On 21 December 2026 the global Cloud Build trigger in project `clipinsights-502012` built, pushed and deployed on main independently of GitHub verification. [cloudbuild.yaml](../cloudbuild.yaml) makes it wait for the required checks and refuse unapplied migrations. It does not wait for the release candidate workflow, and manual deploys are not gated. The local image ID alone cannot establish what Cloud Run serves.

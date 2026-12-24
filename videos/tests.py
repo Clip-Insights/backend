@@ -6,6 +6,7 @@ patched so the suite is fast, deterministic and offline (FIRST principles).
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.test import override_settings
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
@@ -133,6 +134,21 @@ class ChatViewTests(APITestCase):
         response = self.client.post(self.url, payload, format="json")
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
+    @override_settings(
+        CORS_ALLOW_ALL_ORIGINS=False,
+        CORS_ALLOWED_ORIGINS=["https://www.youtube.com"],
+    )
+    @patch("videos.services.chat.get_llm", return_value=DummyLLM())
+    def test_chat_stream_enforces_cors_allowlist(self, _mock_llm):
+        payload = {"youtube_url": "http://x", "query": "q", "transcription": "Dummy transcription text."}
+        disallowed = self.client.post(self.url, payload, format="json", HTTP_ORIGIN="https://evil.example")
+        b"".join(disallowed.streaming_content)
+        self.assertNotIn("Access-Control-Allow-Origin", disallowed)
+
+        allowed = self.client.post(self.url, payload, format="json", HTTP_ORIGIN="https://www.youtube.com")
+        b"".join(allowed.streaming_content)
+        self.assertEqual(allowed.get("Access-Control-Allow-Origin"), "https://www.youtube.com")
+
 
 class SummaryViewTests(APITestCase):
     def setUp(self):
@@ -191,6 +207,20 @@ class SummaryViewTests(APITestCase):
         response = self.client.post(self.url, payload, format="json")
         self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    def test_unexpected_view_exception_hides_raw_message_and_logs_it(self):
+        secret_detail = "internal upstream provider trace secret-token"
+        with (
+            patch("videos.views.generate_summary", side_effect=RuntimeError(secret_detail)),
+            self.assertLogs("videos.views", level="ERROR") as logs,
+        ):
+            response = self.client.post(
+                self.url, {"youtube_url": "http://x", "transcription": "t"}, format="json"
+            )
+        self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        self.assertNotIn(secret_detail, response.content.decode("utf-8"))
+        self.assertEqual(response.json()["error"], "Summary generation failed. Please try again.")
+        self.assertTrue(any(secret_detail in entry for entry in logs.output))
+
 
 class TokenLimitViewTests(APITestCase):
     def test_anonymous_gets_guest_budget(self):
@@ -216,15 +246,22 @@ class SummarizeServiceTests(APITestCase):
         self.assertEqual(data["slice_time"], -1)
 
     def test_generate_summary_handles_provider_failure(self):
+        secret_detail = "provider down secret-api-key"
+
         class Boom:
             def structured(self, *a, **k):
-                raise RuntimeError("provider down")
+                raise RuntimeError(secret_detail)
 
-        with patch("videos.services.summarize.get_llm", return_value=Boom()):
+        with (
+            patch("videos.services.summarize.get_llm", return_value=Boom()),
+            self.assertLogs("videos.services.summarize", level="ERROR") as logs,
+        ):
             data, code = generate_summary("http://x", "transcript", -1)
         self.assertEqual(code, 500)
         self.assertFalse(data["success"])
-        self.assertIn("error", data)
+        self.assertEqual(data["error"], "Summary generation failed. Please try again.")
+        self.assertNotIn(secret_detail, str(data))
+        self.assertTrue(any(secret_detail in entry for entry in logs.output))
 
 
 class ChatServiceTests(APITestCase):

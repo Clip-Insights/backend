@@ -54,7 +54,7 @@ if [[ ${1:-} == --prepare ]]; then
   exit
 fi
 "$engine" image inspect "$image" >/dev/null 2>&1 || { echo 'Run ./scripts/test-backend --prepare first.' >&2; exit 2; }
-git ls-files --cached --others --exclude-standard -z -- '*.py' '*.html' pyproject.toml contracts |
+git ls-files --cached --others --exclude-standard -z -- '*.py' '*.html' pyproject.toml contracts .env.example |
   tar --null -T - -cf - | tar -xf - -C "$tmp"
 base=${CLIP_CONTRACT_BASE:-$(git merge-base HEAD origin/main 2>/dev/null || true)}
 mkdir -p "$tmp/.contract-base"

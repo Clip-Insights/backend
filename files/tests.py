@@ -115,3 +115,61 @@ class FolderListTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(response.json()["items"], 0)
         self.assertEqual(response.json()["size"], 0)
+
+
+class StorageErrorSanitizationTests(APITestCase):
+    def setUp(self):
+        self.user = make_user("sanitize@test.com")
+        self.client.force_authenticate(user=self.user)
+
+    def test_file_delete_hides_raw_storage_exception_and_logs_it(self):
+        file_obj = File.objects.create(
+            user_id=self.user.id,
+            path="https://bucket.example.com/userspace/u/a.pdf",
+            name="notes.pdf",
+            size=100,
+        )
+        secret_detail = "s3 internal endpoint 10.0.0.42 bucket-secret"
+        failing_storage = MagicMock(delete=MagicMock(side_effect=RuntimeError(secret_detail)))
+
+        with (
+            patch("files.views.get_storage", return_value=failing_storage),
+            self.assertLogs("files.views", level="ERROR") as logs,
+        ):
+            response = self.client.delete(
+                reverse("files"), {"file_id": str(file_obj.id)}, format="json"
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        self.assertNotIn(secret_detail, response.content.decode("utf-8"))
+        self.assertEqual(response.json()["error"], "Failed to delete file. Please try again.")
+        self.assertTrue(any(secret_detail in entry for entry in logs.output))
+        self.assertTrue(File.objects.filter(id=file_obj.id).exists())
+
+    def test_folder_delete_hides_raw_storage_exception_and_logs_it(self):
+        folder = Folder.objects.create(name="lectures", user_id=self.user.id)
+        File.objects.create(
+            user_id=self.user.id,
+            folder_id=folder.id,
+            path="https://bucket.example.com/userspace/u/a.pdf",
+            name="notes.pdf",
+            size=100,
+        )
+        secret_detail = "s3 internal credential expired detail"
+        failing_storage = MagicMock(
+            exists=MagicMock(return_value=True),
+            delete=MagicMock(side_effect=RuntimeError(secret_detail)),
+        )
+
+        with (
+            patch("files.views.get_storage", return_value=failing_storage),
+            self.assertLogs("files.views", level="ERROR") as logs,
+        ):
+            response = self.client.delete(
+                reverse("folders"), {"folder_id": str(folder.id)}, format="json"
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_207_MULTI_STATUS)
+        self.assertNotIn(secret_detail, response.content.decode("utf-8"))
+        self.assertEqual(response.json()["s3_errors"], ["Failed to delete notes.pdf."])
+        self.assertTrue(any(secret_detail in entry for entry in logs.output))

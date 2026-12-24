@@ -1075,6 +1075,10 @@
         "properties": {
           "access": {
             "type": "string"
+          },
+          "refresh": {
+            "description": "Present when JWT_ROTATE_REFRESH_TOKENS is enabled.",
+            "type": "string"
           }
         },
         "required": [
@@ -1919,6 +1923,19 @@
       },
       "UserChangePasswordRequest": {
         "properties": {
+          "current_password": {
+            "description": "Current password, required for accounts that have a password.",
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string",
+            "writeOnly": true
+          },
+          "google_id_token": {
+            "description": "Recent Google ID token, required for Google-only accounts without a password.",
+            "minLength": 1,
+            "type": "string",
+            "writeOnly": true
+          },
           "password": {
             "maxLength": 255,
             "minLength": 1,
@@ -2108,6 +2125,26 @@
             "description": ""
           },
           "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WrappedDetailError"
+                }
+              }
+            },
+            "description": ""
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LimitExceeded"
+                }
+              }
+            },
+            "description": ""
+          },
+          "503": {
             "content": {
               "application/json": {
                 "schema": {
