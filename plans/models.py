@@ -100,3 +100,29 @@ class UsageEvent(models.Model):
 
     def __str__(self):
         return f"{self.user_id} {self.kind} @ {self.created_at:%Y-%m-%d %H:%M}"
+
+
+class ThrottleAttempt(models.Model):
+    """Shared sliding-window throttle history persisted in the primary database.
+
+    Enforces rate limits across multiple Cloud Run instances for low-frequency,
+    security-sensitive endpoints (`password_change`, `account_delete`) without
+    requiring a separate Redis or Memcached service.
+    """
+
+    scope = models.CharField(max_length=64)
+    cache_key = models.CharField(max_length=255)
+    created_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        indexes = [
+            models.Index(
+                fields=["scope", "cache_key", "expires_at"],
+                name="plans_throt_scope_key_exp_idx",
+            ),
+            models.Index(fields=["expires_at"], name="plans_throt_exp_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.scope}:{self.cache_key} @ {self.created_at:%Y-%m-%d %H:%M}"

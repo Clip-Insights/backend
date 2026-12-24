@@ -318,15 +318,33 @@ def test_production_passes_django_security_deploy_checks():
 class CorsAndHostEnforcementTests(SimpleTestCase):
     @override_settings(
         CORS_ALLOW_ALL_ORIGINS=False,
-        CORS_ALLOWED_ORIGINS=["https://app.clipinsights.org"],
+        CORS_ALLOWED_ORIGINS=[
+            "https://app.clipinsights.org",
+            "https://clipinsights.org",
+            "https://www.clipinsights.org",
+            "https://www.youtube.com",
+            "chrome-extension://ccgechmifoecebnimnccgahnoklklilj",
+        ],
     )
     def test_allowed_origin_receives_cors_header_and_unknown_origin_is_denied(self):
         client = APIClient()
-        allowed = client.get("/health/", HTTP_ORIGIN="https://app.clipinsights.org")
-        assert allowed.get("Access-Control-Allow-Origin") == "https://app.clipinsights.org"
+        for origin in (
+            "https://app.clipinsights.org",
+            "https://clipinsights.org",
+            "https://www.clipinsights.org",
+            "https://www.youtube.com",
+            "chrome-extension://ccgechmifoecebnimnccgahnoklklilj",
+        ):
+            allowed = client.get("/health/", HTTP_ORIGIN=origin)
+            assert allowed.get("Access-Control-Allow-Origin") == origin
 
-        denied = client.get("/health/", HTTP_ORIGIN="https://evil.example")
-        assert "Access-Control-Allow-Origin" not in denied
+        for bad_origin in (
+            "https://evil.example",
+            "https://preview-123.vercel.app",
+            "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        ):
+            denied = client.get("/health/", HTTP_ORIGIN=bad_origin)
+            assert "Access-Control-Allow-Origin" not in denied
 
     @override_settings(
         ALLOWED_HOSTS=[
@@ -354,3 +372,40 @@ class CorsAndHostEnforcementTests(SimpleTestCase):
         ):
             resp = client.get("/health/", HTTP_HOST=bad_host)
             assert resp.status_code == 400, bad_host
+
+    @override_settings(
+        ALLOWED_HOSTS=[
+            "clipinsights-159611886407.europe-west1.run.app",
+            "api.clipinsights.org",
+            "localhost",
+            "127.0.0.1",
+        ],
+        SECURE_SSL_REDIRECT=True,
+        SECURE_REDIRECT_EXEMPT=[r"^health/$"],
+        SECURE_PROXY_SSL_HEADER=("HTTP_X_FORWARDED_PROTO", "https"),
+    )
+    def test_health_probe_exempt_from_ssl_redirect_and_paddle_webhook_reachable_over_https(self):
+        client = APIClient()
+        for host in ("localhost:8080", "127.0.0.1:8080"):
+            health = client.get("/health/", HTTP_HOST=host)
+            assert health.status_code == 200, host
+
+        http_webhook = client.post(
+            "/api/billing/webhook/",
+            data="{}",
+            content_type="application/json",
+            HTTP_HOST="clipinsights-159611886407.europe-west1.run.app",
+        )
+        assert http_webhook.status_code == 301
+
+        for host in ("clipinsights-159611886407.europe-west1.run.app", "api.clipinsights.org"):
+            https_webhook = client.post(
+                "/api/billing/webhook/",
+                data="{}",
+                content_type="application/json",
+                HTTP_HOST=host,
+                HTTP_X_FORWARDED_PROTO="https",
+            )
+            # Reaches PaddleWebhookView (signature/payload check, not 400 DisallowedHost or 403 CSRF or 301).
+            assert https_webhook.status_code == 400, host
+            assert https_webhook.json().get("error") in {"invalid signature", "invalid payload"}

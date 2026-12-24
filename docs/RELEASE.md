@@ -91,13 +91,36 @@ Record each rehearsal here with the date, operator, revisions involved, commands
 
 ## Security rollout prerequisites
 
-### Staged JWT refresh-token rotation
+### Backend-first publish order and client contract pins
+
+Publish and merge the backend commit to `main` **before** merging client PRs (`web-app`, `chrome-extension`, `main-site`) that pin its contracts:
+
+1. Apply additive backend migrations in production (`uv run python manage.py migrate plans 0006_throttle_attempt` for shared security throttling) before merging to `main` (see [Production migrations](#production-migrations)).
+2. Merge the backend PR to `main` and note the final commit SHA on `origin/main`.
+3. If the backend PR is squashed or rebased on merge, re-run `node scripts/http-contract.mjs /path/to/backend <final-main-sha>` in `web-app`, `chrome-extension`, and `main-site` (if catalog contracts changed) so every `contracts/http/lock.json` pins the real commit SHA on `origin/main`. Never fabricate a SHA.
+
+### Staged JWT refresh-token rotation and lost-response re-authentication
 
 `JWT_ROTATE_REFRESH_TOKENS` and `JWT_BLACKLIST_AFTER_ROTATION` both default to `False` so installed clients that do not persist rotated refresh tokens (such as Chrome extension `v4.1.0` and older open web tabs) continue working on subsequent refreshes. Enable rotation strictly in stages:
 
-1. **Clients first:** Deploy this backend release with both flags `False`, then ship the rotation-aware web app (with Web Locks cross-tab serialization) and Chrome extension (with the service-worker refresh coordinator).
+1. **Clients first:** Deploy this backend release with both flags `False`, then ship the rotation-aware web app (with Web Locks cross-tab serialization) and Chrome extension `4.1.1+` (with the service-worker auth coordinator).
 2. **Verify adoption, then rotate without blacklisting:** Once the updated web app and Chrome extension are live and adopted, set `JWT_ROTATE_REFRESH_TOKENS=True` while keeping `JWT_BLACKLIST_AFTER_ROTATION=False`. Updated clients persist rotated refresh tokens while remaining legacy clients can still refresh.
-3. **Enable blacklisting after legacy tokens expire:** After confirming legacy client usage has aged out past `JWT_REFRESH_TOKEN_LIFETIME_DAYS` (7 days default), set `JWT_BLACKLIST_AFTER_ROTATION=True` to enforce single-use replay protection.
+3. **Confirm lost-response re-authentication trade-off before enabling blacklisting:** When `JWT_ROTATE_REFRESH_TOKENS=True` and `JWT_BLACKLIST_AFTER_ROTATION=True`, single-use replay protection is strictly enforced — there is intentionally **no** server-side grace window or replay allowance. If the server rotates and blacklists a refresh token and the HTTP response is lost before the client persists the new token (network drop, timeout, tab close, or service-worker termination), the client retains the old token, receives `401` on its next refresh attempt, and signs the user out cleanly so they re-authenticate. Confirm that serialized client refresh and this re-authentication UX are acceptable before proceeding.
+4. **Enable blacklisting after legacy tokens expire:** After confirming legacy client usage has aged out past `JWT_REFRESH_TOKEN_LIFETIME_DAYS` (7 days default), set `JWT_BLACKLIST_AFTER_ROTATION=True` to enforce single-use replay protection.
+
+### Scheduled expired-token and throttle-history cleanup
+
+Because `token_blacklist_outstandingtoken` (and cascaded `token_blacklist_blacklistedtoken`) and `plans_throttleattempt` grow over time, schedule periodic cleanup outside the web request path. This repository does not manage Cloud Scheduler / Cloud Run Jobs as IaC; configure a Cloud Run Job using the deployed backend image (alongside `cleanup_sync`) and trigger it daily via Cloud Scheduler:
+
+```sh
+# Dry-run verification
+uv run python manage.py cleanup_expired_tokens --dry-run
+
+# Production scheduled command (deletes expired rows in bounded batches for CockroachDB safety)
+python manage.py cleanup_expired_tokens --batch-size 1000
+```
+
+Password change, password reset, and account deletion revoke only **unexpired** `OutstandingToken` rows via batched `bulk_create(..., ignore_conflicts=True)`, so running `cleanup_expired_tokens` daily keeps both revocation and storage bounded. (SimpleJWT's built-in `flushexpiredtokens` also exists, but `cleanup_expired_tokens` deletes in bounded batches and also prunes expired `ThrottleAttempt` rows.)
 
 ### Conservative HSTS ramp-up
 
@@ -105,20 +128,22 @@ Production defaults to `SECURE_HSTS_SECONDS=300`, `SECURE_HSTS_INCLUDE_SUBDOMAIN
 
 ### Cloud Run `ALLOWED_HOSTS`, health probes, and Paddle webhooks
 
-Production `ALLOWED_HOSTS` defaults to a tight allowlist: `clipinsights-159611886407.europe-west1.run.app`, `api.clipinsights.org`, `localhost`, and `127.0.0.1` (never add wildcard `.run.app` or `*`). Before deploying:
+Production `ALLOWED_HOSTS` defaults to a tight allowlist derived from committed repository configuration: `clipinsights-159611886407.europe-west1.run.app`, `api.clipinsights.org`, `localhost`, and `127.0.0.1` (never add wildcard `.run.app` or `*`). Production `CORS_ALLOWED_ORIGINS` defaults to `https://app.clipinsights.org`, `https://clipinsights.org`, `https://www.clipinsights.org`, `https://www.youtube.com`, and `chrome-extension://ccgechmifoecebnimnccgahnoklklilj`.
 
-- Check the Cloud Run service's serving URLs (`gcloud run services describe clipinsights --region europe-west1 --format='value(status.url,metadata.annotations)'`). If any client, monitor, or webhook still hits the legacy hash URL (`clipinsights-<hash>-ew.a.run.app`), include that exact hostname in `ALLOWED_HOSTS` (and `CSRF_TRUSTED_ORIGINS` if browser forms use it).
-- Check the live and sandbox Paddle webhook destination URLs in Paddle Developer Tools -> Notifications and confirm their exact hostname is present in `ALLOWED_HOSTS`.
-- Check Cloud Run startup/liveness probe configuration. Default TCP probes and the container `HEALTHCHECK` (`http://localhost:$PORT/health/`) work with the default allowlist; if a custom HTTP probe sends an internal IP `Host` header, set an explicit `Host` header on the probe rather than loosening `ALLOWED_HOSTS`.
+**Live external verification status (pending operator action before deploy):** Automated verification could not query live Cloud Run or Paddle dashboards because local `gcloud` credentials require interactive re-authentication (`gcloud auth login`) and Paddle dashboard access is external. Before deploying this revision, an authorized release owner must run these read-only checks and set explicit Cloud Run env vars if any additional exact host or origin is in use:
 
-### Password change/reset session and throttling limitations
+- **Cloud Run serving URLs & env vars:** `gcloud run services describe clipinsights --region europe-west1 --format='value(status.url,metadata.annotations)'` (and inspect non-secret `ALLOWED_HOSTS` / `CORS_ALLOWED_ORIGINS` env vars). If any client, monitor, or webhook still hits a legacy hash URL (`clipinsights-<hash>-ew.a.run.app`), add that exact hostname to `ALLOWED_HOSTS` (and `CSRF_TRUSTED_ORIGINS` if browser forms use it).
+- **Cloud Run startup/liveness probes:** `gcloud run services describe clipinsights --region europe-west1 --format='yaml(spec.template.spec.containers[0].startupProbe,spec.template.spec.containers[0].livenessProbe)'`. Default TCP probes and the container `HEALTHCHECK` (`http://localhost:$PORT/health/`, exempt from `SECURE_SSL_REDIRECT`) work with the default allowlist; if a custom HTTP probe sends an internal IP `Host` header, set an explicit `Host` header on the probe rather than loosening `ALLOWED_HOSTS`.
+- **Paddle webhook destination URLs:** Inspect both live (`vendors.paddle.com`) and sandbox (`sandbox-vendors.paddle.com`) Developer Tools -> Notifications -> Destinations and confirm each destination hostname is in `ALLOWED_HOSTS` and uses `https://` (`POST /api/billing/webhook/`).
 
-- `POST /api/account/change-password/` is throttled via `THROTTLE_PASSWORD_CHANGE` (default `5/hour`, matching `account_delete`). Because Django's default `LocMemCache` is per-process, limits apply per Cloud Run instance until a shared cache backend is configured.
-- Both password change and password reset blacklist all `OutstandingToken` refresh tokens for the user so other devices cannot mint new access tokens. Already-issued stateless access tokens remain valid until their short expiry (5 minutes by default). Because `change-password` keeps its v1 `{"msg": ...}` response without returning new tokens, the calling session will also re-authenticate when its current access token expires.
+### Password change/reset session and shared throttling
+
+- `POST /api/account/change-password/` (`THROTTLE_PASSWORD_CHANGE`, default `5/hour`) and `POST /api/account/delete/` (`THROTTLE_ACCOUNT_DELETE`, default `5/hour`) use `DatabaseScopedUserThrottle` backed by `plans.ThrottleAttempt` in CockroachDB, enforcing limits consistently across all Cloud Run instances with zero additional Redis/Memcached infrastructure. **External prerequisite:** apply the additive migration `plans/0006_throttle_attempt.py` before merging to `main`. High-frequency `sync_*` throttles remain cache-backed (`LocMemCache` per instance) to avoid extra database writes on sync polling unless a shared cache backend is configured later.
+- Both password change and password reset blacklist all unexpired `OutstandingToken` refresh tokens for the user in bulk (`ignore_conflicts=True`) so other devices cannot mint new access tokens. Already-issued stateless access tokens remain valid until their short expiry (5 minutes by default). Because `change-password` keeps its v1 `{"msg": ...}` response without returning new tokens, the calling session will also re-authenticate when its current access token expires.
 
 ### Repository security automation (external GitHub settings)
 
-`.github/dependabot.yml` configures weekly version-update PRs for `uv`, `docker`, and `github-actions` (without custom labels until repository labels are created), and `.github/workflows/codeql.yml` runs Python CodeQL analysis. Repository-level GitHub **Dependabot alerts**, **Dependabot security updates**, and **Secret scanning** are currently disabled/unverified and must be enabled by a repository administrator in GitHub Settings -> Code security and analysis.
+`.github/dependabot.yml` configures weekly version-update PRs for `uv`, `docker`, and `github-actions` (without custom labels until repository labels are created), and `.github/workflows/codeql.yml` runs Python CodeQL analysis. Read-only GitHub API inspection confirmed that repository-level **Dependabot security updates**, **Secret scanning**, and **Secret scanning push protection** are currently **disabled** on all four public repositories (`backend`, `web-app`, `chrome-extension`, `main-site`), and **Dependabot alerts** are also **disabled** on `main-site`. Enabling these requires a repository administrator in GitHub Settings -> Code security and analysis (never mutated automatically by agents).
 
 ## Open release risks
 

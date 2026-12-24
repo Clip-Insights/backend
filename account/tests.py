@@ -439,3 +439,146 @@ class AccountTests(APITestCase):
         data = {"refresh": str(self.tokens)}
         response = self.client.post(self.logout_url, data, **self.auth_headers)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_change_password_revokes_only_unexpired_tokens_in_bulk_ignoring_conflicts(self):
+        from datetime import timedelta
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from django.utils.timezone import now
+        from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+
+        # Seed multiple unexpired, some already-blacklisted, and several expired tokens.
+        unexpired_jtis = []
+        for idx in range(10):
+            tok = RefreshToken.for_user(self.user)
+            unexpired_jtis.append(tok["jti"])
+            if idx < 2:
+                BlacklistedToken.objects.create(token=OutstandingToken.objects.get(jti=tok["jti"]))
+
+        expired_jtis = []
+        for idx in range(4):
+            expired_tok = OutstandingToken.objects.create(
+                user=self.user,
+                jti=f"expired-jti-{idx}",
+                token=f"expired-raw-{idx}",
+                created_at=now() - timedelta(days=10),
+                expires_at=now() - timedelta(days=1),
+            )
+            expired_jtis.append(expired_tok.jti)
+
+        with CaptureQueriesContext(connection) as ctx:
+            resp = self.client.post(
+                self.change_password_url,
+                {"current_password": "testpassword123", "password": "NewStrongPassword99!"},
+                format="json",
+                **self.auth_headers,
+            )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+
+        # Every unexpired token is blacklisted (including pre-existing ones without conflict errors).
+        blacklisted_jtis = set(
+            BlacklistedToken.objects.filter(token__user=self.user).values_list("token__jti", flat=True)
+        )
+        self.assertTrue(set(unexpired_jtis).issubset(blacklisted_jtis))
+        # Expired tokens were skipped rather than needlessly blacklisted.
+        self.assertTrue(set(expired_jtis).isdisjoint(blacklisted_jtis))
+        # Bulk insert avoids N+1 queries (10+ unexpired tokens should not trigger 10+ inserts).
+        blacklist_inserts = [
+            q["sql"]
+            for q in ctx.captured_queries
+            if "INSERT INTO" in q["sql"].upper() and "token_blacklist_blacklistedtoken" in q["sql"].lower()
+        ]
+        self.assertEqual(len(blacklist_inserts), 1)
+
+    def test_cleanup_expired_tokens_command_purges_in_batches_and_preserves_unexpired(self):
+        from datetime import timedelta
+        from io import StringIO
+        from django.core.management import call_command
+        from django.utils.timezone import now
+        from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+        from plans.models import ThrottleAttempt
+
+        active_tok = RefreshToken.for_user(self.user)
+        active_row = OutstandingToken.objects.get(jti=active_tok["jti"])
+        BlacklistedToken.objects.create(token=active_row)
+
+        expired_rows = []
+        for idx in range(5):
+            row = OutstandingToken.objects.create(
+                user=self.user,
+                jti=f"cleanup-expired-{idx}",
+                token=f"cleanup-raw-{idx}",
+                created_at=now() - timedelta(days=14),
+                expires_at=now() - timedelta(hours=2 + idx),
+            )
+            BlacklistedToken.objects.create(token=row)
+            expired_rows.append(row)
+
+        expired_attempt = ThrottleAttempt.objects.create(
+            scope="password_change",
+            cache_key="throttle_password_change_old",
+            created_at=now() - timedelta(hours=2),
+            expires_at=now() - timedelta(hours=1),
+        )
+        active_attempt = ThrottleAttempt.objects.create(
+            scope="password_change",
+            cache_key="throttle_password_change_live",
+            created_at=now(),
+            expires_at=now() + timedelta(hours=1),
+        )
+
+        dry_out = StringIO()
+        call_command("cleanup_expired_tokens", "--dry-run", stdout=dry_out)
+        self.assertIn("Would purge: 5 expired tokens, 1 expired throttle attempts.", dry_out.getvalue())
+        self.assertEqual(OutstandingToken.objects.filter(jti__startswith="cleanup-expired-").count(), 5)
+        self.assertTrue(ThrottleAttempt.objects.filter(pk=expired_attempt.pk).exists())
+
+        out = StringIO()
+        call_command("cleanup_expired_tokens", "--batch-size", "2", stdout=out)
+        self.assertIn("Purged: 5 expired tokens, 1 expired throttle attempts.", out.getvalue())
+
+        self.assertEqual(OutstandingToken.objects.filter(jti__startswith="cleanup-expired-").count(), 0)
+        self.assertTrue(OutstandingToken.objects.filter(pk=active_row.pk).exists())
+        self.assertTrue(BlacklistedToken.objects.filter(token=active_row).exists())
+        self.assertFalse(ThrottleAttempt.objects.filter(pk=expired_attempt.pk).exists())
+        self.assertTrue(ThrottleAttempt.objects.filter(pk=active_attempt.pk).exists())
+
+    def test_change_password_throttle_persists_across_instances_and_recovers_after_window(self):
+        from django.core.cache import cache
+        from rest_framework.throttling import SimpleRateThrottle
+
+        current_time = [2000.0]
+        with (
+            override_settings(API_THROTTLE_RATES={"password_change": "2/hour"}),
+            patch.object(SimpleRateThrottle, "timer", staticmethod(lambda: current_time[0])),
+        ):
+            for _ in range(2):
+                cache.clear()  # Simulate a separate Cloud Run instance with empty local memory cache.
+                resp = self.client.post(
+                    self.change_password_url,
+                    {"current_password": "wrongpassword", "password": "NewStrongPassword99!"},
+                    format="json",
+                    **self.auth_headers,
+                )
+                self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+            cache.clear()
+            throttled = self.client.post(
+                self.change_password_url,
+                {"current_password": "testpassword123", "password": "NewStrongPassword99!"},
+                format="json",
+                **self.auth_headers,
+            )
+            self.assertEqual(throttled.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+            self.assertEqual(throttled["Retry-After"], "3600")
+
+            # After the 1-hour window passes, requests are allowed again.
+            current_time[0] += 3601.0
+            cache.clear()
+            allowed = self.client.post(
+                self.change_password_url,
+                {"current_password": "testpassword123", "password": "NewStrongPassword99!"},
+                format="json",
+                **self.auth_headers,
+            )
+            self.assertEqual(allowed.status_code, status.HTTP_200_OK)

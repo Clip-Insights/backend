@@ -48,7 +48,7 @@ import logging
 from .utils import Util
 from integrations.oauth.base import OAuthTransportError
 from integrations.registry import get_oauth
-from plans.throttling import StructuredThrottleMixin
+from plans.throttling import SharedStructuredThrottleMixin
 from .deletion import delete_account, ensure_no_active_subscription, reauthenticate
 from django.utils.http import urlsafe_base64_decode
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
@@ -205,7 +205,7 @@ class UserProfileView(APIView):
         return Response(UserProfileSerializer(request.user).data, status=status.HTTP_200_OK)
 
 
-class UserChangePasswordView(StructuredThrottleMixin, APIView):
+class UserChangePasswordView(SharedStructuredThrottleMixin, APIView):
     renderer_classes = [UserRenderer]
     permission_classes = [IsAuthenticated]
     throttle_scope = "password_change"
@@ -347,7 +347,7 @@ class GoogleLoginView(APIView):
             )
 
 
-class DeleteAccountView(StructuredThrottleMixin, APIView):
+class DeleteAccountView(SharedStructuredThrottleMixin, APIView):
     """Permanently delete the caller's account after re-authentication.
 
     POST (not DELETE) because the request carries credentials in its body.

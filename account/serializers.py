@@ -11,10 +11,10 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from django.utils.encoding import smart_str, force_bytes, DjangoUnicodeDecodeError
-from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
 from core.api_schema import DetailErrorSerializer
 from .deletion import verify_recent_google_reauth
+from .tokens import revoke_user_refresh_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -32,12 +32,8 @@ def _validate_new_password(password: str, user=None) -> None:
 
 
 def _revoke_user_refresh_tokens(user) -> None:
-    """Blacklist all outstanding refresh tokens for the user after a credential change.
-
-    Existing stateless access tokens remain valid until their short expiry (5 minutes by default).
-    """
-    for token in OutstandingToken.objects.filter(user=user):
-        BlacklistedToken.objects.get_or_create(token=token)
+    """Blacklist all unexpired outstanding refresh tokens for the user after a credential change."""
+    revoke_user_refresh_tokens(user)
 
 
 def name_from_email(email):

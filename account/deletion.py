@@ -25,10 +25,10 @@ from django.db import transaction
 from django.utils.timezone import now
 from rest_framework import status
 from rest_framework.exceptions import APIException
-from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
 from integrations.oauth.base import OAuthTransportError
 from integrations.registry import get_oauth
+from .tokens import revoke_user_refresh_tokens
 
 GOOGLE_REAUTH_MAX_AGE = timedelta(minutes=10)
 
@@ -129,6 +129,5 @@ def reauthenticate(user, password: str | None, google_id_token: str | None) -> N
 
 @transaction.atomic
 def delete_account(user) -> None:
-    for token in OutstandingToken.objects.filter(user=user):
-        BlacklistedToken.objects.get_or_create(token=token)
+    revoke_user_refresh_tokens(user)
     get_user_model().objects.get(pk=user.pk).delete()

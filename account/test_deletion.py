@@ -311,7 +311,9 @@ class DeleteAccountThrottleTests(APITestCase):
         user = make_user()
         self.client.force_authenticate(user=user)
         for _ in range(2):
+            cache.clear()  # Simulate requests hitting different Cloud Run instances.
             self.assertEqual(self.client.post(URL, {"password": "guess"}, format="json").status_code, 403)
+        cache.clear()
         response = self.client.post(URL, {"password": PASSWORD}, format="json")
         self.assertEqual(response.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
         self.assertEqual(response.json()["reason"], "rate_limited")
