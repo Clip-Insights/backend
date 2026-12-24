@@ -19,8 +19,10 @@ from rest_framework import status
 from rest_framework.test import APIClient
 from rest_framework_simplejwt import serializers as simplejwt_serializers
 from rest_framework_simplejwt.settings import APISettings, DEFAULTS, IMPORT_STRINGS
+from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from account.concurrency_testing import PausePoint, race_for_user_lock
 from plans.models import Plan, ThrottleAttempt
 
 User = get_user_model()
@@ -75,106 +77,50 @@ class RefreshRevocationInterleavingTests(_PlanPreservingTransactionTestCase):
         uid = urlsafe_base64_encode(force_bytes(str(self.user.id)))
         reset_token = PasswordResetTokenGenerator().make_token(self.user)
 
-        reached_outstand = threading.Event()
-        release_outstand = threading.Event()
+        paused_in_lock = PausePoint()
         original_outstand = RefreshToken.outstand
-        hooked_once = False
 
         def paused_outstand(tok_self):
-            nonlocal hooked_once
-            if not hooked_once:
-                hooked_once = True
-                reached_outstand.set()
-                # Wait briefly so the credential-change thread definitely starts and
-                # races with outstand() if coordination is absent, while still releasing
-                # promptly if the credential-change thread is properly blocked on a DB lock.
-                release_outstand.wait(timeout=0.5)
+            paused_in_lock()
             return original_outstand(tok_self)
 
-        api_cfg = _jwt_settings(rotate=True, blacklist=blacklist_after_rotation)
-        results: dict[str, object] = {}
-
         def do_refresh():
-            close_old_connections()
-            try:
-                client = APIClient()
-                resp = client.post(
-                    "/api/account/refresh-token/",
-                    {"refresh": initial_refresh},
-                    format="json",
-                )
-                results["refresh_status"] = resp.status_code
-                results["refresh_body"] = resp.json()
-            finally:
-                connection.close()
+            return APIClient().post("/api/account/refresh-token/", {"refresh": initial_refresh}, format="json")
 
         def do_credential_change():
-            close_old_connections()
-            try:
-                assert reached_outstand.wait(timeout=5.0), "refresh did not reach outstand()"
-                client = APIClient()
-                if action == "change_password":
-                    resp = client.post(
-                        "/api/account/change-password/",
-                        {
-                            "current_password": "InitialPassword123!",
-                            "password": "UpdatedPassword456!",
-                        },
-                        format="json",
-                        **access_header,
-                    )
-                else:
-                    resp = client.post(
-                        f"/api/account/reset-password/{uid}/{reset_token}/",
-                        {"password": "UpdatedPassword456!"},
-                        format="json",
-                    )
-                results["change_status"] = resp.status_code
-                results["change_body"] = resp.json()
-            finally:
-                release_outstand.set()
-                connection.close()
+            if action == "change_password":
+                return APIClient().post(
+                    "/api/account/change-password/",
+                    {"current_password": "InitialPassword123!", "password": "UpdatedPassword456!"},
+                    format="json",
+                    **access_header,
+                )
+            return APIClient().post(
+                f"/api/account/reset-password/{uid}/{reset_token}/",
+                {"password": "UpdatedPassword456!"},
+                format="json",
+            )
 
+        api_cfg = _jwt_settings(rotate=True, blacklist=blacklist_after_rotation)
         with (
             patch.object(simplejwt_serializers, "api_settings", api_cfg),
             patch.object(RefreshToken, "outstand", paused_outstand),
         ):
-            t_refresh = threading.Thread(target=do_refresh)
-            t_change = threading.Thread(target=do_credential_change)
-            t_refresh.start()
-            t_change.start()
-            t_refresh.join(timeout=15)
-            t_change.join(timeout=15)
+            refreshed, changed = race_for_user_lock(
+                do_refresh, do_credential_change, paused_in_lock=paused_in_lock
+            )
 
-        self.assertFalse(t_refresh.is_alive(), "refresh thread hung")
-        self.assertFalse(t_change.is_alive(), "credential change thread hung")
-        self.assertEqual(results.get("change_status"), status.HTTP_200_OK, results)
+        self.assertEqual(refreshed.status_code, status.HTTP_200_OK, refreshed.content)
+        self.assertEqual(changed.status_code, status.HTTP_200_OK, changed.content)
 
         client = APIClient()
         with patch.object(simplejwt_serializers, "api_settings", api_cfg):
-            # Initial refresh token must be rejected after credential change.
-            replay_initial = client.post(
-                "/api/account/refresh-token/",
-                {"refresh": initial_refresh},
-                format="json",
-            )
-            self.assertEqual(replay_initial.status_code, status.HTTP_401_UNAUTHORIZED)
-
-            # If the racing refresh returned a rotated refresh token, that rotated token
-            # MUST also be blacklisted and rejected on use.
-            refresh_body = results.get("refresh_body")
-            if results.get("refresh_status") == status.HTTP_200_OK and isinstance(refresh_body, dict):
-                rotated = refresh_body.get("refresh")
-                self.assertTrue(rotated, "expected rotated refresh token in 200 response")
-                use_rotated = client.post(
-                    "/api/account/refresh-token/",
-                    {"refresh": rotated},
-                    format="json",
-                )
+            for label, token in (("Initial", initial_refresh), ("Rotated", refreshed.json()["refresh"])):
+                replay = client.post("/api/account/refresh-token/", {"refresh": token}, format="json")
                 self.assertEqual(
-                    use_rotated.status_code,
+                    replay.status_code,
                     status.HTTP_401_UNAUTHORIZED,
-                    f"Rotated token survived {action} (blacklist={blacklist_after_rotation})",
+                    f"{label} token survived {action} (blacklist={blacklist_after_rotation})",
                 )
 
     def test_change_password_interleaved_with_rotation_blacklist_off(self):
@@ -191,81 +137,36 @@ class RefreshRevocationInterleavingTests(_PlanPreservingTransactionTestCase):
 
     def test_refresh_passing_precheck_before_credential_change_commits_is_rejected_and_does_not_mint(self):
         """Reverse interleaving: password change holds the user lock while refresh passes pre-check."""
-        from account import tokens as account_tokens
-        from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
-
         initial_tokens = RefreshToken.for_user(self.user)
         initial_refresh = str(initial_tokens)
         access_header = {"HTTP_AUTHORIZATION": f"Bearer {initial_tokens.access_token}"}
 
-        in_revoke = threading.Event()
-        release_revoke = threading.Event()
-        original_revoke = account_tokens.revoke_user_refresh_tokens
+        paused_in_lock = PausePoint()
+        original_set_password = User.set_password
 
-        def paused_revoke(user, *, lock_user=True):
-            result = original_revoke(user, lock_user=lock_user)
-            in_revoke.set()
-            release_revoke.wait(timeout=5.0)
-            return result
-
-        api_cfg = _jwt_settings(rotate=True, blacklist=False)
-        results: dict[str, object] = {}
+        def paused_set_password(user, raw_password):
+            paused_in_lock()
+            original_set_password(user, raw_password)
 
         def do_change():
-            close_old_connections()
-            try:
-                client = APIClient()
-                resp = client.post(
-                    "/api/account/change-password/",
-                    {
-                        "current_password": "InitialPassword123!",
-                        "password": "UpdatedPassword456!",
-                    },
-                    format="json",
-                    **access_header,
-                )
-                results["change_status"] = resp.status_code
-            finally:
-                in_revoke.set()
-                connection.close()
+            return APIClient().post(
+                "/api/account/change-password/",
+                {"current_password": "InitialPassword123!", "password": "UpdatedPassword456!"},
+                format="json",
+                **access_header,
+            )
 
         def do_refresh():
-            close_old_connections()
-            try:
-                assert in_revoke.wait(timeout=5.0)
-                # Refresh starts while change-password transaction holds the User lock
-                # (before change-password commits its blacklist rows), so refresh's
-                # fast pre-check sees the token as unblacklisted and then blocks on
-                # SELECT ... FOR UPDATE until change-password commits.
-                timer = threading.Timer(0.15, release_revoke.set)
-                timer.start()
-                try:
-                    client = APIClient()
-                    resp = client.post(
-                        "/api/account/refresh-token/",
-                        {"refresh": initial_refresh},
-                        format="json",
-                    )
-                    results["refresh_status"] = resp.status_code
-                finally:
-                    timer.cancel()
-                    release_revoke.set()
-            finally:
-                connection.close()
+            return APIClient().post("/api/account/refresh-token/", {"refresh": initial_refresh}, format="json")
 
         with (
-            patch.object(simplejwt_serializers, "api_settings", api_cfg),
-            patch("account.serializers.revoke_user_refresh_tokens", paused_revoke),
+            patch.object(simplejwt_serializers, "api_settings", _jwt_settings(rotate=True, blacklist=False)),
+            patch.object(User, "set_password", paused_set_password),
         ):
-            t_change = threading.Thread(target=do_change)
-            t_refresh = threading.Thread(target=do_refresh)
-            t_change.start()
-            t_refresh.start()
-            t_change.join(timeout=15)
-            t_refresh.join(timeout=15)
+            changed, refreshed = race_for_user_lock(do_change, do_refresh, paused_in_lock=paused_in_lock)
 
-        self.assertEqual(results.get("change_status"), status.HTTP_200_OK)
-        self.assertEqual(results.get("refresh_status"), status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(changed.status_code, status.HTTP_200_OK, changed.content)
+        self.assertEqual(refreshed.status_code, status.HTTP_401_UNAUTHORIZED, refreshed.content)
         # Only the original token exists in OutstandingToken (no leaked rotated token).
         self.assertEqual(OutstandingToken.objects.filter(user=self.user).count(), 1)
 

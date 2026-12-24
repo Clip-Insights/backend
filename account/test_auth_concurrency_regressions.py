@@ -24,8 +24,9 @@ from rest_framework_simplejwt import serializers as simplejwt_serializers
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.settings import APISettings, DEFAULTS, IMPORT_STRINGS
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
-from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.tokens import RefreshToken, UntypedToken
 
+from account.concurrency_testing import PausePoint, race_for_user_lock
 from account.deletion import delete_account
 from files.models import File, Folder
 from integrations.registry import get_private_storage, get_storage
@@ -168,21 +169,9 @@ class LoginAndObtainTokenPasswordRaceTests(_PlanPreservingTransactionTestCase):
         self.assertFalse(t_change.is_alive(), "password change/reset thread hung")
         self.assertEqual(results.get("change_status"), status.HTTP_200_OK, results)
 
-        leaked_refresh = _extract_refresh(endpoint, results.get("auth_body"))
-        if results.get("auth_status") == status.HTTP_200_OK:
-            self.assertIsNotNone(leaked_refresh)
-            replay = APIClient().post(
-                "/api/account/refresh-token/",
-                {"refresh": leaked_refresh},
-                format="json",
-            )
-            self.assertEqual(
-                replay.status_code,
-                status.HTTP_401_UNAUTHORIZED,
-                f"{endpoint} issued usable refresh token after {action}",
-            )
-        else:
-            self.assertEqual(results.get("auth_status"), status.HTTP_401_UNAUTHORIZED, results)
+        # The change committed before the auth request reached the row lock, so it must be refused.
+        self.assertEqual(results.get("auth_status"), status.HTTP_401_UNAUTHORIZED, results)
+        self.assertIsNone(_extract_refresh(endpoint, results.get("auth_body")))
 
     def test_login_races_change_password_real_pbkdf2(self):
         self._run_deterministic_race(endpoint="/api/account/login/", action="change_password")
@@ -205,71 +194,44 @@ class LoginAndObtainTokenPasswordRaceTests(_PlanPreservingTransactionTestCase):
                 session = RefreshToken.for_user(self.user)
                 auth_header = {"HTTP_AUTHORIZATION": f"Bearer {session.access_token}"}
 
-                reached_create = threading.Event()
-                release_create = threading.Event()
+                paused_in_lock = PausePoint()
                 original_create = OutstandingToken.objects.create
-                hooked = False
 
                 def paused_create(*args, **kwargs):
-                    nonlocal hooked
                     row = original_create(*args, **kwargs)
-                    if not hooked:
-                        hooked = True
-                        reached_create.set()
-                        release_create.wait(timeout=0.5)
+                    paused_in_lock()
                     return row
 
-                results: dict[str, object] = {}
-
                 def do_auth():
-                    close_old_connections()
-                    try:
-                        resp = APIClient().post(
-                            endpoint,
-                            {"email": self.user.email, "password": self.old_password},
-                            format="json",
-                        )
-                        results["auth_status"] = resp.status_code
-                        results["auth_body"] = resp.json()
-                    finally:
-                        connection.close()
-
-                def do_change():
-                    close_old_connections()
-                    try:
-                        assert reached_create.wait(timeout=10.0)
-                        resp = APIClient().post(
-                            "/api/account/change-password/",
-                            {"current_password": self.old_password, "password": self.new_password},
-                            format="json",
-                            **auth_header,
-                        )
-                        results["change_status"] = resp.status_code
-                    finally:
-                        release_create.set()
-                        connection.close()
-
-                with patch.object(OutstandingToken.objects, "create", side_effect=paused_create):
-                    t_auth = threading.Thread(target=do_auth)
-                    t_change = threading.Thread(target=do_change)
-                    t_auth.start()
-                    t_change.start()
-                    t_auth.join(timeout=20)
-                    t_change.join(timeout=20)
-
-                self.assertEqual(results.get("change_status"), status.HTTP_200_OK, results)
-                issued_refresh = _extract_refresh(endpoint, results.get("auth_body"))
-                if results.get("auth_status") == status.HTTP_200_OK and issued_refresh:
-                    replay = APIClient().post(
-                        "/api/account/refresh-token/",
-                        {"refresh": issued_refresh},
+                    return APIClient().post(
+                        endpoint,
+                        {"email": self.user.email, "password": self.old_password},
                         format="json",
                     )
-                    self.assertEqual(
-                        replay.status_code,
-                        status.HTTP_401_UNAUTHORIZED,
-                        f"{endpoint} token survived concurrent password change",
+
+                def do_change():
+                    return APIClient().post(
+                        "/api/account/change-password/",
+                        {"current_password": self.old_password, "password": self.new_password},
+                        format="json",
+                        **auth_header,
                     )
+
+                with patch.object(OutstandingToken.objects, "create", side_effect=paused_create):
+                    auth, change = race_for_user_lock(do_auth, do_change, paused_in_lock=paused_in_lock)
+
+                self.assertEqual(auth.status_code, status.HTTP_200_OK, auth.content)
+                self.assertEqual(change.status_code, status.HTTP_200_OK, change.content)
+                issued_refresh = _extract_refresh(endpoint, auth.json())
+                self.assertIsNotNone(issued_refresh)
+                replay = APIClient().post(
+                    "/api/account/refresh-token/", {"refresh": issued_refresh}, format="json"
+                )
+                self.assertEqual(
+                    replay.status_code,
+                    status.HTTP_401_UNAUTHORIZED,
+                    f"{endpoint} token survived concurrent password change",
+                )
 
     def test_login_and_obtain_token_recheck_locked_row_on_40001_retry(self):
         """A CockroachDB 40001 retry must re-validate against the updated locked row, not stale state."""
@@ -395,8 +357,13 @@ class LoginAndObtainTokenPasswordRaceTests(_PlanPreservingTransactionTestCase):
                     t_change.join(timeout=20)
 
                     self.assertEqual(results.get("change_status"), status.HTTP_200_OK, results)
+                    # Unsynchronized on purpose: either request may win, but neither may fail otherwise.
+                    self.assertIn(
+                        results.get("auth_status"), (status.HTTP_200_OK, status.HTTP_401_UNAUTHORIZED), results
+                    )
                     issued_refresh = _extract_refresh(endpoint, results.get("auth_body"))
-                    if results.get("auth_status") == status.HTTP_200_OK and issued_refresh:
+                    if results.get("auth_status") == status.HTTP_200_OK:
+                        self.assertIsNotNone(issued_refresh)
                         replay = APIClient().post(
                             "/api/account/refresh-token/",
                             {"refresh": issued_refresh},
@@ -620,7 +587,11 @@ class StaleUserSaveTests(_PlanPreservingTransactionTestCase):
             t_reset.join(timeout=15)
 
         self.assertEqual(results.get("reset_status"), status.HTTP_200_OK, results)
+        self.assertEqual(results.get("verify_status"), status.HTTP_400_BAD_REQUEST, results)
+        self.assertEqual(results.get("verify_body"), {"error": "Token is not valid or expired"})
+        self.assertFalse(OutstandingToken.objects.filter(user=unverified).exists())
         unverified.refresh_from_db()
+        self.assertFalse(unverified.is_verified)
         self.assertTrue(
             unverified.check_password(self.new_password),
             "Email verification reverted the user's newly reset password!",
@@ -968,79 +939,37 @@ class LogoutRefreshConcurrencyTests(_PlanPreservingTransactionTestCase):
         refresh_b1 = str(session_b)
         auth_a = {"HTTP_AUTHORIZATION": f"Bearer {session_a.access_token}"}
 
-        reached_outstand = threading.Event()
-        release_outstand = threading.Event()
+        paused_in_lock = PausePoint()
         original_outstand = RefreshToken.outstand
-        hooked = False
 
         def paused_outstand(tok_self):
-            nonlocal hooked
-            if not hooked:
-                hooked = True
-                reached_outstand.set()
-                release_outstand.wait(timeout=0.5)
+            paused_in_lock()
             return original_outstand(tok_self)
 
-        results: dict[str, object] = {}
-
         def do_refresh():
-            close_old_connections()
-            try:
-                resp = APIClient().post(
-                    "/api/account/refresh-token/",
-                    {"refresh": refresh_a1},
-                    format="json",
-                )
-                results["refresh_status"] = resp.status_code
-                results["refresh_body"] = resp.json()
-            finally:
-                connection.close()
+            return APIClient().post("/api/account/refresh-token/", {"refresh": refresh_a1}, format="json")
 
         def do_logout():
-            close_old_connections()
-            try:
-                assert reached_outstand.wait(timeout=5.0)
-                resp = APIClient().post(
-                    "/api/account/logout/",
-                    {"refresh": refresh_a1},
-                    format="json",
-                    **auth_a,
-                )
-                results["logout_status"] = resp.status_code
-                results["logout_body"] = resp.json()
-            finally:
-                release_outstand.set()
-                connection.close()
+            return APIClient().post("/api/account/logout/", {"refresh": refresh_a1}, format="json", **auth_a)
 
         with (
             patch.object(simplejwt_serializers, "api_settings", api_cfg),
             patch.object(RefreshToken, "outstand", paused_outstand),
         ):
-            t_refresh = threading.Thread(target=do_refresh)
-            t_logout = threading.Thread(target=do_logout)
-            t_refresh.start()
-            t_logout.start()
-            t_refresh.join(timeout=15)
-            t_logout.join(timeout=15)
+            refreshed, logged_out = race_for_user_lock(do_refresh, do_logout, paused_in_lock=paused_in_lock)
 
-        self.assertEqual(results.get("logout_status"), status.HTTP_200_OK, results)
+        self.assertEqual(refreshed.status_code, status.HTTP_200_OK, refreshed.content)
+        self.assertEqual(logged_out.status_code, status.HTTP_200_OK, logged_out.content)
 
         client = APIClient()
         with patch.object(simplejwt_serializers, "api_settings", api_cfg):
-            replay_a1 = client.post("/api/account/refresh-token/", {"refresh": refresh_a1}, format="json")
-            self.assertEqual(replay_a1.status_code, status.HTTP_401_UNAUTHORIZED)
-
-            refresh_body = results.get("refresh_body")
-            if results.get("refresh_status") == status.HTTP_200_OK and isinstance(refresh_body, dict):
-                rotated = refresh_body.get("refresh")
-                self.assertTrue(rotated)
-                replay_a2 = client.post("/api/account/refresh-token/", {"refresh": rotated}, format="json")
+            for label, token in (("original", refresh_a1), ("rotated successor", refreshed.json()["refresh"])):
+                replay = client.post("/api/account/refresh-token/", {"refresh": token}, format="json")
                 self.assertEqual(
-                    replay_a2.status_code,
+                    replay.status_code,
                     status.HTTP_401_UNAUTHORIZED,
-                    f"Rotated successor survived concurrent logout (blacklist={blacklist_after_rotation})",
+                    f"The {label} survived concurrent logout (blacklist={blacklist_after_rotation})",
                 )
-
             still_ok_b = client.post("/api/account/refresh-token/", {"refresh": refresh_b1}, format="json")
             self.assertEqual(still_ok_b.status_code, status.HTTP_200_OK)
 
@@ -1058,75 +987,27 @@ class LogoutRefreshConcurrencyTests(_PlanPreservingTransactionTestCase):
         refresh_b1 = str(session_b)
         auth_a = {"HTTP_AUTHORIZATION": f"Bearer {session_a.access_token}"}
 
-        in_logout_lock = threading.Event()
-        release_logout = threading.Event()
+        paused_in_lock = PausePoint()
         original_bulk_create = BlacklistedToken.objects.bulk_create
-        original_get_or_create = BlacklistedToken.objects.get_or_create
-
-        def pause_once():
-            if not in_logout_lock.is_set():
-                in_logout_lock.set()
-                release_logout.wait(timeout=5.0)
 
         def paused_bulk_create(*args, **kwargs):
-            result = original_bulk_create(*args, **kwargs)
-            pause_once()
-            return result
-
-        def paused_get_or_create(*args, **kwargs):
-            result = original_get_or_create(*args, **kwargs)
-            pause_once()
-            return result
-
-        results: dict[str, object] = {}
+            paused_in_lock()
+            return original_bulk_create(*args, **kwargs)
 
         def do_logout():
-            close_old_connections()
-            try:
-                resp = APIClient().post(
-                    "/api/account/logout/",
-                    {"refresh": refresh_a1},
-                    format="json",
-                    **auth_a,
-                )
-                results["logout_status"] = resp.status_code
-            finally:
-                in_logout_lock.set()
-                connection.close()
+            return APIClient().post("/api/account/logout/", {"refresh": refresh_a1}, format="json", **auth_a)
 
         def do_refresh():
-            close_old_connections()
-            try:
-                assert in_logout_lock.wait(timeout=5.0)
-                timer = threading.Timer(0.15, release_logout.set)
-                timer.start()
-                try:
-                    resp = APIClient().post(
-                        "/api/account/refresh-token/",
-                        {"refresh": refresh_a1},
-                        format="json",
-                    )
-                    results["refresh_status"] = resp.status_code
-                finally:
-                    timer.cancel()
-                    release_logout.set()
-            finally:
-                connection.close()
+            return APIClient().post("/api/account/refresh-token/", {"refresh": refresh_a1}, format="json")
 
         with (
             patch.object(simplejwt_serializers, "api_settings", api_cfg),
             patch.object(BlacklistedToken.objects, "bulk_create", side_effect=paused_bulk_create),
-            patch.object(BlacklistedToken.objects, "get_or_create", side_effect=paused_get_or_create),
         ):
-            t_logout = threading.Thread(target=do_logout)
-            t_refresh = threading.Thread(target=do_refresh)
-            t_logout.start()
-            t_refresh.start()
-            t_logout.join(timeout=15)
-            t_refresh.join(timeout=15)
+            logged_out, refreshed = race_for_user_lock(do_logout, do_refresh, paused_in_lock=paused_in_lock)
 
-        self.assertEqual(results.get("logout_status"), status.HTTP_200_OK, results)
-        self.assertEqual(results.get("refresh_status"), status.HTTP_401_UNAUTHORIZED, results)
+        self.assertEqual(logged_out.status_code, status.HTTP_200_OK, logged_out.content)
+        self.assertEqual(refreshed.status_code, status.HTTP_401_UNAUTHORIZED, refreshed.content)
         # Only Session A's initial token and Session B's token exist (no leaked rotated token).
         self.assertEqual(OutstandingToken.objects.filter(user=self.user).count(), 2)
         with patch.object(simplejwt_serializers, "api_settings", api_cfg):
@@ -1270,6 +1151,56 @@ class LogoutRefreshConcurrencyTests(_PlanPreservingTransactionTestCase):
         self.assertTrue(failed_once)
         self.assertEqual(refresh_resp.status_code, status.HTTP_401_UNAUTHORIZED, refresh_resp.content)
         self.assertEqual(OutstandingToken.objects.filter(user=self.user).count(), 1)
+
+    def test_api_login_session_keeps_its_sid_through_rotations_until_logout(self):
+        def sign_in(endpoint):
+            resp = APIClient().post(
+                endpoint, {"email": self.user.email, "password": "StrongPassword123!"}, format="json"
+            )
+            self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.content)
+            return resp.json().get("token", resp.json())
+
+        def refresh(token):
+            return APIClient().post("/api/account/refresh-token/", {"refresh": token}, format="json")
+
+        def claims(token):
+            return UntypedToken(token).payload
+
+        for endpoint in ("/api/account/login/", "/api/account/obtain-token/"):
+            for blacklist in (False, True):
+                with (
+                    self.subTest(endpoint=endpoint, blacklist=blacklist),
+                    patch.object(
+                        simplejwt_serializers, "api_settings", _jwt_settings(rotate=True, blacklist=blacklist)
+                    ),
+                ):
+                    session, other_session = sign_in(endpoint), sign_in(endpoint)
+                    pairs = [session]
+                    issued = [(claims(session["refresh"]), claims(session["access"]))]
+                    for _ in range(2):
+                        rotated = refresh(pairs[-1]["refresh"])
+                        self.assertEqual(rotated.status_code, status.HTTP_200_OK, rotated.content)
+                        pairs.append(rotated.json())
+                        issued.append((claims(pairs[-1]["refresh"]), claims(pairs[-1]["access"])))
+
+                    sid = issued[0][0]["sid"]
+                    self.assertTrue(sid)
+                    self.assertEqual([refresh_claims["sid"] for refresh_claims, _ in issued], [sid] * 3)
+                    self.assertEqual(len({refresh_claims["jti"] for refresh_claims, _ in issued}), 3)
+                    for _, access_claims in issued:
+                        self.assertNotIn("sid", access_claims)
+                    self.assertNotEqual(claims(other_session["refresh"])["sid"], sid)
+
+                    logout = APIClient().post(
+                        "/api/account/logout/",
+                        {"refresh": session["refresh"]},
+                        format="json",
+                        HTTP_AUTHORIZATION=f"Bearer {session['access']}",
+                    )
+                    self.assertEqual(logout.status_code, status.HTTP_200_OK, logout.content)
+                    for pair in pairs:
+                        self.assertEqual(refresh(pair["refresh"]).status_code, status.HTTP_401_UNAUTHORIZED)
+                    self.assertEqual(refresh(other_session["refresh"]).status_code, status.HTTP_200_OK)
 
     def test_legacy_token_without_sid_and_staged_ancestor_revocation(self):
         """Legacy refresh tokens without a `sid` claim work in default and rotation modes."""
