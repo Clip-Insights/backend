@@ -335,7 +335,7 @@ class GoogleLoginView(APIView):
             503: ErrorMessageSerializer,
         },
         description="400: a missing or rejected Google token (`error`). 503: Google could not be reached. "
-        "401: a rejected Authorization header.",
+        "401: a rejected Authorization header, or the account was deleted during the sign-in.",
     )
     def post(self, request, format=None):
         try:
@@ -345,23 +345,29 @@ class GoogleLoginView(APIView):
 
             idinfo = get_oauth().verify(token)
             email = idinfo["email"]
-            try:
-                user = User.objects.get(email=email)
-                if not user.is_active or not user.is_verified:
-                    user.is_active = True
-                    user.is_verified = True
-                    user.save(update_fields=["is_active", "is_verified", "updated_at"])
-            except User.DoesNotExist:
-                user = User(
-                    email=email,
-                    name=idinfo.get("name", "") or email.split("@")[0],
-                    is_verified=True,
-                    is_active=True,
-                )
-                user.set_unusable_password()
-                user.save()
+            existing_pk = User.objects.filter(email=email).values_list("pk", flat=True).first()
 
-            token = get_tokens_for_user(user)
+            def _sign_in():
+                if existing_pk is None:
+                    user = User(
+                        email=email,
+                        name=idinfo.get("name", "") or email.split("@")[0],
+                        is_verified=True,
+                        is_active=True,
+                    )
+                    user.set_unusable_password()
+                    user.save()
+                else:
+                    user = User.objects.select_for_update().filter(pk=existing_pk).first()
+                    if user is None:
+                        raise SimpleJWTAuthenticationFailed(_("User not found"), code="user_not_found")
+                    if not user.is_active or not user.is_verified:
+                        user.is_active = True
+                        user.is_verified = True
+                        user.save(update_fields=["is_active", "is_verified", "updated_at"])
+                return issue_token_pair_for_locked_user(user)
+
+            token = run_in_atomic_with_retry(_sign_in)
             return Response(
                 {'token': token, 'msg': 'Login Successful'},
                 status=status.HTTP_200_OK
@@ -406,9 +412,9 @@ class DeleteAccountView(SharedStructuredThrottleMixin, APIView):
     def post(self, request):
         user = request.user
         ensure_no_active_subscription(user)
-        reauthenticate(user, request.data.get("password"), request.data.get("google_id_token"))
-        deleted = delete_account(user)
-        if not deleted:
+        password = request.data.get("password")
+        verified_hash = reauthenticate(user, password, request.data.get("google_id_token"))
+        if not delete_account(user, password, verified_hash):
             raise SimpleJWTAuthenticationFailed(_("User not found"), code="user_not_found")
         logger.info("Account %s deleted by its owner", user.pk)
         return Response({"status": "deleted", "msg": "Your account and its data were deleted."}, status=status.HTTP_200_OK)

@@ -11,6 +11,9 @@ re-authenticates:
   token captured earlier (or the long-lived JWT alone) cannot delete the
   account.
 
+Both checks run again on the locked user row in every deletion attempt, since a
+password change, reset or billing webhook can commit after the first check.
+
 Deletion removes the user row inside one transaction. Database records
 cascade or are removed by pre_delete signals (sync rows, files and folders,
 which store user_id without a foreign key). Storage objects (screenshots,
@@ -28,7 +31,7 @@ from rest_framework.exceptions import APIException
 from integrations.oauth.base import OAuthTransportError
 from integrations.registry import get_oauth
 from utils.db import run_in_atomic_with_retry
-from .tokens import check_password_readonly, revoke_user_refresh_tokens
+from .tokens import check_password_readonly, revalidate_password_for_locked_user, revoke_user_refresh_tokens
 
 GOOGLE_REAUTH_MAX_AGE = timedelta(minutes=10)
 
@@ -103,18 +106,25 @@ def verify_recent_google_reauth(user, google_id_token: str | None) -> tuple[str,
     return None
 
 
-def reauthenticate(user, password: str | None, google_id_token: str | None) -> None:
+def _password_required() -> AccountDeletionRefused:
+    return AccountDeletionRefused(
+        "credentials_required", "Enter your password to delete your account.", status.HTTP_400_BAD_REQUEST
+    )
+
+
+def _password_incorrect() -> AccountDeletionRefused:
+    return AccountDeletionRefused("reauthentication_failed", "The password is incorrect.", status.HTTP_403_FORBIDDEN)
+
+
+def reauthenticate(user, password: str | None, google_id_token: str | None) -> str | None:
+    """Check the caller's credentials and return the password hash they matched, or None for a Google proof."""
     if user.has_usable_password():
         if not password:
-            raise AccountDeletionRefused(
-                "credentials_required", "Enter your password to delete your account.", status.HTTP_400_BAD_REQUEST
-            )
+            raise _password_required()
         matched, _ = check_password_readonly(password, user.password)
         if not matched:
-            raise AccountDeletionRefused(
-                "reauthentication_failed", "The password is incorrect.", status.HTTP_403_FORBIDDEN
-            )
-        return
+            raise _password_incorrect()
+        return user.password
 
     if not google_id_token:
         raise AccountDeletionRefused(
@@ -126,14 +136,30 @@ def reauthenticate(user, password: str | None, google_id_token: str | None) -> N
     if failure is not None:
         reason, message, status_code = failure
         raise AccountDeletionRefused(reason, message, status_code)
+    return None
 
 
-def delete_account(user) -> bool:
-    """Delete `user` and revoke refresh tokens atomically; returns False if already deleted."""
+def _ensure_still_reauthenticated(locked_user, password: str | None, verified_hash: str | None) -> None:
+    if verified_hash is None and not locked_user.has_usable_password():
+        return
+    if not password:
+        raise _password_required()
+    if not revalidate_password_for_locked_user(locked_user, password, verified_hash=verified_hash):
+        raise _password_incorrect()
+
+
+def delete_account(user, password: str | None, verified_hash: str | None) -> bool:
+    """Delete `user` and revoke refresh tokens atomically; returns False if already deleted.
+
+    `verified_hash` is what `reauthenticate` returned for `password`. Billing
+    webhooks lock the same user row, so the subscription check here cannot miss one.
+    """
     def _delete() -> bool:
         locked_user = get_user_model().objects.select_for_update().filter(pk=user.pk).first()
         if locked_user is None:
             return False
+        ensure_no_active_subscription(locked_user)
+        _ensure_still_reauthenticated(locked_user, password, verified_hash)
         revoke_user_refresh_tokens(locked_user, lock_user=False)
         locked_user.delete()
         return True

@@ -99,7 +99,10 @@ class UserProfileUpdateSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         if "name" in validated_data:
             instance.name = validated_data["name"]
-            instance.save(update_fields=["name", "updated_at"])
+            try:
+                instance.save(update_fields=["name", "updated_at"])
+            except User.NotUpdated:
+                raise SimpleJWTAuthenticationFailed("User not found", code="user_not_found")
         return instance
 
 

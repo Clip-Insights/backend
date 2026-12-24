@@ -784,8 +784,8 @@ class ConcurrentAccountDeletionTests(_PlanPreservingTransactionTestCase):
         self.assertTrue(BlacklistedToken.objects.filter(token=tok).exists())
 
     def test_delete_account_second_call_is_noop_and_unrelated_errors_propagate(self):
-        self.assertTrue(delete_account(self.user))
-        self.assertFalse(delete_account(self.user))
+        self.assertTrue(delete_account(self.user, self.password, self.user.password))
+        self.assertFalse(delete_account(self.user, self.password, self.user.password))
 
         second_user = User.objects.create_user(
             email="delete-error@example.com",
@@ -794,7 +794,7 @@ class ConcurrentAccountDeletionTests(_PlanPreservingTransactionTestCase):
         )
         with patch("account.deletion.revoke_user_refresh_tokens", side_effect=RuntimeError("boom")):
             with self.assertRaisesRegex(RuntimeError, "boom"):
-                delete_account(second_user)
+                delete_account(second_user, self.password, second_user.password)
         self.assertTrue(User.objects.filter(pk=second_user.pk).exists())
 
         def raise_unrelated_does_not_exist(sender, instance, **kwargs):
@@ -804,7 +804,7 @@ class ConcurrentAccountDeletionTests(_PlanPreservingTransactionTestCase):
         pre_delete.connect(raise_unrelated_does_not_exist, sender=User)
         try:
             with self.assertRaises(User.DoesNotExist):
-                delete_account(second_user)
+                delete_account(second_user, self.password, second_user.password)
         finally:
             pre_delete.disconnect(raise_unrelated_does_not_exist, sender=User)
         self.assertTrue(User.objects.filter(pk=second_user.pk).exists())
@@ -822,9 +822,9 @@ class ConcurrentAccountDeletionTests(_PlanPreservingTransactionTestCase):
                 with count_lock:
                     pre_delete_calls += 1
 
-        def synchronized_delete(u):
+        def synchronized_delete(*args):
             barrier.wait(timeout=10)
-            return original_delete_account(u)
+            return original_delete_account(*args)
 
         pre_delete.connect(count_pre_delete, sender=User)
         try:
