@@ -61,12 +61,16 @@ The client supplies the video URL, transcript, and slice timing. `SummaryView` v
 3. Resolve the embedding provider and vector store. The storage key combines embedding-model identity and video URL.
 4. Index transcript chunks when that key has no stored vectors.
 5. Embed the question and retrieve the three nearest chunks.
-6. Send the retrieved excerpts with the question and up to three recent messages to `chat_stream`.
-7. Yield JSON-encoded tokens as SSE `data:` events, followed by `[DONE]`.
+6. Return the database connection to the pool. Send the excerpts, question and up to three recent messages to the selected provider.
+7. Yield each text chunk as a JSON string in an SSE `data:` event. After the provider finishes, record one usage event before sending `[DONE]`.
 
 The system prompt is separate from the conversation messages. Retrieved excerpts are placed in the final user message by `build_chat_user_message`; prior turns retain their user/assistant roles.
 
-When retrieval returns no usable result or a provider/store call fails, the service uses up to 4,000 characters of the supplied transcript as context. The LLM can also answer general questions; answers are not restricted to quotations from the video. A completed chat stream records a usage event. Provider failures are logged and returned through the stream.
+When retrieval returns no usable result or a provider/store call fails, the service uses up to 4,000 characters of the supplied transcript as context. The LLM can also answer general questions; answers are not restricted to quotations from the video. Provider and accounting errors have distinct terminal frames in the [chat contract](contracts/chat/v1/README.md).
+
+DRF runs authentication, permissions, throttling, validation and quota admission in the synchronous view. Under ASGI, Django runs that view in a request thread. The response uses the provider's native `achat_stream` iterator. A synchronous iterator here would make Django collect the entire response before sending it. WSGI and the synchronous API client still use `chat_stream`.
+
+Django runs retrieval and accounting on the same request thread through `sync_to_async`. Fireworks and Gemini read the model response asynchronously, so cancellation can interrupt a pending read. The application requests the next chunk only after the previous send returns. If cancellation occurs during a send, `ChatStreamResponse` closes the suspended generator and its provider client. See [disconnect and billing semantics](docs/I1_QUOTA_BILLING_INVARIANTS.md#daily-ai-usage) for the Cloud Run limitation.
 
 The Cockroach vector-store adapter uses Django's database connection. Its `video_transcript_chunks` table stores content, chunk position, and vectors, with cosine-distance ordering for similarity search. Vector dimensions come from the embedding result.
 

@@ -1,5 +1,8 @@
 import json
 import logging
+from contextlib import aclosing
+
+from asgiref.sync import sync_to_async
 
 from integrations.registry import get_embeddings, get_llm, get_vectorstore
 from utils.db import release_connection
@@ -72,29 +75,56 @@ def build_chat_stream(
     chat_history: list[dict] | None = None,
     *,
     on_complete=None,
+    asgi: bool = False,
 ):
-    """Stream a conversational answer to `user_query` as SSE events.
+    """Match the server's iterator protocol so Django never materializes the stream."""
+    def prepare():
+        try:
+            context = _retrieve_context(youtube_url, transcription, user_query)
+            if context is None:
+                context = (transcription or "")[:FALLBACK_CONTEXT_CHARS]
 
-    The static system prompt carries persona/behaviour; the retrieved transcript
-    excerpts ride inside the final user message (context changes per turn, so
-    keeping it out of the system prompt preserves provider prompt caching);
-    recent history is passed as real chat turns. Each token is JSON-encoded so
-    newlines survive the `data: ...\\n\\n` SSE framing.
+            messages = _history_messages(chat_history)
+            content = build_chat_user_message(context=context, query=user_query)
+            messages.append({"role": "user", "content": content})
+        finally:
+            release_connection()
+        return get_llm(), messages
 
-    When `on_complete` is supplied, it runs once after the provider finishes
-    and *before* `CHAT_DONE_FRAME` is emitted, so usage is recorded before
-    signalling success and an accounting failure never emits `[DONE]`.
-    """
-    context = _retrieve_context(youtube_url, transcription, user_query)
-    if context is None and transcription:
-        context = transcription[:FALLBACK_CONTEXT_CHARS]
+    def finish():
+        try:
+            if on_complete is not None:
+                on_complete()
+        except Exception as exc:
+            logger.error("Error recording chat usage after stream: %s", exc)
+            return CHAT_ACCOUNTING_ERROR_FRAME
+        finally:
+            release_connection()
+        return CHAT_DONE_FRAME
 
-    messages = _history_messages(chat_history)
-    messages.append({"role": "user", "content": build_chat_user_message(context=context or "", query=user_query)})
+    return _async_stream(prepare, finish) if asgi else _sync_stream(prepare, finish)
 
-    release_connection()
-    for chunk in get_llm().chat_stream(messages, system=CHAT_SYSTEM_PROMPT):
-        yield f"data: {json.dumps(chunk)}\n\n"
-    if on_complete is not None:
-        on_complete()
-    yield CHAT_DONE_FRAME
+
+def _sync_stream(prepare, finish):
+    try:
+        llm, messages = prepare()
+        for chunk in llm.chat_stream(messages, system=CHAT_SYSTEM_PROMPT):
+            yield f"data: {json.dumps(chunk)}\n\n"
+    except Exception as exc:
+        logger.error("Error during chat streaming: %s", exc)
+        yield CHAT_ERROR_FRAME
+        return
+    yield finish()
+
+
+async def _async_stream(prepare, finish):
+    try:
+        llm, messages = await sync_to_async(prepare)()
+        async with aclosing(llm.achat_stream(messages, system=CHAT_SYSTEM_PROMPT)) as stream:
+            async for chunk in stream:
+                yield f"data: {json.dumps(chunk)}\n\n"
+    except Exception as exc:
+        logger.error("Error during chat streaming: %s", exc)
+        yield CHAT_ERROR_FRAME
+        return
+    yield await sync_to_async(finish)()

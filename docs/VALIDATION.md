@@ -97,7 +97,20 @@ Preserve these paths through deployment and rollback. No retirement date has bee
 | Public site | Keep `/api/plans/` and `/api/billing/catalog/` compatible with monthly and annual pricing and partial outages. |
 | Extension | Retain `/api/textutils/` alongside `/api/videos/`. Keep structured 429 responses and sync modes. Check the 4.0.5 and 4.1.0 release tags before changing the chat protocol. |
 
-Both chat URLs currently send the raw failure frame `data: Something went wrong`. The extension recognizes an `Error:` prefix and may append the failure to an answer. Keep a regression case for both formats, normal JSON tokens and interrupted streams. Before removing any alias or reader, the release owner should record supported client usage by version, the observation period and the rollback build. A store listing alone cannot establish adoption.
+Before removing any alias or reader, the release owner should record supported client usage by version, the observation period and the rollback build. A store listing alone cannot establish adoption.
+
+### Chat streaming
+
+Run `./scripts/test-backend videos/test_chat_asgi.py videos/test_chat_contract.py` in the isolated container. The socket tests start one Uvicorn worker and local Fireworks and Gemini HTTP doubles. The contract tests compare both aliases with the [v1 fixtures](../contracts/chat/v1/README.md). The backend emits `Error:` frames. The raw legacy error remains a client compatibility fixture.
+
+[Cloud Run response streaming](https://docs.cloud.google.com/run/docs/triggering/https-request#response_streaming) works with Uvicorn's chunked HTTP/1.1 response. WhiteNoise serves compressed static assets. Chat has no gzip middleware or fixed content length. A buffering header cannot make a proxy relay disconnects. [Cloud Run normally downgrades requests to HTTP/1](https://docs.cloud.google.com/run/docs/configuring/http2). End-to-end HTTP/2 requires a server that accepts cleartext HTTP/2.
+
+After deployment, use a dedicated test account and an approved test provider or approved live test budget. Use the same public hostname as the extension.
+
+1. Record `usage.chat.used` from `GET /api/plans/me/`. Avoid concurrent use and expiring credits during the check.
+2. Post a synthetic question with a long answer to each chat URL. Use a streaming reader such as `curl --no-buffer` and timestamp each frame. Check for separate arrivals before `[DONE]`, then confirm one additional use per completed answer.
+3. Abort a fresh request during generation. Wait longer than a comparable complete answer and check usage again. A charge means the [disconnect rule](I1_QUOTA_BILLING_INVARIANTS.md#daily-ai-usage) failed on the deployed path. Record the revision, protocol and timestamps without credentials or message contents.
+4. While several answers stream, check that `GET /health/` returns before they finish.
 
 ### OpenAPI schema and release compatibility (K2)
 

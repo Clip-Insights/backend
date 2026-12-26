@@ -14,6 +14,10 @@ The tests use synthetic users, a fixed clock, offline model and payment provider
 
 The soft cap applies at admission. Requests admitted while a credit remains can finish concurrently. Each successful request records one event, so usage can exceed the limit. Subsequent requests receive HTTP 429 before generation until enough events leave the window. Provider failures and midstream disconnects before completion do not count.
 
+A chat completes when the provider finishes successfully and Django has handed each answer frame to the server. An answer that reaches the output limit is complete: it ends with `[DONE]` and is charged. A premature provider EOF ends the stream with a provider error and no charge. A disconnect that reaches Django before completion cancels the stream, even after the last text chunk while the provider is still open. A failed usage write emits an accounting error without retry. The [wire contract](../contracts/chat/v1/README.md) requires the write before `[DONE]`, so receipt of that marker by the client cannot be a condition of the write.
+
+**Cloud Run limitation.** [Google documents that HTTP/1.1 does not forward client disconnects to the container](https://docs.cloud.google.com/run/docs/troubleshooting). With the current Uvicorn server, a client may leave while the backend continues to completion and charges the request. The [socket tests](../videos/test_chat_asgi.py) cover disconnects visible to Uvicorn. Check the [deployed path](VALIDATION.md#chat-streaming) separately.
+
 The rolling 24-hour cutoff includes the boundary. An event still counts at exactly its timestamp plus 24 hours and leaves the window one microsecond later. Both reset fields name the boundary in UTC.
 
 - The usage counter in `/api/plans/me/` reports the next decrease in usage.

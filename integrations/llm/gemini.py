@@ -1,9 +1,11 @@
+import asyncio
 import os
+from contextlib import aclosing
 from typing import TypeVar
 
 import google.generativeai as genai
 import instructor
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 from pydantic import BaseModel
 
@@ -58,23 +60,30 @@ class GeminiLLM:
             if text:
                 yield text
 
-    def chat_stream(
-        self,
-        messages: list[dict],
-        *,
-        system: str | None = None,
-        temperature: float | None = None,
-    ):
-        lc_messages: list[SystemMessage | HumanMessage | AIMessage] = []
+    @staticmethod
+    def _chat_messages(messages: list[dict], system: str | None) -> list[BaseMessage]:
+        lc_messages: list[BaseMessage] = []
         if system:
             lc_messages.append(SystemMessage(content=system))
         for message in messages:
             role_cls = HumanMessage if message.get("role") == "user" else AIMessage
             lc_messages.append(role_cls(content=message.get("content", "")))
-        for chunk in self._client(streaming=True, temperature=temperature).stream(lc_messages):
+        return lc_messages
+
+    def chat_stream(self, messages: list[dict], *, system: str | None = None, temperature: float | None = None):
+        client = self._client(streaming=True, temperature=temperature)
+        for chunk in client.stream(self._chat_messages(messages, system)):
             text = _text_of(chunk)
             if text:
                 yield text
+
+    async def achat_stream(self, messages: list[dict], *, system: str | None = None, temperature: float | None = None):
+        client = await asyncio.to_thread(self._client, streaming=True, temperature=temperature)
+        async with aclosing(client):
+            async for chunk in client.astream(self._chat_messages(messages, system)):
+                text = _text_of(chunk)
+                if text:
+                    yield text
 
     def structured(self, prompt: str, response_model: type[T], *, temperature: float | None = None) -> T:
         """Return a validated Pydantic object using instructor for structured output.

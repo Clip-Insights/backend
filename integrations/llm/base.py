@@ -1,4 +1,5 @@
-from typing import Iterator, Protocol, TypeVar
+from collections.abc import AsyncGenerator, Iterator
+from typing import Protocol, TypeVar
 
 from pydantic import BaseModel
 
@@ -23,4 +24,14 @@ class LLMProvider(Protocol):
         chronological order; `system` is a stable system prompt sent separately
         so providers can apply role-aware handling (and prompt caching).
         """
+        ...
+
+    def achat_stream(
+        self,
+        messages: list[dict],
+        *,
+        system: str | None = None,
+        temperature: float | None = None,
+    ) -> AsyncGenerator[str]:
+        """Stream chat tokens under ASGI. Raise on incomplete answers."""
         ...
