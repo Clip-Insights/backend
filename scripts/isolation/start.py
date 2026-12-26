@@ -4,7 +4,9 @@ Starts an in-memory CockroachDB on loopback, creates a test user that may only
 create databases, then runs pytest with a small allowlisted environment.
 Arguments are passed to pytest unchanged. A leading `--verify` runs Django's
 system checks, the migration drift check, migration rehearsal on a separate
-fresh database, and pytest, printing a summary of the pytest run.
+fresh database, and pytest, printing a summary of the pytest run. Without
+further arguments it also measures coverage and enforces the floor in
+pyproject.toml; a narrowed run would always fall below it.
 `--rehearse-migrations` runs only the migration rehearsal.
 `--export-openapi` instead writes the OpenAPI document to the /export mount.
 """
@@ -107,6 +109,8 @@ def rehearse_migrations(env: dict[str, str]) -> int:
 
 def verify(argv: list[str], env: dict[str, str]) -> int:
     junit = RUN_DIR / "junit.xml"
+    env = {**env, "COVERAGE_FILE": str(RUN_DIR / "coverage")}
+    measured = [] if argv else ["-m", "coverage", "run"]
 
     def run(*command: str) -> int:
         return subprocess.run(command, env=env, cwd="/suite").returncode
@@ -116,10 +120,12 @@ def verify(argv: list[str], env: dict[str, str]) -> int:
         ("makemigrations", lambda: run(*MANAGE, "makemigrations", "--check", "--dry-run", SETTINGS)),
         ("migration rehearsal", lambda: rehearse_migrations(env)),
         ("pytest", lambda: run(
-            sys.executable, "-m", "pytest", "-p", "no:cacheprovider",
+            sys.executable, *measured, "-m", "pytest", "-p", "no:cacheprovider",
             f"--junitxml={junit}", "--durations=10", "-rfEs", *argv,
         )),
     ]
+    if measured:
+        steps.append(("coverage", lambda: run(sys.executable, "-m", "coverage", "report")))
     for name, step in steps:
         print(f"test-backend: running {name}", flush=True)
         code = step()

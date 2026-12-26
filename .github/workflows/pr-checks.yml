@@ -1,0 +1,55 @@
+name: Pull request checks
+
+# Checks that need the network, so they stay out of the offline backend-verify
+# job. They hold no secrets and a read-only token. Neither job is filtered by
+# path: a filtered check never reports, which would block every other pull
+# request if it were made required.
+on:
+  pull_request:
+    branches: [main]
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  image-build:
+    name: image-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: .tool-versions
+
+      - name: Build the production image
+        run: docker build --pull --build-arg "SOURCE_REVISION=$GITHUB_SHA" -t "clipinsights-pr:$GITHUB_SHA" .
+
+      - name: Qualify the image offline
+        run: |
+          uv export --frozen --no-dev --no-hashes --no-emit-project --no-header > "$RUNNER_TEMP/lock-export.txt"
+          python3 -B scripts/release/qualify_image.py "clipinsights-pr:$GITHUB_SHA" --sha "$GITHUB_SHA" \
+            --lock-export "$RUNNER_TEMP/lock-export.txt" --out "$RUNNER_TEMP/image.json"
+
+  # Compares the base and head dependency graphs, uv.lock included, and fails only
+  # on a version this pull request adds that has a known advisory. Advisories in
+  # versions already on main belong to the weekly job in scheduled.yml.
+  dependency-review:
+    name: dependency-review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          license-check: false

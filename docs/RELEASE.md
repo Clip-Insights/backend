@@ -10,6 +10,7 @@ How a merged revision becomes a Cloud Run release candidate, which checks run wh
 | --- | --- | --- |
 | Commit and push | prek hooks, `./scripts/verify` | Explain the rule and how to reproduce it. |
 | Pull request | `backend-verify` (offline, no secrets) | Block merge. |
+| Pull request | [Pull request checks](../.github/workflows/pr-checks.yml): `image-build`, `dependency-review` (network, no secrets) | Fix before merging. The ruleset does not require them. |
 | Default branch | [Release candidate](../.github/workflows/release-candidate.yml) after `Verify` succeeds on a push to `main` | Hold promotion. |
 | Scheduled | [Scheduled checks](../.github/workflows/scheduled.yml): dependency advisories, live `/health/` | The named owner triages. Provider incidents are separate from code regressions. Never blocks a merge. |
 | Release | Image qualification, migration rehearsal from the previous release | Hold the release until verified or resolved by the release owner. |

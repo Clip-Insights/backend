@@ -41,6 +41,21 @@
       "on_failure": "Block merge."
     },
     {
+      "id": "image-build",
+      "trigger": "pull-request",
+      "kind": "deterministic",
+      "owner": "zubayr-ahmad",
+      "command": "python3 -B scripts/release/qualify_image.py",
+      "on_failure": "Fix the image before merging. The ruleset does not require this check yet."
+    },
+    {
+      "id": "dependency-review",
+      "trigger": "pull-request",
+      "kind": "external-feed",
+      "owner": "zubayr-ahmad",
+      "on_failure": "Choose a version without the advisory, or record why it does not apply. The ruleset does not require this check."
+    },
+    {
       "id": "release-gate",
       "trigger": "default-branch",
       "kind": "deterministic",

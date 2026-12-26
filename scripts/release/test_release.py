@@ -584,6 +584,17 @@ class WorkflowSeparationTests(unittest.TestCase):
         for check in POLICY["required_checks"]:
             self.assertRegex(verify, rf"(?m)^\s+name: {re.escape(check['name'])}$")
 
+    def test_pull_request_checks_in_the_policy_are_jobs_without_path_filters_or_secrets(self):
+        workflows = {"verify.yml": ["backend-verify"], "pr-checks.yml": ["image-build", "dependency-review"]}
+        self.assertEqual([c["id"] for c in POLICY["checks"] if c["trigger"] == "pull-request"],
+                         [name for names in workflows.values() for name in names])
+        for workflow, names in workflows.items():
+            text = self.read(workflow)
+            self.assertNotRegex(text, r"(?m)^\s+paths(-ignore)?:")
+            self.assertNotIn("secrets.", text)
+            for name in names:
+                self.assertRegex(text, rf"(?m)^    name: {re.escape(name)}$")
+
     def test_a_push_is_compared_with_the_revision_it_replaced(self):
         base = re.search(r"CLIP_CONTRACT_BASE: \$\{\{ (.+) \}\}", self.read("verify.yml"))[1].split(" || ")
         self.assertLess(base.index("github.event.before"), base.index("github.sha"))

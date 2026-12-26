@@ -64,6 +64,7 @@ The `test` group is `./scripts/test-backend --verify`. In one container, it runs
 2. `manage.py makemigrations --check --dry-run`
 3. `manage.py rehearse_migrations --base /suite/.contract-base` on a separate, freshly created `clip_rehearsal` database on the same disposable node (dropped immediately after)
 4. `pytest` on its own `test_clipinsights` database, followed by a count of passed, failed, errored and skipped tests. Skip reasons and the 10 slowest tests are printed. Collecting no tests is a failure.
+5. `coverage report` on the pytest run, which fails below `fail_under` in [pyproject.toml](../pyproject.toml). Tests, migrations and `scripts/` are left out, and a module that no test imports counts as uncovered. The step is skipped when pytest arguments narrow the run.
 
 Set `CLIP_TEST_REPORT_DIR` to a directory outside the repository to keep the JUnit report as `junit.xml` and the rehearsal result as `migration-rehearsal.json`. Without it both are discarded.
 
@@ -75,6 +76,7 @@ Set `CLIP_TEST_REPORT_DIR` to a directory outside the repository to keep the JUn
 | `makemigrations failed` | Write and review the migration for the model change. Do not run `makemigrations` on the host, because it connects to the database in `.env` |
 | `migration rehearsal failed` | See [Migration rehearsal (I3)](#migration-rehearsal-i3) below: keep base migrations immutable, give new non-null columns a `db_default` (or make them nullable first), and use expand/contract before dropping or renaming columns |
 | `pytest failed` | Narrow it down with `./scripts/test-backend <path> -k <name>` |
+| `coverage failed` | Add tests for the new code. The report lists the files with uncovered lines. Do not lower `fail_under` to pass |
 | Governance errors in the `fast` group | Run `python3 -B scripts/factory/metrics.py validate` and follow [OPERATIONS.md](OPERATIONS.md) |
 
 [DEVELOPMENT.md](DEVELOPMENT.md#common-failures) lists more failures with their exact messages.
@@ -131,6 +133,8 @@ Before release, the operator should map the serving revision and image digest to
 ## CI
 
 `.github/workflows/verify.yml` runs the `backend-verify` job on every pull request to `main`, on pushes to `main`, in the merge queue and on demand. It runs `./scripts/bootstrap --no-hooks` and then `./scripts/verify`, the same commands as the pre-push hook. The job has a read-only token and no secrets. Tests run in the same network-less container as locally. The JUnit report is uploaded as the `backend-junit` artifact for 14 days, and the job summary lists the tested revision and test counts. To reproduce a failure, run the `./scripts/verify --only <group>` command printed in the log.
+
+`.github/workflows/pr-checks.yml` holds the pull request checks that need the network. `image-build` builds the production image and runs [qualify_image.py](../scripts/release/qualify_image.py) on it. `dependency-review` fails when the pull request adds a dependency version with a known advisory, in `uv.lock` or in a workflow. The ruleset requires only `backend-verify`, so a failure in these two is visible but does not stop a merge. [RELEASE.md](RELEASE.md#reproduce-locally) shows how to qualify an image locally.
 
 ## Pull request review
 
