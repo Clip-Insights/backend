@@ -1,6 +1,6 @@
 import logging
 import os
-from .utils import Util
+from .utils import Util, user_id_from_link
 from .models import User
 from drf_spectacular.utils import PolymorphicProxySerializer
 from rest_framework import serializers, status
@@ -11,8 +11,8 @@ from django.contrib.auth.models import update_last_login
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
-from django.utils.encoding import smart_str, force_bytes, DjangoUnicodeDecodeError
+from django.utils.http import urlsafe_base64_encode
+from django.utils.encoding import force_bytes
 
 from core.api_schema import DetailErrorSerializer
 from utils.db import run_in_atomic_with_retry
@@ -235,8 +235,7 @@ class UserPasswordResetSerializer(serializers.Serializer):
             uid = self.context.get("uid")
             token = self.context.get("token")
 
-            id = smart_str(urlsafe_base64_decode(uid))
-            user = User.objects.get(id=id)
+            user = User.objects.get(id=user_id_from_link(uid))
 
             if not PasswordResetTokenGenerator().check_token(user, token):
                 raise serializers.ValidationError("Token is not Valid or Expired")
@@ -253,7 +252,7 @@ class UserPasswordResetSerializer(serializers.Serializer):
             run_in_atomic_with_retry(_apply_reset)
             return attrs
 
-        except (DjangoUnicodeDecodeError, User.DoesNotExist, ValueError):
+        except (User.DoesNotExist, ValueError):
             raise serializers.ValidationError("Token is not Valid or Expired")
 
 
@@ -421,7 +420,7 @@ class GoogleLoginInputSerializer(serializers.Serializer):
 
 
 class ResendVerificationInputSerializer(serializers.Serializer):
-    email = serializers.CharField(allow_blank=True)
+    email = serializers.CharField(allow_blank=True, default="")
 
 
 class DeleteAccountInputSerializer(serializers.Serializer):

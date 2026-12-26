@@ -49,11 +49,12 @@ from .serializers import (
     SendPasswordResetEmailSerializer,
 )
 import logging
-from .utils import Util
+from .utils import Util, user_id_from_link
 from integrations.oauth.base import OAuthTransportError
 from integrations.registry import get_oauth
 from plans.throttling import SharedStructuredThrottleMixin
 from utils.db import run_in_atomic_with_retry
+from utils.requests import body_fields
 from .deletion import delete_account, ensure_no_active_subscription, reauthenticate
 from .tokens import (
     PasswordRejected,
@@ -62,9 +63,7 @@ from .tokens import (
     issue_token_pair_for_password,
     revoke_session_refresh_tokens,
 )
-from django.utils.http import urlsafe_base64_decode
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
-from django.utils.encoding import smart_str, DjangoUnicodeDecodeError
 from django.utils.translation import gettext_lazy as _
 
 logger = logging.getLogger(__name__)
@@ -285,7 +284,7 @@ class UserLogoutView(APIView):
     )
     def post(self, request):
         try:
-            revoke_session_refresh_tokens(request.user.id, request.data.get('refresh'))
+            revoke_session_refresh_tokens(request.user.id, body_fields(request).get('refresh'))
             return Response({'msg': 'Successfully logged out'}, status=status.HTTP_200_OK)
         except TokenError:
             return Response({'error': 'Invalid token'}, status=status.HTTP_400_BAD_REQUEST)
@@ -308,7 +307,7 @@ class GoogleLoginView(APIView):
     )
     def post(self, request, format=None):
         try:
-            token = request.data.get('token')
+            token = body_fields(request).get('token')
             if not token:
                 return Response({'error': 'Token is required'}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -381,8 +380,9 @@ class DeleteAccountView(SharedStructuredThrottleMixin, APIView):
     def post(self, request):
         user = request.user
         ensure_no_active_subscription(user)
-        password = request.data.get("password")
-        verified_hash = reauthenticate(user, password, request.data.get("google_id_token"))
+        fields = body_fields(request)
+        password = fields.get("password")
+        verified_hash = reauthenticate(user, password, fields.get("google_id_token"))
         if not delete_account(user, password, verified_hash):
             raise SimpleJWTAuthenticationFailed(_("User not found"), code="user_not_found")
         logger.info("Account %s deleted by its owner", user.pk)
@@ -404,8 +404,15 @@ class EmailVerificationView(APIView):
     )
     def get(self, request, uid, token, format=None):
         try:
-            id = smart_str(urlsafe_base64_decode(uid))
-            user = User.objects.get(id=id)
+            user_id = user_id_from_link(uid)
+        except ValueError:
+            return Response(
+                {'error': 'Token is not valid or expired'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            user = User.objects.get(id=user_id)
 
             if not PasswordResetTokenGenerator().check_token(user, token):
                 return Response(
@@ -457,11 +464,6 @@ class EmailVerificationView(APIView):
                 status=status.HTTP_200_OK
             )
             
-        except DjangoUnicodeDecodeError:
-            return Response(
-                {'error': 'Invalid token'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
         except User.DoesNotExist:
             return Response(
                 {'error': 'User not found'},
@@ -477,15 +479,17 @@ class ResendVerificationView(APIView):
         request=ResendVerificationInputSerializer,
         responses={
             200: MsgSerializer,
-            400: WrappedDetailErrorSerializer,
+            400: AccountBadRequestSerializer,
             401: WrappedDetailErrorSerializer,
             503: NonFieldErrorsSerializer,
         },
         description="200 has the same body whether or not an unverified account exists. "
-        "400: an unparseable body. 401: a rejected Authorization header.",
+        "400: an `email` that is not text, or an unparseable body. 401: a rejected Authorization header.",
     )
     def post(self, request, format=None):
-        email = request.data.get("email", "").strip().lower()
+        serializer = ResendVerificationInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data["email"].lower()
         success_msg = {
             'msg': 'If an unverified account exists for that email, a verification link has been sent.'
         }

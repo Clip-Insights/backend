@@ -21,6 +21,7 @@ from core.api_schema import (
 from integrations.registry import get_storage
 from plans.services import LimitExceeded, get_plan_for, lock_user_storage
 from utils.db import run_in_atomic_with_retry
+from utils.requests import body_fields
 from .models import File, Folder
 from .serializers import (
     FileDeleteResponseSerializer,
@@ -45,6 +46,7 @@ from .utils import storage_key_from_path as _storage_key_from_path
 
 logger = logging.getLogger(__name__)
 NIL_UUID = uuid.UUID(int=0)
+MAX_COUNT = 2**31 - 1
 UPLOAD_FAILED_MESSAGE = "Upload failed. Please try again."
 DELETE_FAILED_MESSAGE = "Failed to delete file. Please try again."
 
@@ -58,6 +60,14 @@ def _parse_uuid(value) -> uuid.UUID | None:
         return uuid.UUID(str(value))
     except (ValueError, AttributeError, TypeError):
         return None
+
+
+def _parse_count(value: str) -> int | None:
+    try:
+        count = int(value)
+    except ValueError:
+        return None
+    return count if 0 <= count <= MAX_COUNT else None
 
 
 def _cleanup_rejected_pdf(s3_key: str) -> None:
@@ -82,13 +92,19 @@ class FileAPIView(APIView):
     parser_classes = (MultiPartParser, FormParser, JSONParser)
     permission_classes = [IsAuthenticated]
 
-    @extend_schema(responses={200: FileListResponseSerializer, 401: DetailErrorSerializer})
+    @extend_schema(
+        parameters=[OpenApiParameter("number_of_files", int, description="Return only the newest files.")],
+        responses={200: FileListResponseSerializer, 400: ErrorMessageSerializer, 401: DetailErrorSerializer},
+    )
     def get(self, request):
         user_id = _user_id(request)
         number_of_files = request.query_params.get("number_of_files")
         files = File.objects.filter(user_id=user_id).order_by("-created_date")
         if number_of_files:
-            files = files[:int(number_of_files)]
+            count = _parse_count(number_of_files)
+            if count is None:
+                return Response({"error": "Invalid number_of_files"}, status=status.HTTP_400_BAD_REQUEST)
+            files = files[:count]
         return Response({"files": FileSerializer(files, many=True).data}, status=status.HTTP_200_OK)
 
     @extend_schema(
@@ -140,7 +156,12 @@ class FileAPIView(APIView):
                 count += 1
                 filename = f"{base_name} ({count}){extension}"
             return File.objects.create(
-                user_id=user_id, path=s3_url, name=filename, size=file.size, created_date=now()
+                user_id=user_id,
+                folder_id=NIL_UUID,
+                path=s3_url,
+                name=filename,
+                size=file.size,
+                created_date=now(),
             )
 
         try:
@@ -173,12 +194,16 @@ class FileAPIView(APIView):
     )
     def patch(self, request):
         user_id = _user_id(request)
-        file_id = request.data.get("file_id")
-        new_name = request.data.get("new_name")
-        folder_id = request.data.get("folder_id")
+        fields = body_fields(request)
+        file_id = fields.get("file_id")
+        new_name = fields.get("new_name")
+        folder_id = fields.get("folder_id")
 
         if not file_id:
             return Response({"error": "File ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+        file_id = _parse_uuid(file_id)
+        if file_id is None:
+            return Response({"error": "Invalid file ID"}, status=status.HTTP_400_BAD_REQUEST)
 
         file = File.objects.filter(id=file_id, user_id=user_id).first()
         if not file:
@@ -222,9 +247,13 @@ class FileAPIView(APIView):
     )
     def delete(self, request):
         user_id = _user_id(request)
-        file_id = request.data.get("file_id")
+        fields = body_fields(request)
+        file_id = fields.get("file_id")
         if not file_id:
             return Response({"error": "File ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+        file_id = _parse_uuid(file_id)
+        if file_id is None:
+            return Response({"error": "Invalid file ID"}, status=status.HTTP_400_BAD_REQUEST)
 
         file = File.objects.filter(id=file_id, user_id=user_id).first()
         if not file:
@@ -258,7 +287,7 @@ class FolderAPIView(APIView):
     )
     def post(self, request):
         user_id = _user_id(request)
-        data = request.data.copy()
+        data = body_fields(request).copy()
         data["user_id"] = user_id
 
         base_name = data.get("name")
@@ -288,10 +317,14 @@ class FolderAPIView(APIView):
     )
     def patch(self, request):
         user_id = _user_id(request)
-        folder_id = request.data.get("folder_id")
-        new_name = request.data.get("new_name")
+        fields = body_fields(request)
+        folder_id = fields.get("folder_id")
+        new_name = fields.get("new_name")
         if not folder_id or not new_name:
             return Response({"error": "folder_id and new_name are required"}, status=status.HTTP_400_BAD_REQUEST)
+        folder_id = _parse_uuid(folder_id)
+        if folder_id is None:
+            return Response({"error": "Invalid folder ID"}, status=status.HTTP_400_BAD_REQUEST)
 
         folder = Folder.objects.filter(user_id=user_id, id=folder_id).first()
         if not folder:
@@ -321,9 +354,13 @@ class FolderAPIView(APIView):
     )
     def delete(self, request):
         user_id = _user_id(request)
-        folder_id = request.data.get("folder_id")
+        fields = body_fields(request)
+        folder_id = fields.get("folder_id")
         if not folder_id:
             return Response({"error": "folder_id is required"}, status=status.HTTP_400_BAD_REQUEST)
+        folder_id = _parse_uuid(folder_id)
+        if folder_id is None:
+            return Response({"error": "Invalid folder ID"}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             folder = Folder.objects.get(id=folder_id, user_id=user_id)
@@ -441,11 +478,15 @@ class MoveFileAPIView(APIView):
     )
     def post(self, request):
         user_id = _user_id(request)
-        file_id = request.data.get("file_id")
-        new_folder_id = request.data.get("new_folder_id")
+        fields = body_fields(request)
+        file_id = fields.get("file_id")
+        new_folder_id = fields.get("new_folder_id")
 
         if not file_id or not new_folder_id:
             return Response({"error": "file_id and new_folder_id are required"}, status=status.HTTP_400_BAD_REQUEST)
+        file_id = _parse_uuid(file_id)
+        if file_id is None:
+            return Response({"error": "Invalid file ID"}, status=status.HTTP_400_BAD_REQUEST)
 
         file = File.objects.filter(user_id=user_id, id=file_id).first()
         if not file:
@@ -472,11 +513,18 @@ class FolderFilesAPIView(APIView):
 
     @extend_schema(
         parameters=[OpenApiParameter("folder_id", str, required=True)],
-        responses={200: FolderFilesResponseSerializer, 401: DetailErrorSerializer, 404: ErrorMessageSerializer},
+        responses={
+            200: FolderFilesResponseSerializer,
+            400: ErrorMessageSerializer,
+            401: DetailErrorSerializer,
+            404: ErrorMessageSerializer,
+        },
     )
     def get(self, request):
         user_id = _user_id(request)
-        folder_id = request.query_params.get("folder_id")
+        folder_id = _parse_uuid(request.query_params.get("folder_id"))
+        if folder_id is None:
+            return Response({"error": "Invalid folder ID"}, status=status.HTTP_400_BAD_REQUEST)
 
         folder = Folder.objects.filter(user_id=user_id, id=folder_id).first()
         if not folder:

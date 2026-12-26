@@ -404,7 +404,7 @@
       "FileUploadResponse": {
         "properties": {
           "file": {
-            "$ref": "#/components/schemas/UploadedFileResponse"
+            "$ref": "#/components/schemas/FileResponse"
           },
           "status": {
             "type": "string"
@@ -1101,12 +1101,10 @@
       "ResendVerificationInputRequest": {
         "properties": {
           "email": {
+            "default": "",
             "type": "string"
           }
         },
-        "required": [
-          "email"
-        ],
         "type": "object"
       },
       "ScreenshotCommitResponse": {
@@ -1837,42 +1835,6 @@
         "required": [
           "code",
           "detail"
-        ],
-        "type": "object"
-      },
-      "UploadedFileResponse": {
-        "description": "POST /api/files/files/ serializes the unrefreshed File(folder_id=0), rendering '0'\ninstead of the nil UUID until read back via GET.",
-        "properties": {
-          "created_date": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "folder_id": {
-            "type": "string"
-          },
-          "id": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "path": {
-            "type": "string"
-          },
-          "size": {
-            "format": "double",
-            "minimum": 0,
-            "type": "number"
-          }
-        },
-        "required": [
-          "created_date",
-          "folder_id",
-          "id",
-          "name",
-          "path",
-          "size"
         ],
         "type": "object"
       },
@@ -2698,7 +2660,7 @@
     },
     "/api/account/resend-verification/": {
       "post": {
-        "description": "200 has the same body whether or not an unverified account exists. 400: an unparseable body. 401: a rejected Authorization header.",
+        "description": "200 has the same body whether or not an unverified account exists. 400: an `email` that is not text, or an unparseable body. 401: a rejected Authorization header.",
         "operationId": "account_resend_verification_create",
         "requestBody": {
           "content": {
@@ -2717,8 +2679,7 @@
                 "$ref": "#/components/schemas/ResendVerificationInputRequest"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -2735,7 +2696,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/WrappedDetailError"
+                  "$ref": "#/components/schemas/AccountBadRequest"
                 }
               }
             },
@@ -3423,12 +3384,32 @@
       },
       "get": {
         "operationId": "files_files_retrieve",
+        "parameters": [
+          {
+            "description": "Return only the newest files.",
+            "in": "query",
+            "name": "number_of_files",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FileListResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
                 }
               }
             },
@@ -3590,6 +3571,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FolderFilesResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
                 }
               }
             },
@@ -4697,12 +4688,32 @@
       },
       "get": {
         "operationId": "userspace_files_retrieve",
+        "parameters": [
+          {
+            "description": "Return only the newest files.",
+            "in": "query",
+            "name": "number_of_files",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FileListResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
                 }
               }
             },
@@ -4864,6 +4875,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FolderFilesResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
                 }
               }
             },

@@ -91,25 +91,13 @@ class FileResponseSerializer(serializers.Serializer):
     folder_id = serializers.UUIDField()
 
 
-class UploadedFileResponseSerializer(serializers.Serializer):
-    """POST /api/files/files/ serializes the unrefreshed File(folder_id=0), rendering '0'
-    instead of the nil UUID until read back via GET."""
-
-    id = serializers.UUIDField()
-    name = serializers.CharField()
-    path = serializers.CharField()
-    created_date = serializers.DateTimeField()
-    size = serializers.FloatField(min_value=0)
-    folder_id = serializers.CharField()
-
-
 class FileListResponseSerializer(serializers.Serializer):
     files = FileResponseSerializer(many=True)
 
 
 class FileUploadResponseSerializer(serializers.Serializer):
     status = serializers.CharField()
-    file = UploadedFileResponseSerializer()
+    file = FileResponseSerializer()
 
 
 class FileUpdateResponseSerializer(serializers.Serializer):
