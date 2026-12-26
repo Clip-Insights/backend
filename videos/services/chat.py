@@ -85,16 +85,27 @@ def build_chat_stream(
     and *before* `CHAT_DONE_FRAME` is emitted, so usage is recorded before
     signalling success and an accounting failure never emits `[DONE]`.
     """
-    context = _retrieve_context(youtube_url, transcription, user_query)
-    if context is None and transcription:
-        context = transcription[:FALLBACK_CONTEXT_CHARS]
+    try:
+        context = _retrieve_context(youtube_url, transcription, user_query)
+        if context is None and transcription:
+            context = transcription[:FALLBACK_CONTEXT_CHARS]
 
-    messages = _history_messages(chat_history)
-    messages.append({"role": "user", "content": build_chat_user_message(context=context or "", query=user_query)})
+        messages = _history_messages(chat_history)
+        messages.append({"role": "user", "content": build_chat_user_message(context=context or "", query=user_query)})
 
-    release_connection()
-    for chunk in get_llm().chat_stream(messages, system=CHAT_SYSTEM_PROMPT):
-        yield f"data: {json.dumps(chunk)}\n\n"
+        release_connection()
+        for chunk in get_llm().chat_stream(messages, system=CHAT_SYSTEM_PROMPT):
+            yield f"data: {json.dumps(chunk)}\n\n"
+    except Exception as exc:
+        logger.error("Error during chat streaming: %s", exc)
+        yield CHAT_ERROR_FRAME
+        return
+
     if on_complete is not None:
-        on_complete()
+        try:
+            on_complete()
+        except Exception as exc:
+            logger.error("Error recording chat usage after stream: %s", exc)
+            yield CHAT_ACCOUNTING_ERROR_FRAME
+            return
     yield CHAT_DONE_FRAME

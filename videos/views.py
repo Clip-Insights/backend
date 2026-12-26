@@ -1,4 +1,5 @@
 import logging
+from functools import partial
 
 from django.http import JsonResponse, StreamingHttpResponse
 from drf_spectacular.utils import extend_schema
@@ -17,20 +18,12 @@ from videos.serializers import (
     SummaryResponseSerializer,
     TokenLimitResponseSerializer,
 )
-from videos.services.chat import (
-    CHAT_ACCOUNTING_ERROR_FRAME,
-    CHAT_ERROR_FRAME,
-    build_chat_stream,
-)
+from videos.services.chat import build_chat_stream
 from videos.services.summarize import SUMMARY_FAILED_MESSAGE, generate_summary
 
 logger = logging.getLogger(__name__)
 
 CHARS_PER_TOKEN = 3
-
-
-class _UsageAccountingError(Exception):
-    """Wraps a failure recording usage after the LLM stream completed."""
 
 
 class ChatView(APIView):
@@ -40,54 +33,19 @@ class ChatView(APIView):
         serializer = ChatInputSerializer(data=request.data)
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-        validated_data = serializer.validated_data
-
-        youtube_url = validated_data.get("youtube_url")
-        user_query = validated_data.get("query")
-        transcription = validated_data.get("transcription")
-        chat_history = validated_data.get("chat_history", [])
-
-        if not youtube_url or not user_query:
-            return Response(
-                {"youtube_url": ["This field is required."], "query": ["This field is required."]},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        plan = get_plan_for(request.user)
-        enforce_daily_limit(request.user, plan, UsageEvent.KIND_CHAT)
-
-        user_query = user_query[: plan.max_chat_query_chars]
-        transcript_budget_chars = plan.transcript_token_budget * CHARS_PER_TOKEN
-        if transcription:
-            transcription = transcription[:transcript_budget_chars]
-
+        data = serializer.validated_data
         user = request.user
+        plan = get_plan_for(user)
+        enforce_daily_limit(user, plan, UsageEvent.KIND_CHAT)
 
-        def generate_streaming_response():
-            def _record_completed_chat():
-                try:
-                    record_usage(user, UsageEvent.KIND_CHAT)
-                except Exception as exc:
-                    raise _UsageAccountingError("Failed to record chat usage") from exc
-
-            try:
-                yield from build_chat_stream(
-                    youtube_url,
-                    user_query,
-                    transcription,
-                    chat_history,
-                    on_complete=_record_completed_chat,
-                )
-            except _UsageAccountingError as exc:
-                logger.error("Error recording chat usage after stream: %s", exc.__cause__)
-                yield CHAT_ACCOUNTING_ERROR_FRAME
-            except Exception as e:
-                logger.error("Error during chat streaming: %s", e)
-                yield CHAT_ERROR_FRAME
-
-        return StreamingHttpResponse(
-            generate_streaming_response(), content_type="text/event-stream"
+        stream = build_chat_stream(
+            data["youtube_url"],
+            data["query"][: plan.max_chat_query_chars],
+            data.get("transcription", "")[: plan.transcript_token_budget * CHARS_PER_TOKEN],
+            data["chat_history"],
+            on_complete=partial(record_usage, user, UsageEvent.KIND_CHAT),
         )
+        return StreamingHttpResponse(stream, content_type="text/event-stream")
 
 
 class SummaryView(APIView):
