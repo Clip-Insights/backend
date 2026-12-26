@@ -36,7 +36,10 @@ import numbers by roughly 3-10x because startup CPU is throttled).
 
 ## Where the remaining latency lives
 
-Summary/chat time is now dominated by the LLM itself. Fireworks defaults
-(`LLM_MODEL` / `EMBEDDING_MODEL`) mean chat streams its first token after
-~1 embedding call + model time-to-first-token. Swap models via env for
-hackathons without code changes.
+Chat time to first text includes retrieval and the model's time to first token.
+A new transcript may need document embeddings as well as a query embedding.
+Under ASGI, Django reads the next provider chunk after the previous send
+returns. This keeps a slow reader from building an unbounded queue in the
+application. The summary endpoint returns one JSON response after generation.
+See [chat streaming checks](VALIDATION.md#chat-streaming) for the socket
+test and the Cloud Run deployment check.
