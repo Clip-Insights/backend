@@ -484,7 +484,7 @@ class ResendVerificationView(APIView):
             503: NonFieldErrorsSerializer,
         },
         description="200 has the same body whether or not an unverified account exists. "
-        "400: an `email` that is not text, or an unparseable body. 401: a rejected Authorization header.",
+        "400: a null `email` or an unparseable body. 401: a rejected Authorization header.",
     )
     def post(self, request, format=None):
         serializer = ResendVerificationInputSerializer(data=request.data)

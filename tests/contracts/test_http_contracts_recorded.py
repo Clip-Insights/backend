@@ -369,13 +369,13 @@ class AccountRecordedTests(RecordedCase):
         self.assertFalse(User.objects.get(pk=USER_ID).is_verified)
         return response
 
-    @records("verification_resend", "success", "null")
+    @records("verification_resend", "success", "null", "variants.missing_email")
     def test_resend_verification(self, sample, route):
         make_user(active=False)
         sender = Mock()
         with patch("account.utils.get_email", return_value=sender):
             response = self.send(APIClient(), sample, route)
-        self.assertEqual(sender.send.call_count, int(bool(sample["request"]["email"])))
+        self.assertEqual(sender.send.call_count, int(bool(sample["request"].get("email"))))
         return response
 
     @records("verification_resend", "error.email_not_sent")
@@ -616,7 +616,7 @@ class LibraryToolsRecordedTests(RecordedCase):
                             folder_id=folder_id)
         return self.authed(user)
 
-    @records("folder_files", "success", "null", "error.not_found", "error.invalid_folder_id")
+    @records("folder_files", "success", "null", "error.not_found", "error.invalid_folder_id", "error.missing_folder_id")
     def test_folder_files(self, sample, route):
         return self.query(self.library(), sample, route)
 

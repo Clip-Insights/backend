@@ -1633,6 +1633,18 @@
           ],
           "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
         }
+      },
+      "variants": {
+        "missing_email": {
+          "status": 200,
+          "request": {},
+          "body": {
+            "msg": "If an unverified account exists for that email, a verification link has been sent."
+          },
+          "semantics": [
+            "A missing `email` is treated like an empty one."
+          ]
+        }
       }
     },
     {

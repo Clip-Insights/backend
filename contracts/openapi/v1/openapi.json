@@ -2660,7 +2660,7 @@
     },
     "/api/account/resend-verification/": {
       "post": {
-        "description": "200 has the same body whether or not an unverified account exists. 400: an `email` that is not text, or an unparseable body. 401: a rejected Authorization header.",
+        "description": "200 has the same body whether or not an unverified account exists. 400: a null `email` or an unparseable body. 401: a rejected Authorization header.",
         "operationId": "account_resend_verification_create",
         "requestBody": {
           "content": {

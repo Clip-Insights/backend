@@ -79,7 +79,19 @@
             "error": "Invalid folder ID"
           },
           "semantics": [
-            "`folder_id` is missing or is not a UUID."
+            "`folder_id` is not a UUID."
+          ]
+        },
+        "missing_folder_id": {
+          "status": 400,
+          "request": {
+            "query": {}
+          },
+          "body": {
+            "error": "Invalid folder ID"
+          },
+          "semantics": [
+            "`folder_id` is required."
           ]
         }
       },

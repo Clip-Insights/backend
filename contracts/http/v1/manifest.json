@@ -3,8 +3,8 @@
   "version": "v1",
   "fixtures": {
     "account.json": {
-      "bytes": 50481,
-      "sha256": "6a23242d4f5e2d2c0cdc637b92d795ffdee4ff0a56656c59c8e5df3c7547dc71",
+      "bytes": 50833,
+      "sha256": "93be65348c2cf5eceea7adedf7333d2edc306d8b3d9a7c4a47405b3bab0e1833",
       "description": "Sign-up, verification, tokens, passwords, Google sign-in, profile edits and account deletion.",
       "operations": [
         "signup",
@@ -64,8 +64,8 @@
       ]
     },
     "library_tools.json": {
-      "bytes": 21199,
-      "sha256": "076d89a8507252e4661d97ebd9550ffa8c06ecde06a1824630c30656c38222da",
+      "bytes": 21462,
+      "sha256": "303b66bf10cd4349bf8461903992f50e5f5ce7b89431b37ab568c80cd9ef4025",
       "description": "Folder contents, moving and searching files, and storage use.",
       "operations": [
         "folder_files",

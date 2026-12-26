@@ -230,7 +230,7 @@ def test_recorded_bodies_validate_against_the_schema(schema):
             errors = [error.message for error in validator.iter_errors(body)]
             assert errors == [], f"{operation['id']} {label} ({status}): {errors}"
             checked += 1
-    assert checked >= 267, f"only {checked} recorded bodies were checked"
+    assert checked >= 269, f"only {checked} recorded bodies were checked"
 
 
 def test_every_invalid_type_sample_is_rejected(schema):
