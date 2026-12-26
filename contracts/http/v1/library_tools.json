@@ -67,6 +67,32 @@
           "semantics": [
             "Default DRF body; no `errors` wrapper."
           ]
+        },
+        "invalid_folder_id": {
+          "status": 400,
+          "request": {
+            "query": {
+              "folder_id": "nope"
+            }
+          },
+          "body": {
+            "error": "Invalid folder ID"
+          },
+          "semantics": [
+            "`folder_id` is not a UUID."
+          ]
+        },
+        "missing_folder_id": {
+          "status": 400,
+          "request": {
+            "query": {}
+          },
+          "body": {
+            "error": "Invalid folder ID"
+          },
+          "semantics": [
+            "`folder_id` is required."
+          ]
         }
       },
       "null": {
@@ -268,6 +294,19 @@
           },
           "semantics": [
             "Default DRF body; no `errors` wrapper."
+          ]
+        },
+        "invalid_file_id": {
+          "status": 400,
+          "request": {
+            "file_id": "nope",
+            "new_folder_id": "00000000-0000-4000-8000-0000000000f1"
+          },
+          "body": {
+            "error": "Invalid file ID"
+          },
+          "semantics": [
+            "`file_id` is not a UUID."
           ]
         }
       },

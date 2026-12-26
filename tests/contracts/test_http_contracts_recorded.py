@@ -227,6 +227,9 @@ class AccountRecordedTests(RecordedCase):
     @records(
         "password_reset_confirm",
         "error.expired_or_used_token",
+        "error.truncated_uid",
+        "error.uid_not_a_uuid",
+        "error.unknown_user",
         "error.missing_password",
         "error.weak_password",
         "null",
@@ -314,7 +317,7 @@ class AccountRecordedTests(RecordedCase):
         self.assertEqual(APIClient().post("/api/account/refresh-token/", body, format="json").status_code, 200)
         return response
 
-    @records("logout", "error.invalid_token", "null")
+    @records("logout", "error.invalid_token", "error.body_not_an_object", "null")
     def test_logout_refuses_a_bad_token(self, sample, route):
         return self.send(self.signed_in(), sample, route)
 
@@ -333,7 +336,7 @@ class AccountRecordedTests(RecordedCase):
         self.assertFalse(User.objects.get(email=EMAIL).has_usable_password())
         return response
 
-    @records("google_login", "error.rejected_token", "null")
+    @records("google_login", "error.rejected_token", "error.body_not_an_object", "null")
     def test_google_login_refuses_a_bad_token(self, sample, route):
         return self.google("account.views.get_oauth", sample, route, APIClient(), side_effect=ValueError("wrong audience"))
 
@@ -352,20 +355,27 @@ class AccountRecordedTests(RecordedCase):
     def test_email_already_verified(self, sample, route):
         return APIClient().get(self.link(route, make_user()))
 
-    @records("email_verify", "error.expired_or_used_token", "error.undecodable_uid", "error.unknown_user")
+    @records(
+        "email_verify",
+        "error.expired_or_used_token",
+        "error.undecodable_uid",
+        "error.truncated_uid",
+        "error.uid_not_a_uuid",
+        "error.unknown_user",
+    )
     def test_email_verification_refusals(self, sample, route):
         make_user(active=False)
         response = APIClient().get(route)
         self.assertFalse(User.objects.get(pk=USER_ID).is_verified)
         return response
 
-    @records("verification_resend", "success", "null")
+    @records("verification_resend", "success", "null", "variants.missing_email")
     def test_resend_verification(self, sample, route):
         make_user(active=False)
         sender = Mock()
         with patch("account.utils.get_email", return_value=sender):
             response = self.send(APIClient(), sample, route)
-        self.assertEqual(sender.send.call_count, int(bool(sample["request"]["email"])))
+        self.assertEqual(sender.send.call_count, int(bool(sample["request"].get("email"))))
         return response
 
     @records("verification_resend", "error.email_not_sent")
@@ -373,6 +383,10 @@ class AccountRecordedTests(RecordedCase):
         make_user(active=False)
         with patch("account.utils.get_email", return_value=Mock(send=Mock(side_effect=OSError("smtp down")))):
             return self.send(APIClient(), sample, route)
+
+    @records("verification_resend", "error.null_email")
+    def test_resend_verification_refuses_a_null_email(self, sample, route):
+        return self.send(APIClient(), sample, route)
 
     def test_resend_verification_does_not_reveal_which_accounts_exist(self):
         make_user()
@@ -386,7 +400,7 @@ class AccountRecordedTests(RecordedCase):
         self.assertFalse(User.objects.filter(pk=USER_ID).exists())
         return response
 
-    @records("account_delete", "error.wrong_password", "null")
+    @records("account_delete", "error.wrong_password", "error.body_not_an_object", "null")
     def test_refused_deletion_keeps_the_account(self, sample, route):
         response = self.send(self.signed_in(), sample, route)
         self.assertTrue(User.objects.filter(pk=USER_ID).exists())
@@ -602,7 +616,7 @@ class LibraryToolsRecordedTests(RecordedCase):
                             folder_id=folder_id)
         return self.authed(user)
 
-    @records("folder_files", "success", "null", "error.not_found")
+    @records("folder_files", "success", "null", "error.not_found", "error.invalid_folder_id", "error.missing_folder_id")
     def test_folder_files(self, sample, route):
         return self.query(self.library(), sample, route)
 
@@ -618,7 +632,15 @@ class LibraryToolsRecordedTests(RecordedCase):
     def test_storage_use_of_an_empty_library(self, sample, route):
         return self.query(self.signed_in(), sample, route)
 
-    @records("file_move", "success", "error.unknown_file", "error.unknown_folder", "error.invalid_folder_id", "null")
+    @records(
+        "file_move",
+        "success",
+        "error.unknown_file",
+        "error.invalid_file_id",
+        "error.unknown_folder",
+        "error.invalid_folder_id",
+        "null",
+    )
     def test_move(self, sample, route):
         client = self.library()
         file_id = OPS["file_move"]["success"]["request"]["file_id"]

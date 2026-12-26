@@ -838,6 +838,23 @@ class FilesContractTests(ContractCase):
             op["error"]["not_found"],
         )
 
+    def test_a_malformed_id_or_count_is_refused_on_both_routes(self):
+        for op, case in (
+            (self.files_op, "invalid_number_of_files"),
+            (self.files_update_op, "invalid_file_id"),
+            (self.files_delete_op, "invalid_file_id"),
+            (self.folders_update_op, "invalid_folder_id"),
+            (self.folders_delete_op, "invalid_folder_id"),
+        ):
+            sample = op["error"][case]
+            for route in (op["routes"]["canonical"], *op["routes"]["legacy_aliases"]):
+                with self.subTest(operation=op["id"], route=route):
+                    if op["method"] == "GET":
+                        response = self.client.get(route, sample["request"]["query"])
+                    else:
+                        response = getattr(self.client, op["method"].lower())(route, sample["request"], format="json")
+                    self.assertSample(response, sample)
+
     def test_folders_create_update_delete_on_canonical_and_legacy_routes(self):
         create_op = self.folders_create_op
         for route in (create_op["routes"]["canonical"], *create_op["routes"]["legacy_aliases"]):

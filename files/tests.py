@@ -117,6 +117,41 @@ class FolderListTests(APITestCase):
         self.assertEqual(response.json()["size"], 0)
 
 
+class UnexpectedInputTests(APITestCase):
+    def setUp(self):
+        self.user = make_user()
+        self.client.force_authenticate(user=self.user)
+
+    def test_number_of_files_limits_the_newest_files(self):
+        for i in range(3):
+            File.objects.create(user_id=self.user.id, path=f"p/{i}", name=f"{i}.pdf", size=1)
+
+        for value, expected in (("2", ["2.pdf", "1.pdf"]), ("0", []), ("", ["2.pdf", "1.pdf", "0.pdf"])):
+            with self.subTest(number_of_files=value):
+                response = self.client.get(reverse("files"), {"number_of_files": value})
+                self.assertEqual(response.status_code, status.HTTP_200_OK)
+                self.assertEqual([f["name"] for f in response.json()["files"]], expected)
+
+    def test_a_count_the_database_cannot_use_is_refused(self):
+        for value in ("abc", "1.5", "-1", str(10**30), "9" * 5000):
+            with self.subTest(number_of_files=value[:20]):
+                response = self.client.get(reverse("files"), {"number_of_files": value})
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_a_json_body_that_is_not_an_object_is_refused(self):
+        for method, route in (
+            ("patch", "/api/files/files/"),
+            ("delete", "/api/files/files/"),
+            ("post", "/api/files/folders/"),
+            ("patch", "/api/files/folders/"),
+            ("delete", "/api/files/folders/"),
+            ("post", "/api/files/move-file/"),
+        ):
+            with self.subTest(method=method, route=route):
+                response = getattr(self.client, method)(route, [1], format="json")
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+
 class StorageErrorSanitizationTests(APITestCase):
     def setUp(self):
         self.user = make_user("sanitize@test.com")

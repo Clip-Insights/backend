@@ -721,6 +721,57 @@
           "semantics": [
             "Weak passwords are rejected under `errors.password`; the password stays unchanged and the token stays usable."
           ]
+        },
+        "truncated_uid": {
+          "status": 400,
+          "request": {
+            "password": "synthetic-password-2"
+          },
+          "route": "/api/account/reset-password/MDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwM/synthetic-token/",
+          "body": {
+            "errors": {
+              "non_field_errors": [
+                "Token is not Valid or Expired"
+              ]
+            }
+          },
+          "semantics": [
+            "Part of the link is missing, so `uid` is not valid base64. Every damaged link gets the answer of an expired link."
+          ]
+        },
+        "uid_not_a_uuid": {
+          "status": 400,
+          "request": {
+            "password": "synthetic-password-2"
+          },
+          "route": "/api/account/reset-password/NDI/synthetic-token/",
+          "body": {
+            "errors": {
+              "non_field_errors": [
+                "Token is not Valid or Expired"
+              ]
+            }
+          },
+          "semantics": [
+            "`uid` decodes to text that is not a user id."
+          ]
+        },
+        "unknown_user": {
+          "status": 400,
+          "request": {
+            "password": "synthetic-password-2"
+          },
+          "route": "/api/account/reset-password/MDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGI5/synthetic-token/",
+          "body": {
+            "errors": {
+              "non_field_errors": [
+                "Token is not Valid or Expired"
+              ]
+            }
+          },
+          "semantics": [
+            "The account was deleted. The answer does not say so."
+          ]
         }
       },
       "null": {
@@ -1110,6 +1161,18 @@
           "semantics": [
             "Default DRF body; no `errors` wrapper."
           ]
+        },
+        "body_not_an_object": {
+          "status": 400,
+          "request": [
+            1
+          ],
+          "body": {
+            "error": "Invalid token"
+          },
+          "semantics": [
+            "A JSON body that is not an object has no `refresh`."
+          ]
         }
       },
       "null": {
@@ -1213,6 +1276,18 @@
           },
           "semantics": [
             "Temporary; the client may retry."
+          ]
+        },
+        "body_not_an_object": {
+          "status": 400,
+          "request": [
+            1
+          ],
+          "body": {
+            "error": "Token is required"
+          },
+          "semantics": [
+            "A JSON body that is not an object has no `token`."
           ]
         }
       },
@@ -1338,10 +1413,10 @@
           "status": 400,
           "route": "/api/account/verify-email/__4/synthetic-token/",
           "body": {
-            "error": "Invalid token"
+            "error": "Token is not valid or expired"
           },
           "semantics": [
-            "`uid` is not text."
+            "`uid` is not text. Every damaged link gets the answer of an expired link."
           ]
         },
         "unknown_user": {
@@ -1352,6 +1427,26 @@
           },
           "semantics": [
             "The account was deleted."
+          ]
+        },
+        "truncated_uid": {
+          "status": 400,
+          "route": "/api/account/verify-email/MDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwM/synthetic-token/",
+          "body": {
+            "error": "Token is not valid or expired"
+          },
+          "semantics": [
+            "Part of the link is missing, so `uid` is not valid base64."
+          ]
+        },
+        "uid_not_a_uuid": {
+          "status": 400,
+          "route": "/api/account/verify-email/NDI/synthetic-token/",
+          "body": {
+            "error": "Token is not valid or expired"
+          },
+          "semantics": [
+            "`uid` decodes to text that is not a user id."
           ]
         }
       },
@@ -1471,6 +1566,22 @@
           "semantics": [
             "Only an unverified account can get this answer."
           ]
+        },
+        "null_email": {
+          "status": 400,
+          "request": {
+            "email": null
+          },
+          "body": {
+            "errors": {
+              "email": [
+                "This field may not be null."
+              ]
+            }
+          },
+          "semantics": [
+            "`email` cannot be null. An empty `email` still gets the success body."
+          ]
         }
       },
       "null": {
@@ -1521,6 +1632,18 @@
             }
           ],
           "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      },
+      "variants": {
+        "missing_email": {
+          "status": 200,
+          "request": {},
+          "body": {
+            "msg": "If an unverified account exists for that email, a verification link has been sent."
+          },
+          "semantics": [
+            "A missing `email` is treated like an empty one."
+          ]
         }
       }
     },
@@ -1637,6 +1760,20 @@
           },
           "semantics": [
             "Default DRF body; no `errors` wrapper."
+          ]
+        },
+        "body_not_an_object": {
+          "status": 400,
+          "request": [
+            1
+          ],
+          "body": {
+            "code": "account_deletion_refused",
+            "reason": "credentials_required",
+            "message": "Enter your password to delete your account."
+          },
+          "semantics": [
+            "A JSON body that is not an object has no credentials."
           ]
         }
       },

@@ -1,8 +1,14 @@
 import os
+import uuid
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
-from django.utils.http import urlsafe_base64_encode
-from django.utils.encoding import force_bytes
+from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
+from django.utils.encoding import force_bytes, smart_str
 from integrations.registry import get_email
+
+
+def user_id_from_link(uid: str) -> uuid.UUID:
+    """Decode the `uid` of an emailed link. Raises ValueError when the link is damaged."""
+    return uuid.UUID(smart_str(urlsafe_base64_decode(uid)))
 
 
 class Util:
