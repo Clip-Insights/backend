@@ -90,6 +90,24 @@ class AccountTests(APITestCase):
         self.assertIn("Dear verify.me,", str(sent))
         self.assertIn("/verify-email/", str(sent))
 
+    @override_settings(ENVIRONMENT="production")
+    def test_emailed_links_open_the_web_app_however_the_domain_is_written(self):
+        for number, domain in enumerate((
+            "app.example.com", "app.example.com/", "https://app.example.com", "https://app.example.com/",
+        )):
+            with (
+                self.subTest(domain=domain),
+                patch.dict("os.environ", {"EMAIL_URL_DOMAIN": domain}),
+                patch("account.utils.get_email") as get_email,
+            ):
+                self.client.post(self.register_url, {
+                    "email": f"link{number}@example.com", "password": "newpassword123",
+                })
+                self.client.post(self.reset_password_url, {"email": "test@example.com"})
+                signup, reset = (call.kwargs["body"] for call in get_email.return_value.send.call_args_list)
+                self.assertRegex(signup, r"(?m)^https://app\.example\.com/verify-email/[^/\s]+/[^/\s]+$")
+                self.assertRegex(reset, r"(?m)^https://app\.example\.com/reset-password/[^/\s]+/[^/\s]+$")
+
     def test_user_login(self):
         data = {"email": "test@example.com", "password": "testpassword123"}
         response = self.client.post(self.login_url, data)
