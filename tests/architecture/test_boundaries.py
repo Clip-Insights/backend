@@ -36,6 +36,7 @@ FRAMEWORK_DEPENDENCIES = frozenset({
     "psycopg",
     "python-dotenv",
     "uvicorn",
+    "whitenoise",
 })
 
 VENDOR_DEPENDENCIES: dict[str, tuple[str, ...]] = {

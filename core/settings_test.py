@@ -33,5 +33,7 @@ from integrations import registry  # noqa: E402
 
 registry._PROVIDERS["oauth"]["unconfigured"] = "core.doubles.UnconfiguredOAuth"
 
+# Tests run without collectstatic. This looks files up on demand instead of scanning STATIC_ROOT.
+WHITENOISE_AUTOREFRESH = True
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
