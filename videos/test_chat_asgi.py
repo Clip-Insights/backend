@@ -7,6 +7,7 @@ from contextlib import ExitStack, contextmanager
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
+from time import monotonic, sleep
 from unittest.mock import patch
 
 import uvicorn
@@ -102,6 +103,17 @@ class ChatASGITests(TransactionTestCase):
         finally:
             client.close()
 
+    def assert_only_the_test_thread_holds_a_connection(self):
+        # pool_size also counts connections that are still opening, so wait for it to settle.
+        deadline = monotonic() + 10
+        while True:
+            stats = connection.pool.get_stats()
+            in_use = stats["pool_size"] - stats["pool_available"]
+            if in_use == 1 or monotonic() > deadline:
+                break
+            sleep(0.05)
+        self.assertEqual(in_use, 1)
+
     def test_concurrent_chats_stream_before_provider_finishes(self):
         finish = Event()
 
@@ -124,8 +136,7 @@ class ChatASGITests(TransactionTestCase):
                 self.assertEqual(response.read(len(FIRST)), FIRST)
 
             self.assertEqual(self.usage.count(), 0)
-            stats = connection.pool.get_stats()
-            self.assertEqual(stats["pool_size"] - stats["pool_available"], 1)  # test thread
+            self.assert_only_the_test_thread_holds_a_connection()
             health = HTTPConnection("127.0.0.1", port, timeout=5)
             self.addCleanup(health.close)
             health.request("GET", "/health/")
@@ -202,10 +213,6 @@ class ChatASGITests(TransactionTestCase):
         def truncated(handler):
             handler.token("Hi")
 
-        def limited(handler):
-            handler.token("Hi", "length")
-            handler.wfile.write(b"data: [DONE]\n\n")
-
         def failed(handler):
             handler.wfile.write(b'data: {"error":{"message":"failed"}}\n\n')
 
@@ -215,7 +222,7 @@ class ChatASGITests(TransactionTestCase):
 
         with serve() as port:
             for route in CHAT_ROUTES:
-                for reply, expected in [(truncated, FIRST + ERROR), (limited, FIRST + ERROR), (failed, ERROR)]:
+                for reply, expected in [(truncated, FIRST + ERROR), (failed, ERROR)]:
                     self.provider.reply = reply
                     with self.post(port, route) as response:
                         self.assertEqual(response.status, 200)
@@ -227,6 +234,19 @@ class ChatASGITests(TransactionTestCase):
                     record.assert_called_once_with(self.user, UsageEvent.KIND_CHAT)
         self.assertEqual(self.usage.count(), 0)
 
+    def test_answer_that_reaches_the_output_limit_completes_and_is_charged(self):
+        def limited(handler):
+            handler.token("Hi", "length")
+            handler.token("")  # a later chunk without a reason must not undo the finish
+            handler.wfile.write(b"data: [DONE]\n\n")
+
+        self.provider.reply = limited
+        with serve() as port:
+            for charged, route in enumerate(CHAT_ROUTES, start=1):
+                with self.post(port, route) as response:
+                    self.assertEqual(response.read(), FIRST + DONE_MARKER)
+                self.assertEqual(self.usage.count(), charged)
+
     def test_gemini_completion_and_premature_eof(self):
         def reply(handler):
             handler.gemini_token("Hi")
@@ -234,10 +254,10 @@ class ChatASGITests(TransactionTestCase):
 
         self.provider.reply = reply
         with patch.dict(os.environ, LLM_PROVIDER="gemini"), serve() as port:
-            for finish, terminal in [(None, ERROR), ("MAX_TOKENS", ERROR), ("STOP", DONE_MARKER)]:
+            for finish, terminal, charged in [(None, ERROR, 0), ("MAX_TOKENS", DONE_MARKER, 1), ("STOP", DONE_MARKER, 2)]:
                 with self.post(port) as response:
                     self.assertEqual(response.read(), FIRST + LAST + terminal)
-                self.assertEqual(self.usage.count(), int(finish == "STOP"))
+                self.assertEqual(self.usage.count(), charged)
 
     def test_drf_rejects_before_opening_provider(self):
         class DenyChat(UserRateThrottle):

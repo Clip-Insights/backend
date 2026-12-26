@@ -36,14 +36,6 @@ def _text_of(message) -> str:
     return "".join(parts)
 
 
-def _chat_tokens(chunk):
-    text = _text_of(chunk)
-    if text:
-        yield text
-    if chunk.response_metadata.get("finish_reason") == "MAX_TOKENS":
-        raise RuntimeError("Gemini reached the output limit")
-
-
 class GeminiLLM:
     def __init__(self):
         self._key_manager = APIKeyManager(load_api_keys("LLM_API_KEYS"))
@@ -81,13 +73,16 @@ class GeminiLLM:
     def chat_stream(self, messages: list[dict], *, system: str | None = None, temperature: float | None = None):
         client = self._client(streaming=True, temperature=temperature)
         for chunk in client.stream(self._chat_messages(messages, system)):
-            yield from _chat_tokens(chunk)
+            text = _text_of(chunk)
+            if text:
+                yield text
 
     async def achat_stream(self, messages: list[dict], *, system: str | None = None, temperature: float | None = None):
         client = await asyncio.to_thread(self._client, streaming=True, temperature=temperature)
         async with aclosing(client):
             async for chunk in client.astream(self._chat_messages(messages, system)):
-                for text in _chat_tokens(chunk):
+                text = _text_of(chunk)
+                if text:
                     yield text
 
     def structured(self, prompt: str, response_model: type[T], *, temperature: float | None = None) -> T:

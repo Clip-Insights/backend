@@ -69,9 +69,9 @@ class FireworksLLM:
                 choice = chunk.choices[0]
                 if choice.delta.content:
                     yield choice.delta.content
-                finished = choice.finish_reason == "stop"
+                finished = finished or choice.finish_reason is not None
         if not finished:
-            raise RuntimeError("Fireworks stream ended without a stop signal")
+            raise RuntimeError("Fireworks stream ended without a finish reason")
 
     def _async_chat_client(self):
         # The SDK loads its chat resources lazily. Resolve them off the event loop.
@@ -89,9 +89,9 @@ class FireworksLLM:
                 choice = chunk.choices[0]
                 if choice.delta.content:
                     yield choice.delta.content
-                finished = choice.finish_reason == "stop"
+                finished = finished or choice.finish_reason is not None
         if not finished:
-            raise RuntimeError("Fireworks stream ended without a stop signal")
+            raise RuntimeError("Fireworks stream ended without a finish reason")
 
     def structured(
         self, prompt: str, response_model: type[T], *, temperature: float | None = None
