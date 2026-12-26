@@ -97,9 +97,11 @@ A test that fails and passes on the same SHA is treated as a defect, not as nois
 ## Dependency and GitHub Actions updates
 
 - Dependencies are locked in `uv.lock`, and tools are pinned in `.python-version` and `.tool-versions`. Actions in `.github/workflows/` are pinned to full commit SHAs with the version in a comment.
+- `uv.lock` is the pin. It fixes the exact version and hash of every package, direct and transitive, and the image installs it with `uv sync --frozen`. The ranges in `pyproject.toml` only state the oldest version the code supports, so do not turn them into `==`: that would pin the direct packages twice and the transitive ones not at all.
+- List every package the code imports in `pyproject.toml`, even when another package already brings it in. `botocore` is the exception: it is part of `boto3`, which pins its release series.
 - Update them only in reviewed PRs that pass `./scripts/verify`. Change one ecosystem per PR (Python packages, toolchain pins, or Actions), and rerun `./scripts/bootstrap` locally so the test image matches the new lock.
 - Every commit and every verify run keeps the static checks mandatory: `detect-private-key`, `check-merge-conflict` and `check-added-large-files` (1 MB).
-- External advisory feeds run separately in the scheduled `dependency-advisories` job ([scheduled.yml](../.github/workflows/scheduled.yml)). Its owner triages each advisory into an update PR, a recorded exception or a dismissal with a reason. An advisory never blocks unrelated pull requests, and `backend-verify` stays a repeatable check on the source alone.
+- External advisory feeds run separately in the scheduled `dependency-advisories` job ([scheduled.yml](../.github/workflows/scheduled.yml)). Its owner triages each advisory into an update PR, a recorded exception or a dismissal with a reason. On a pull request, `dependency-review` ([pr-checks.yml](../.github/workflows/pr-checks.yml)) reports only advisories in versions that the pull request itself adds. An advisory never blocks unrelated pull requests, and `backend-verify` stays a repeatable check on the source alone.
 - A new toolchain pin needs a matching change to `scripts/toolchain`, the workflow and these runbooks in the same PR.
 
 ## Escaped incidents

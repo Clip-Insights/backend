@@ -22,10 +22,14 @@ dependencies = [
     "openai>=1.0.0",
     "resend>=2.32.2",
     "drf-spectacular>=0.30.0",
+    "whitenoise>=6.12.0",
+    "langchain-core>=1.9.4",
+    "pydantic>=2.12.5",
 ]
 
 [dependency-groups]
 dev = [
+    "coverage>=7.18.0",
     "mypy==2.5.0",
     "openapi-schema-validator==0.9.0",
     "pytest>=9.1.1",
@@ -42,6 +46,27 @@ DJANGO_SETTINGS_MODULE = "core.settings_test"
 python_files = ["tests.py", "test_*.py", "*_test.py"]
 norecursedirs = ["scripts", ".venv", "node_modules"]
 addopts = "-q"
+
+# Measured by ./scripts/verify over the whole suite. fail_under sits just below
+# the measured total: raise it when coverage grows, never lower it to pass.
+[tool.coverage.run]
+source = ["."]
+omit = [
+    "*/migrations/*",
+    "tests/*",
+    "*/tests.py",
+    "*/test_*.py",
+    "*/*_test.py",
+    "conftest.py",
+    "core/settings_test.py",
+    "scripts/*",
+]
+
+[tool.coverage.report]
+include_namespace_packages = true
+skip_covered = true
+precision = 1
+fail_under = 85
 
 [tool.mypy]
 python_version = "3.13"

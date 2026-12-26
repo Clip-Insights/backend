@@ -11,13 +11,19 @@ def user_id_from_link(uid: str) -> uuid.UUID:
     return uuid.UUID(smart_str(urlsafe_base64_decode(uid)))
 
 
+def web_app_link(path: str) -> str:
+    domain = os.getenv("EMAIL_URL_DOMAIN", "http://localhost:3000/")
+    if "://" not in domain:
+        domain = f"https://{domain}"
+    return f"{domain.rstrip('/')}/{path}"
+
+
 class Util:
     @staticmethod
     def verification_email_data(user):
         uid = urlsafe_base64_encode(force_bytes(str(user.id)))
         token = PasswordResetTokenGenerator().make_token(user)
-        domain = os.getenv("EMAIL_URL_DOMAIN", "http://localhost:3000/")
-        link = domain + "verify-email/" + uid + "/" + token
+        link = web_app_link(f"verify-email/{uid}/{token}")
         return {
             "subject": "Verify Your Email Address",
             "link": link,

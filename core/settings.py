@@ -5,7 +5,6 @@ from dotenv import load_dotenv
 from datetime import timedelta
 from django.core.exceptions import ImproperlyConfigured
 from utils.logger import TracebackFormatter
-from datetime import datetime
 
 if "pytest" in sys.modules:
     from core import isolation
@@ -85,6 +84,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -211,6 +211,12 @@ USE_TZ = True
 
 STATIC_ROOT = BASE_DIR / "static/"
 STATIC_URL = "/static/"
+# collectstatic adds a content hash to each file name. WhiteNoise caches those
+# names forever and every other name for 60 seconds.
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
+}
 
 MEDIA_ROOT = BASE_DIR / "media/"
 MEDIA_URL = "/media/"
@@ -275,10 +281,6 @@ DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", EMAIL_HOST_USER)
 EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", 15))
 PASSWORD_RESET_TIMEOUT = 60 * 60
 
-LOG_DIR = os.path.join(BASE_DIR, "logs")
-os.makedirs(LOG_DIR, exist_ok=True)
-
-LOG_FILE = os.path.join(LOG_DIR, f"{datetime.now().strftime('%Y-%m-%d')}.log")
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
@@ -291,15 +293,6 @@ LOGGING = {
         },
     },
     "handlers": {
-        "file": {
-            "level": "INFO",
-            "class": "logging.handlers.RotatingFileHandler",
-            "filename": LOG_FILE,
-            "maxBytes": 50 * 1024 * 1024,
-            "backupCount": 10,
-            "formatter": "detailed",
-            "encoding": "utf-8",
-        },
         "console": {
             "level": "INFO",
             "class": "logging.StreamHandler",
@@ -307,24 +300,22 @@ LOGGING = {
         },
     },
     "root": {
-        "handlers": ["file", "console"],
+        "handlers": ["console"],
         "level": "INFO",
     },
     "loggers": {
         "django": {
-            "handlers": ["file", "console"],
+            "handlers": ["console"],
             "level": "INFO",
             "propagate": False,
         },
         "django.request": {
-            "handlers": ["file", "console"],
+            "handlers": ["console"],
             "level": "ERROR",
             "propagate": False,
         },
     },
 }
-
-AUTH_USER_MODEL = "account.User"
 
 GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID")
 GOOGLE_EXTENSION_CLIENT_ID = os.environ.get("GOOGLE_EXTENSION_CLIENT_ID")
