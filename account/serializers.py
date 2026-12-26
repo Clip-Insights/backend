@@ -1,6 +1,5 @@
 import logging
-import os
-from .utils import Util, user_id_from_link
+from .utils import Util, user_id_from_link, web_app_link
 from .models import User
 from drf_spectacular.utils import PolymorphicProxySerializer
 from rest_framework import serializers, status
@@ -197,8 +196,7 @@ class SendPasswordResetEmailSerializer(serializers.Serializer):
             user = User.objects.get(email=email)
             uid = urlsafe_base64_encode(force_bytes(str(user.id)))
             token = PasswordResetTokenGenerator().make_token(user)
-            domain = os.getenv('EMAIL_URL_DOMAIN', 'http://localhost:3000/')
-            link = domain + "reset-password/" + uid + "/" + token
+            link = web_app_link(f"reset-password/{uid}/{token}")
 
             data = {
                 "subject": "Password Reset Request",
