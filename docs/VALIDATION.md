@@ -64,6 +64,7 @@ The `test` group is `./scripts/test-backend --verify`. In one container, it runs
 2. `manage.py makemigrations --check --dry-run`
 3. `manage.py rehearse_migrations --base /suite/.contract-base` on a separate, freshly created `clip_rehearsal` database on the same disposable node (dropped immediately after)
 4. `pytest` on its own `test_clipinsights` database, followed by a count of passed, failed, errored and skipped tests. Skip reasons and the 10 slowest tests are printed. Collecting no tests is a failure.
+5. `coverage report` on the pytest run, which fails below `fail_under` in [pyproject.toml](../pyproject.toml). Tests, migrations and `scripts/` are left out, and a module that no test imports counts as uncovered. The step is skipped when pytest arguments narrow the run.
 
 Set `CLIP_TEST_REPORT_DIR` to a directory outside the repository to keep the JUnit report as `junit.xml` and the rehearsal result as `migration-rehearsal.json`. Without it both are discarded.
 
@@ -75,6 +76,7 @@ Set `CLIP_TEST_REPORT_DIR` to a directory outside the repository to keep the JUn
 | `makemigrations failed` | Write and review the migration for the model change. Do not run `makemigrations` on the host, because it connects to the database in `.env` |
 | `migration rehearsal failed` | See [Migration rehearsal (I3)](#migration-rehearsal-i3) below: keep base migrations immutable, give new non-null columns a `db_default` (or make them nullable first), and use expand/contract before dropping or renaming columns |
 | `pytest failed` | Narrow it down with `./scripts/test-backend <path> -k <name>` |
+| `coverage failed` | Add tests for the new code. The report lists the files with uncovered lines. Do not lower `fail_under` to pass |
 | Governance errors in the `fast` group | Run `python3 -B scripts/factory/metrics.py validate` and follow [OPERATIONS.md](OPERATIONS.md) |
 
 [DEVELOPMENT.md](DEVELOPMENT.md#common-failures) lists more failures with their exact messages.
