@@ -134,6 +134,8 @@ Before release, the operator should map the serving revision and image digest to
 
 `.github/workflows/verify.yml` runs the `backend-verify` job on every pull request to `main`, on pushes to `main`, in the merge queue and on demand. It runs `./scripts/bootstrap --no-hooks` and then `./scripts/verify`, the same commands as the pre-push hook. The job has a read-only token and no secrets. Tests run in the same network-less container as locally. The JUnit report is uploaded as the `backend-junit` artifact for 14 days, and the job summary lists the tested revision and test counts. To reproduce a failure, run the `./scripts/verify --only <group>` command printed in the log.
 
+`.github/workflows/pr-checks.yml` holds the pull request checks that need the network. `image-build` builds the production image and runs [qualify_image.py](../scripts/release/qualify_image.py) on it. `dependency-review` fails when the pull request adds a dependency version with a known advisory, in `uv.lock` or in a workflow. The ruleset requires only `backend-verify`, so a failure in these two is visible but does not stop a merge. [RELEASE.md](RELEASE.md#reproduce-locally) shows how to qualify an image locally.
+
 ## Pull request review
 
 The [factory review guide](../scripts/factory/README.md) explains the acceptance criteria, risk report and optional AI review. The [PR template](../.github/pull_request_template.md) adds a review checklist for changed behavior, contracts, migrations, user-facing states and recovery. Keep the repository verifier and manual review in place.
