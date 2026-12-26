@@ -2229,6 +2229,20 @@
           "semantics": [
             "Default DRF body; no `errors` wrapper."
           ]
+        },
+        "invalid_number_of_files": {
+          "status": 400,
+          "request": {
+            "query": {
+              "number_of_files": "abc"
+            }
+          },
+          "body": {
+            "error": "Invalid number_of_files"
+          },
+          "semantics": [
+            "`number_of_files` is optional. It must be a whole number from 0 to 2147483647."
+          ]
         }
       },
       "null": {
@@ -2433,13 +2447,13 @@
             "path": "memory://bucket.com/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e3.pdf",
             "created_date": "2026-01-15T12:00:00Z",
             "size": 12.0,
-            "folder_id": "0"
+            "folder_id": "00000000-0000-0000-0000-000000000000"
           }
         },
         "semantics": [
           "Returns HTTP 200 with `status: \"file uploaded\"` and the serialized `file` object.",
           "Server-generated `file.id` and the UUID segment of `file.path` are normalized in tests to the synthetic UUID 00000000-0000-4000-8000-0000000000e3.",
-          "Current backend quirk: `File.folder_id` uses `default=0` and the POST view serializes the unrefreshed model instance, so upload renders `folder_id: \"0\"` whereas subsequent `GET /api/files/files/` reads render the nil UUID `00000000-0000-0000-0000-000000000000`.",
+          "`file.folder_id` is the nil UUID, as `files_list` returns it: a new file is in no folder.",
           "The legacy alias /api/userspace/files/ renders the identical body."
         ],
         "clock": "2026-01-15T12:00:00+00:00"
@@ -2526,7 +2540,7 @@
             "path": "memory://bucket.com/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e3.pdf",
             "created_date": "2026-01-15T12:00:00Z",
             "size": 12.0,
-            "folder_id": "0",
+            "folder_id": "00000000-0000-0000-0000-000000000000",
             "page_count": 1
           },
           "future_field": "ignored-by-v1-clients"
@@ -2546,7 +2560,7 @@
               "path": "memory://bucket.com/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e3.pdf",
               "created_date": "2026-01-15T12:00:00Z",
               "size": 12.0,
-              "folder_id": "0"
+              "folder_id": "00000000-0000-0000-0000-000000000000"
             }
           },
           "violations": [
@@ -2568,7 +2582,7 @@
               "path": "memory://bucket.com/userspace/00000000-0000-4000-8000-0000000000a1/00000000-0000-4000-8000-0000000000e3.pdf",
               "created_date": "2026-01-15T12:00:00Z",
               "size": "12",
-              "folder_id": "0"
+              "folder_id": "00000000-0000-0000-0000-000000000000"
             }
           },
           "violations": [
@@ -2662,6 +2676,19 @@
           },
           "semantics": [
             "Unknown or other-user `file_id` returns HTTP 404."
+          ]
+        },
+        "invalid_file_id": {
+          "status": 400,
+          "request": {
+            "file_id": "nope",
+            "new_name": "renamed-notes.pdf"
+          },
+          "body": {
+            "error": "Invalid file ID"
+          },
+          "semantics": [
+            "`file_id` is not a UUID."
           ]
         }
       },
@@ -2776,6 +2803,18 @@
           },
           "semantics": [
             "Unknown or other-user `file_id` returns HTTP 404."
+          ]
+        },
+        "invalid_file_id": {
+          "status": 400,
+          "request": {
+            "file_id": "nope"
+          },
+          "body": {
+            "error": "Invalid file ID"
+          },
+          "semantics": [
+            "`file_id` is not a UUID."
           ]
         }
       },
@@ -3159,6 +3198,19 @@
           "semantics": [
             "Unknown or other-user `folder_id` returns HTTP 404."
           ]
+        },
+        "invalid_folder_id": {
+          "status": 400,
+          "request": {
+            "folder_id": "nope",
+            "new_name": "Renamed Lectures"
+          },
+          "body": {
+            "error": "Invalid folder ID"
+          },
+          "semantics": [
+            "`folder_id` is not a UUID."
+          ]
         }
       },
       "null": {
@@ -3271,6 +3323,18 @@
           },
           "semantics": [
             "Unknown or other-user `folder_id` returns HTTP 404."
+          ]
+        },
+        "invalid_folder_id": {
+          "status": 400,
+          "request": {
+            "folder_id": "nope"
+          },
+          "body": {
+            "error": "Invalid folder ID"
+          },
+          "semantics": [
+            "`folder_id` is not a UUID."
           ]
         }
       },

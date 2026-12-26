@@ -3,8 +3,8 @@
   "version": "v1",
   "fixtures": {
     "account.json": {
-      "bytes": 46705,
-      "sha256": "ebfd50dff9f613acbc4f100c6414df459e7c0a337bb288dba1a5b0f899c47eef",
+      "bytes": 50481,
+      "sha256": "6a23242d4f5e2d2c0cdc637b92d795ffdee4ff0a56656c59c8e5df3c7547dc71",
       "description": "Sign-up, verification, tokens, passwords, Google sign-in, profile edits and account deletion.",
       "operations": [
         "signup",
@@ -42,8 +42,8 @@
       ]
     },
     "files_and_sync.json": {
-      "bytes": 111311,
-      "sha256": "cac50935070338b3d749028c1d875033e4e83d8771ff59cdb8d242de3a9d41d2",
+      "bytes": 112893,
+      "sha256": "f4b4148140ec81ade519478288884375fa809d41651187f4f40fc76604269c98",
       "description": "Files, folders (CRUD + quota 429s) and the cloud-sync API (status, pull, content, push, screenshot upload/image-url).",
       "operations": [
         "sync_status",
@@ -64,8 +64,8 @@
       ]
     },
     "library_tools.json": {
-      "bytes": 20511,
-      "sha256": "17d1f8c83bfdff33b64c06ad02c44b6d9a01c8661f6a210426724fd61e641b71",
+      "bytes": 21199,
+      "sha256": "076d89a8507252e4661d97ebd9550ffa8c06ecde06a1824630c30656c38222da",
       "description": "Folder contents, moving and searching files, and storage use.",
       "operations": [
         "folder_files",
