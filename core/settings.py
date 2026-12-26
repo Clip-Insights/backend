@@ -84,6 +84,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -210,6 +211,12 @@ USE_TZ = True
 
 STATIC_ROOT = BASE_DIR / "static/"
 STATIC_URL = "/static/"
+# collectstatic adds a content hash to each file name. WhiteNoise caches those
+# names forever and every other name for 60 seconds.
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
+}
 
 MEDIA_ROOT = BASE_DIR / "media/"
 MEDIA_URL = "/media/"

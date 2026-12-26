@@ -34,8 +34,10 @@ FRAMEWORK_DEPENDENCIES = frozenset({
     "djangorestframework-simplejwt",
     "drf-spectacular",
     "psycopg",
+    "pydantic",
     "python-dotenv",
     "uvicorn",
+    "whitenoise",
 })
 
 VENDOR_DEPENDENCIES: dict[str, tuple[str, ...]] = {
@@ -44,7 +46,8 @@ VENDOR_DEPENDENCIES: dict[str, tuple[str, ...]] = {
     "google-generativeai": ("google",),
     "groq": ("groq",),
     "instructor": ("instructor",),
-    "langchain-google-genai": ("langchain", "langchain_google_genai", "langchain_core"),
+    "langchain-core": ("langchain_core",),
+    "langchain-google-genai": ("langchain", "langchain_google_genai"),
     "openai": ("openai",),
     "requests": ("requests",),
     "resend": ("resend",),

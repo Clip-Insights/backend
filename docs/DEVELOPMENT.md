@@ -126,6 +126,8 @@ Every failing `./scripts/verify` group prints `Reproduce with ./scripts/verify -
 
 The `Dockerfile` is a multi-stage build (dependency install → slim production image) that runs `collectstatic`, drops to a non-root user, and starts via `entrypoint.sh` (verifies the DB certificate, then launches `uvicorn core.asgi:application`). A `HEALTHCHECK` hits `/health/`. The target platform is **Google Cloud Run**, which injects `$PORT`.
 
+WhiteNoise serves `/static/` (the Django admin assets) from the app process, so no CDN or bucket is needed. `collectstatic` writes each file under its own name and under a name with a content hash, plus gzip copies. Pages link the hashed names, which are cached for ten years as `immutable`. Plain names are cached for 60 seconds. With `DEBUG` off, the admin fails with "Missing staticfiles manifest entry" if `collectstatic` has not run, so keep that step in the image build. `runserver` needs no `collectstatic`.
+
 ```bash
 docker build -t clip-insights-be .
 docker run -p 8080:8080 --env-file .env clip-insights-be
