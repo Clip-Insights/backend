@@ -1,9 +1,11 @@
+import asyncio
 import os
+from contextlib import aclosing
 from typing import TypeVar
 
 import google.generativeai as genai
 import instructor
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 from pydantic import BaseModel
 
@@ -34,6 +36,14 @@ def _text_of(message) -> str:
     return "".join(parts)
 
 
+def _chat_tokens(chunk):
+    text = _text_of(chunk)
+    if text:
+        yield text
+    if chunk.response_metadata.get("finish_reason") == "MAX_TOKENS":
+        raise RuntimeError("Gemini reached the output limit")
+
+
 class GeminiLLM:
     def __init__(self):
         self._key_manager = APIKeyManager(load_api_keys("LLM_API_KEYS"))
@@ -58,23 +68,27 @@ class GeminiLLM:
             if text:
                 yield text
 
-    def chat_stream(
-        self,
-        messages: list[dict],
-        *,
-        system: str | None = None,
-        temperature: float | None = None,
-    ):
-        lc_messages: list[SystemMessage | HumanMessage | AIMessage] = []
+    @staticmethod
+    def _chat_messages(messages: list[dict], system: str | None) -> list[BaseMessage]:
+        lc_messages: list[BaseMessage] = []
         if system:
             lc_messages.append(SystemMessage(content=system))
         for message in messages:
             role_cls = HumanMessage if message.get("role") == "user" else AIMessage
             lc_messages.append(role_cls(content=message.get("content", "")))
-        for chunk in self._client(streaming=True, temperature=temperature).stream(lc_messages):
-            text = _text_of(chunk)
-            if text:
-                yield text
+        return lc_messages
+
+    def chat_stream(self, messages: list[dict], *, system: str | None = None, temperature: float | None = None):
+        client = self._client(streaming=True, temperature=temperature)
+        for chunk in client.stream(self._chat_messages(messages, system)):
+            yield from _chat_tokens(chunk)
+
+    async def achat_stream(self, messages: list[dict], *, system: str | None = None, temperature: float | None = None):
+        client = await asyncio.to_thread(self._client, streaming=True, temperature=temperature)
+        async with aclosing(client):
+            async for chunk in client.astream(self._chat_messages(messages, system)):
+                for text in _chat_tokens(chunk):
+                    yield text
 
     def structured(self, prompt: str, response_model: type[T], *, temperature: float | None = None) -> T:
         """Return a validated Pydantic object using instructor for structured output.

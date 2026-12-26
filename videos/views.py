@@ -1,4 +1,5 @@
 import logging
+from contextlib import aclosing
 from functools import partial
 
 from django.http import JsonResponse, StreamingHttpResponse
@@ -26,6 +27,15 @@ logger = logging.getLogger(__name__)
 CHARS_PER_TOKEN = 3
 
 
+class ChatStreamResponse(StreamingHttpResponse):
+    async def __aiter__(self):
+        # Django closes this iterator if send() is cancelled between tokens.
+        # Propagate that close to the generator suspended at yield.
+        async with aclosing(self._iterator) as stream:
+            async for frame in stream:
+                yield self.make_bytes(frame)
+
+
 class ChatView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -44,8 +54,9 @@ class ChatView(APIView):
             data.get("transcription", "")[: plan.transcript_token_budget * CHARS_PER_TOKEN],
             data["chat_history"],
             on_complete=partial(record_usage, user, UsageEvent.KIND_CHAT),
+            asgi=hasattr(request, "scope"),
         )
-        return StreamingHttpResponse(stream, content_type="text/event-stream")
+        return ChatStreamResponse(stream, content_type="text/event-stream")
 
 
 class SummaryView(APIView):

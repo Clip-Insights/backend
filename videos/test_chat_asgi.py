@@ -149,7 +149,7 @@ class ChatASGITests(TransactionTestCase):
                     if provider == "gemini":
                         handler.gemini_token(text)
                     else:
-                        handler.token(text)
+                        handler.token(text, "stop" if text == "\nworld" else None)
                 waiting.set()
                 handler.connection.settimeout(10)
                 try:
@@ -202,6 +202,10 @@ class ChatASGITests(TransactionTestCase):
         def truncated(handler):
             handler.token("Hi")
 
+        def limited(handler):
+            handler.token("Hi", "length")
+            handler.wfile.write(b"data: [DONE]\n\n")
+
         def failed(handler):
             handler.wfile.write(b'data: {"error":{"message":"failed"}}\n\n')
 
@@ -211,7 +215,7 @@ class ChatASGITests(TransactionTestCase):
 
         with serve() as port:
             for route in CHAT_ROUTES:
-                for reply, expected in [(truncated, FIRST + ERROR), (failed, ERROR)]:
+                for reply, expected in [(truncated, FIRST + ERROR), (limited, FIRST + ERROR), (failed, ERROR)]:
                     self.provider.reply = reply
                     with self.post(port, route) as response:
                         self.assertEqual(response.status, 200)
@@ -230,10 +234,10 @@ class ChatASGITests(TransactionTestCase):
 
         self.provider.reply = reply
         with patch.dict(os.environ, LLM_PROVIDER="gemini"), serve() as port:
-            for finish, terminal in [(None, ERROR), ("STOP", DONE_MARKER)]:
+            for finish, terminal in [(None, ERROR), ("MAX_TOKENS", ERROR), ("STOP", DONE_MARKER)]:
                 with self.post(port) as response:
                     self.assertEqual(response.read(), FIRST + LAST + terminal)
-                self.assertEqual(self.usage.count(), int(finish is not None))
+                self.assertEqual(self.usage.count(), int(finish == "STOP"))
 
     def test_drf_rejects_before_opening_provider(self):
         class DenyChat(UserRateThrottle):
