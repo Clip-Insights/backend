@@ -73,6 +73,6 @@ Release approvers are `@anaswaleedtahir` and `@zubayr-ahmad` (confirmed 21 Decem
 
 ## Explore further
 
-[Detailed architecture](./ARCHITECTURE.md) · [Configuration and verification](./docs/DEVELOPMENT.md) · [Validation](./docs/VALIDATION.md) · [Contributing](./AGENTS.md)
+[Detailed architecture](./ARCHITECTURE.md) · [Configuration and verification](./docs/DEVELOPMENT.md) · [Validation](./docs/VALIDATION.md) · [Contributing](./ENGINEERING.md)
 
 Part of [Clip Insights](https://github.com/Clip-Insights): [Chrome extension](https://github.com/Clip-Insights/chrome-extension) · [web app](https://github.com/Clip-Insights/web-app) · [public website](https://github.com/Clip-Insights/main-site).

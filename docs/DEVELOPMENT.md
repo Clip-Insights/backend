@@ -100,7 +100,7 @@ Provider names map to concrete classes in `integrations/registry.py`; env key co
 ./scripts/verify                   # every check CI runs; the pre-push hook
 ```
 
-Plain `pytest` and `manage.py test` refuse to run outside that container. `core/settings_test.py` forces safe providers (`LLM_PROVIDER=noop`, `EMBEDDING_PROVIDER=noop`, `VECTORSTORE_PROVIDER=memory`, and in-memory object storage via `STORAGE_PROVIDER=memory` / `PRIVATE_STORAGE_PROVIDER=memory`) so the suite, including the full RAG retrieval path, runs offline with no external calls. Per the testing rule in [AGENTS.md](../AGENTS.md), new functionality must keep existing tests green and add its own. [VALIDATION.md](VALIDATION.md) explains every guard and verification group.
+Plain `pytest` and `manage.py test` refuse to run outside that container. `core/settings_test.py` forces safe providers (`LLM_PROVIDER=noop`, `EMBEDDING_PROVIDER=noop`, `VECTORSTORE_PROVIDER=memory`, and in-memory object storage via `STORAGE_PROVIDER=memory` / `PRIVATE_STORAGE_PROVIDER=memory`) so the suite, including the full RAG retrieval path, runs offline with no external calls. Per the testing rule in [ENGINEERING.md](../ENGINEERING.md), new functionality must keep existing tests green and add its own. [VALIDATION.md](VALIDATION.md) explains every guard and verification group.
 
 ## Common failures
 

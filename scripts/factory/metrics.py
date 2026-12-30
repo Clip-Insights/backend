@@ -186,6 +186,8 @@ TARGETS_STATUSES = ("establish_after_first_two_weeks", "established")
 REQUIRED_RUNBOOKS = (
     "README.md",
     "AGENTS.md",
+    "CLAUDE.md",
+    "ENGINEERING.md",
     "docs/DEVELOPMENT.md",
     "docs/VALIDATION.md",
     "docs/OPERATIONS.md",
