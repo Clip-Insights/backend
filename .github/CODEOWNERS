@@ -10,6 +10,8 @@
 /docs/RELEASE.md          @zubayr-ahmad @anaswaleedtahir
 # Runbooks and L3 governance: release approvers review them.
 /AGENTS.md                @zubayr-ahmad @anaswaleedtahir
+/CLAUDE.md                @zubayr-ahmad @anaswaleedtahir
+/ENGINEERING.md                @zubayr-ahmad @anaswaleedtahir
 /docs/OPERATIONS.md       @zubayr-ahmad @anaswaleedtahir
 /scripts/factory/governance.json @zubayr-ahmad @anaswaleedtahir
 /Dockerfile               @zubayr-ahmad

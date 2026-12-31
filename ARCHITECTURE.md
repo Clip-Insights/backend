@@ -4,7 +4,7 @@ The Clip Insights backend is a Python 3.13 application built with Django 6 and D
 
 ![Backend modules and request flow](./docs/diagrams/backend-architecture.svg)
 
-[System architecture](https://github.com/Clip-Insights/.github/blob/main/docs/ARCHITECTURE.md) · [Local setup](./README.md) · [Contributor standards](./AGENTS.md)
+[System architecture](https://github.com/Clip-Insights/.github/blob/main/docs/ARCHITECTURE.md) · [Local setup](./README.md) · [Contributor standards](./ENGINEERING.md)
 
 ## Module boundaries
 
