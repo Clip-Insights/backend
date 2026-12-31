@@ -24,7 +24,6 @@ from typing import Any
 from urllib.parse import urlsplit
 
 POLICY_PATH = Path(__file__).with_name("policy.json")
-LIVE_KINDS = {"live-public", "live-private", "live-paid"}
 DISABLED = 78
 ATTEMPTS = 3
 TIMEOUT_SECONDS = 10
