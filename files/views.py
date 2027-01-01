@@ -1,8 +1,6 @@
 import logging
-import os
 import uuid
 
-from django.db.models import Q
 from django.utils.timezone import now
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status
@@ -22,7 +20,16 @@ from integrations.registry import get_storage
 from plans.services import LimitExceeded, get_plan_for, lock_user_storage
 from utils.db import run_in_atomic_with_retry
 from utils.requests import body_fields
-from .models import File, Folder
+from .models import File
+from .selectors import (
+    file_get_for_user,
+    file_list,
+    file_search,
+    folder_file_rows,
+    folder_get_for_user,
+    folder_list,
+    folder_stats_for,
+)
 from .serializers import (
     FileDeleteResponseSerializer,
     FileListResponseSerializer,
@@ -41,6 +48,7 @@ from .serializers import (
     MoveFileResponseSerializer,
     StorageInfoResponseSerializer,
 )
+from .services import file_update, folder_rename, unique_file_name, unique_folder_name
 from .utils import storage_info
 from .utils import storage_key_from_path as _storage_key_from_path
 
@@ -99,12 +107,12 @@ class FileAPIView(APIView):
     def get(self, request):
         user_id = _user_id(request)
         number_of_files = request.query_params.get("number_of_files")
-        files = File.objects.filter(user_id=user_id).order_by("-created_date")
+        limit = None
         if number_of_files:
-            count = _parse_count(number_of_files)
-            if count is None:
+            limit = _parse_count(number_of_files)
+            if limit is None:
                 return Response({"error": "Invalid number_of_files"}, status=status.HTTP_400_BAD_REQUEST)
-            files = files[:count]
+        files = file_list(user_id=user_id, limit=limit)
         return Response({"files": FileSerializer(files, many=True).data}, status=status.HTTP_200_OK)
 
     @extend_schema(
@@ -149,12 +157,7 @@ class FileAPIView(APIView):
             lock_user_storage(request.user)
             if file.size > storage_info(request.user)["remaining_space"]:
                 return None
-            filename = file.name
-            base_name, extension = os.path.splitext(filename)
-            count = 0
-            while File.objects.filter(user_id=user_id, name=filename).exists():
-                count += 1
-                filename = f"{base_name} ({count}){extension}"
+            filename = unique_file_name(user_id=user_id, name=file.name, preserve_extension=True)
             return File.objects.create(
                 user_id=user_id,
                 folder_id=NIL_UUID,
@@ -205,32 +208,24 @@ class FileAPIView(APIView):
         if file_id is None:
             return Response({"error": "Invalid file ID"}, status=status.HTTP_400_BAD_REQUEST)
 
-        file = File.objects.filter(id=file_id, user_id=user_id).first()
+        file = file_get_for_user(user_id=user_id, file_id=file_id)
         if not file:
             return Response({"error": "File not found"}, status=status.HTTP_404_NOT_FOUND)
 
+        parsed_folder_id = None
         if folder_id is not None:
             parsed_folder_id = _parse_uuid(folder_id)
             if parsed_folder_id is None:
                 return Response({"error": "Invalid folder ID"}, status=status.HTTP_400_BAD_REQUEST)
-            if parsed_folder_id != NIL_UUID and not Folder.objects.filter(
-                id=parsed_folder_id, user_id=user_id
-            ).exists():
+            if parsed_folder_id != NIL_UUID and not folder_get_for_user(
+                user_id=user_id, folder_id=parsed_folder_id
+            ):
                 return Response(
                     {"error": "Folder not found or unauthorized"},
                     status=status.HTTP_404_NOT_FOUND,
                 )
-            file.folder_id = parsed_folder_id
 
-        if new_name:
-            base_name = new_name
-            count = 0
-            while File.objects.filter(Q(user_id=user_id) & Q(name=new_name)).exclude(id=file_id).exists():
-                count += 1
-                new_name = f"{base_name} ({count})"
-            file.name = new_name
-
-        file.save()
+        file = file_update(file=file, new_name=new_name, folder_id=parsed_folder_id)
         return Response(
             {"message": "File updated successfully", "new_name": file.name, "folder_id": file.folder_id},
             status=status.HTTP_200_OK,
@@ -255,7 +250,7 @@ class FileAPIView(APIView):
         if file_id is None:
             return Response({"error": "Invalid file ID"}, status=status.HTTP_400_BAD_REQUEST)
 
-        file = File.objects.filter(id=file_id, user_id=user_id).first()
+        file = file_get_for_user(user_id=user_id, file_id=file_id)
         if not file:
             return Response({"error": "File not found"}, status=status.HTTP_404_NOT_FOUND)
 
@@ -274,8 +269,8 @@ class FolderAPIView(APIView):
     @extend_schema(responses={200: FolderResponseSerializer(many=True), 401: DetailErrorSerializer})
     def get(self, request):
         user_id = _user_id(request)
-        folders = list(Folder.objects.filter(user_id=user_id))
-        context = {"folder_stats": FolderSerializer.stats_for(folders)}
+        folders = list(folder_list(user_id=user_id))
+        context = {"folder_stats": folder_stats_for(folders=folders)}
         return Response(FolderSerializer(folders, many=True, context=context).data)
 
     @extend_schema(
@@ -294,17 +289,13 @@ class FolderAPIView(APIView):
         if not base_name:
             return Response({"error": "Folder name is required"}, status=status.HTTP_400_BAD_REQUEST)
 
-        new_name = base_name
-        count = 0
-        while Folder.objects.filter(user_id=user_id, name=new_name).exists():
-            count += 1
-            new_name = f"{base_name} ({count})"
-        data["name"] = new_name
+        data["name"] = unique_folder_name(user_id=user_id, name=base_name)
 
         serializer = FolderSerializer(data=data)
         if serializer.is_valid():
-            serializer.save()
-            return Response(serializer.data, status=status.HTTP_201_CREATED)
+            folder = serializer.save()
+            context = {"folder_stats": folder_stats_for(folders=[folder])}
+            return Response(FolderSerializer(folder, context=context).data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
     @extend_schema(
@@ -326,20 +317,17 @@ class FolderAPIView(APIView):
         if folder_id is None:
             return Response({"error": "Invalid folder ID"}, status=status.HTTP_400_BAD_REQUEST)
 
-        folder = Folder.objects.filter(user_id=user_id, id=folder_id).first()
+        folder = folder_get_for_user(user_id=user_id, folder_id=folder_id)
         if not folder:
             return Response({"error": "Folder not found or unauthorized"}, status=status.HTTP_404_NOT_FOUND)
 
-        base_name = new_name
-        count = 0
-        while Folder.objects.filter(Q(user_id=user_id) & Q(name=new_name)).exclude(id=folder_id).exists():
-            count += 1
-            new_name = f"{base_name} ({count})"
-
-        folder.name = new_name
-        folder.save()
+        folder = folder_rename(folder=folder, new_name=new_name)
         return Response(
-            {"success": True, "message": f"Folder renamed successfully to {new_name}", "new_folder_name": new_name},
+            {
+                "success": True,
+                "message": f"Folder renamed successfully to {folder.name}",
+                "new_folder_name": folder.name,
+            },
             status=status.HTTP_200_OK,
         )
 
@@ -362,9 +350,8 @@ class FolderAPIView(APIView):
         if folder_id is None:
             return Response({"error": "Invalid folder ID"}, status=status.HTTP_400_BAD_REQUEST)
 
-        try:
-            folder = Folder.objects.get(id=folder_id, user_id=user_id)
-        except Folder.DoesNotExist:
+        folder = folder_get_for_user(user_id=user_id, folder_id=folder_id)
+        if not folder:
             return Response({"error": "Folder not found or access denied"}, status=status.HTTP_404_NOT_FOUND)
 
         storage = get_storage()
@@ -427,24 +414,17 @@ class SearchFilesAPIView(APIView):
     )
     def get(self, request):
         user_id = _user_id(request)
-        search_query = request.query_params.get("query", "").strip()
-        sort_order = request.query_params.get("order", "").lower()
-        keyword = request.query_params.get("keyword", "").lower()
-
-        files = File.objects.filter(user_id=user_id)
-        if search_query:
-            files = files.filter(name__icontains=search_query)
-        if sort_order == "asc":
-            files = files.order_by("name")
-        elif sort_order == "desc":
-            files = files.order_by("-name")
-        if keyword == "latest":
-            files = files.order_by("-created_date")[:3]
-
-        files = files.values("id", "path", "name", "created_date")
-        if not files.exists():
+        files = list(
+            file_search(
+                user_id=user_id,
+                query=request.query_params.get("query", ""),
+                order=request.query_params.get("order", ""),
+                keyword=request.query_params.get("keyword", ""),
+            )
+        )
+        if not files:
             return Response({"message": "No matching files found."}, status=status.HTTP_404_NOT_FOUND)
-        return Response({"files": list(files)}, status=status.HTTP_200_OK)
+        return Response({"files": files}, status=status.HTTP_200_OK)
 
 
 class StorageInfoAPIView(APIView):
@@ -488,7 +468,7 @@ class MoveFileAPIView(APIView):
         if file_id is None:
             return Response({"error": "Invalid file ID"}, status=status.HTTP_400_BAD_REQUEST)
 
-        file = File.objects.filter(user_id=user_id, id=file_id).first()
+        file = file_get_for_user(user_id=user_id, file_id=file_id)
         if not file:
             return Response({"error": "File not found or unauthorized"}, status=status.HTTP_404_NOT_FOUND)
 
@@ -496,12 +476,11 @@ class MoveFileAPIView(APIView):
         if parsed_folder_id is None:
             return Response({"error": "Invalid folder ID"}, status=status.HTTP_400_BAD_REQUEST)
 
-        folder = Folder.objects.filter(id=parsed_folder_id, user_id=user_id).first()
+        folder = folder_get_for_user(user_id=user_id, folder_id=parsed_folder_id)
         if not folder:
             return Response({"error": "Folder not found or unauthorized"}, status=status.HTTP_404_NOT_FOUND)
 
-        file.folder_id = folder.id
-        file.save()
+        file = file_update(file=file, folder_id=folder.id)
         return Response(
             {"success": True, "message": f"File '{file.name}' moved to folder '{folder.name}'"},
             status=status.HTTP_200_OK,
@@ -526,11 +505,9 @@ class FolderFilesAPIView(APIView):
         if folder_id is None:
             return Response({"error": "Invalid folder ID"}, status=status.HTTP_400_BAD_REQUEST)
 
-        folder = Folder.objects.filter(user_id=user_id, id=folder_id).first()
+        folder = folder_get_for_user(user_id=user_id, folder_id=folder_id)
         if not folder:
             return Response({"error": "Folder not found or unauthorized"}, status=status.HTTP_404_NOT_FOUND)
 
-        files = File.objects.filter(user_id=user_id, folder_id=folder_id).values(
-            "id", "path", "name", "created_date", "folder_id"
-        )
+        files = folder_file_rows(user_id=user_id, folder_id=folder_id)
         return Response({"folder_name": folder.name, "files": list(files)}, status=status.HTTP_200_OK)
