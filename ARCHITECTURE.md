@@ -23,6 +23,17 @@ The Clip Insights backend is a Python 3.13 application built with Django 6 and D
 
 Requests enter through `core/urls.py`. DRF views validate input, apply authentication and plan checks, and call domain services. External service clients are resolved through `integrations/registry.py`.
 
+### Where to put Django code
+
+We use the [HackSoftware Django Styleguide](https://github.com/HackSoftware/Django-Styleguide) selectively. Start with the operation a reader needs to understand.
+
+- **Views** handle HTTP. Parse the request, check permissions and map results to the response clients expect.
+- **Serializers** validate input and format the data supplied by the view.
+- **Selectors** handle database reads. Fetch related data once for the whole list. For example, `folder_stats_for` calculates counts and sizes for all folders before `FolderAPIView` passes them to `FolderSerializer`. In `files/selectors.py`, `file_search` scopes results to the owner before applying filters, ordering and limits. Pass the owner explicitly from the authenticated request.
+- **Services** implement actions. `PATCH /api/files/files/` and `POST /api/files/move-file/` both call `file_update` in `files/services.py` after checking the destination. Uploads and renames share a naming rule but place the suffix differently. Uploading a duplicate produces `report (1).pdf`. Renaming to an existing name produces `report.pdf (1)`.
+
+Keep simple field calculations on the model. Extract a function when it gives a rule a clear name or keeps callers from repeating it. Keep retries around database work only. For example, a retry after a PDF upload must never upload the object again.
+
 ## API surface
 
 Paths below are relative to the backend base URL.
