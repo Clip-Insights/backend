@@ -61,5 +61,10 @@ class CheckoutConflictSerializer(serializers.Serializer):
     error = serializers.CharField()
 
 
+class PortalSessionResponseSerializer(serializers.Serializer):
+    overview_url = serializers.URLField()
+    update_payment_method_url = serializers.URLField()
+
+
 class WebhookAcceptedSerializer(serializers.Serializer):
     ok = serializers.BooleanField()

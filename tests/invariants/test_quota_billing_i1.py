@@ -360,8 +360,8 @@ class ActivationAndExpiryTests(_BillingCase):
                 ends_at=self.ends_at, occurred_at=self.ends_at, event_id="evt_i1_3"))
         self.assertEqual(self._observe(self.ends_at + US), self._expect(Plan.FREE, "unavailable", 200))
 
-    def test_non_active_statuses_downgrade_immediately_and_trialing_grants(self):
-        cases = [("trialing", Plan.PRO, "enabled"), ("past_due", Plan.FREE, "unavailable"),
+    def test_trialing_and_past_due_keep_access_and_ended_statuses_downgrade_immediately(self):
+        cases = [("trialing", Plan.PRO, "enabled"), ("past_due", Plan.PRO, "enabled"),
                  ("paused", Plan.FREE, "unavailable"), ("canceled", Plan.FREE, "unavailable")]
         for index, (status_, slug, mode) in enumerate(cases):
             with self.subTest(status=status_):

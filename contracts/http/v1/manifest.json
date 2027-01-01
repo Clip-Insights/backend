@@ -22,14 +22,15 @@
       ]
     },
     "billing.json": {
-      "bytes": 25264,
-      "sha256": "5334dd7c887e587ce34633e35279f082fe41e02d7de5e6337bffe6f82821a711",
-      "description": "Subscription state, checkout, cancellation and the Paddle webhook.",
+      "bytes": 29171,
+      "sha256": "1ce7d04e561febe4228592fbb108b2bc3bc5fe6777096f6d1da5337784e26277",
+      "description": "Subscription state, checkout, cancellation, the billing portal and the Paddle webhook.",
       "operations": [
         "billing_subscription",
         "billing_checkout",
         "billing_checkout_release",
         "billing_cancel",
+        "billing_portal",
         "billing_webhook"
       ]
     },

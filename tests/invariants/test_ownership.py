@@ -640,6 +640,14 @@ class AccountBillingPlansOwnershipTests(APITestCase):
             )
         self.assertEqual(cancel_b.status_code, status.HTTP_400_BAD_REQUEST)
         payment_mock.cancel_subscription.assert_not_called()
+        with patch("billing.views.get_payment", return_value=payment_mock):
+            portal_b = self.client_b.post(
+                reverse("billing-portal"),
+                {"paddle_subscription_id": self.sub_a.paddle_subscription_id},
+                format="json",
+            )
+        self.assertEqual(portal_b.status_code, status.HTTP_400_BAD_REQUEST)
+        payment_mock.create_portal_session.assert_not_called()
         self.sub_a.refresh_from_db()
         self.assertFalse(self.sub_a.cancel_at_period_end)
         self.assertEqual(self.sub_a.status, "active")

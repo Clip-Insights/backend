@@ -1,7 +1,7 @@
 {
   "contract": "http",
   "version": "v1",
-  "description": "Subscription state, checkout, cancellation and the Paddle webhook.",
+  "description": "Subscription state, checkout, cancellation, the billing portal and the Paddle webhook.",
   "operations": [
     {
       "id": "billing_subscription",
@@ -641,6 +641,116 @@
           },
           "semantics": [
             "Only an active or trialing subscription can be canceled here."
+          ]
+        }
+      }
+    },
+    {
+      "id": "billing_portal",
+      "supported_versions": [
+        "v1"
+      ],
+      "method": "POST",
+      "routes": {
+        "canonical": "/api/billing/portal/",
+        "legacy_aliases": []
+      },
+      "required_headers": {
+        "Authorization": "Bearer <access-token>"
+      },
+      "success": {
+        "status": 200,
+        "body": {
+          "overview_url": "https://sandbox-customer-portal.paddle.com/cpl_noop_ctm_contract_1?action=overview",
+          "update_payment_method_url": "https://sandbox-customer-portal.paddle.com/cpl_noop_ctm_contract_1?action=update_subscription_payment_method&subscription_id=sub_contract_1"
+        },
+        "semantics": [
+          "Signed-in, temporary links to Paddle's hosted billing pages. Open one at once and never store it."
+        ]
+      },
+      "error": {
+        "payment_provider_failed": {
+          "status": 502,
+          "body": {
+            "error": "Billing page unavailable. Try again."
+          },
+          "semantics": [
+            "Paddle refused or could not be reached."
+          ]
+        },
+        "unauthenticated": {
+          "status": 401,
+          "headers_absent": [
+            "Authorization"
+          ],
+          "body": {
+            "detail": "Authentication credentials were not provided."
+          },
+          "semantics": [
+            "Default DRF body; no `errors` wrapper."
+          ]
+        }
+      },
+      "null": {
+        "status": 400,
+        "body": {
+          "error": "No subscription to manage."
+        },
+        "semantics": [
+          "The user has never subscribed."
+        ]
+      },
+      "extra_field": {
+        "status": 200,
+        "body": {
+          "overview_url": "https://sandbox-customer-portal.paddle.com/cpl_noop_ctm_contract_1?action=overview",
+          "update_payment_method_url": "https://sandbox-customer-portal.paddle.com/cpl_noop_ctm_contract_1?action=update_subscription_payment_method&subscription_id=sub_contract_1",
+          "future_field": "ignored-by-v1-clients"
+        },
+        "semantics": [
+          "Clients must ignore fields they do not know, such as `future_field`."
+        ]
+      },
+      "invalid_type": {
+        "null_overview_url": {
+          "status": 200,
+          "body": {
+            "overview_url": null,
+            "update_payment_method_url": "https://sandbox-customer-portal.paddle.com/cpl_noop_ctm_contract_1?action=update_subscription_payment_method&subscription_id=sub_contract_1"
+          },
+          "violations": [
+            {
+              "path": "overview_url",
+              "expected": "string",
+              "actual": "null"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        },
+        "missing_update_payment_method_url": {
+          "status": 200,
+          "body": {
+            "overview_url": "https://sandbox-customer-portal.paddle.com/cpl_noop_ctm_contract_1?action=overview"
+          },
+          "violations": [
+            {
+              "path": "update_payment_method_url",
+              "expected": "string",
+              "actual": "missing"
+            }
+          ],
+          "consumer_expectation": "A consumer parser must reject this payload instead of coercing it."
+        }
+      },
+      "variants": {
+        "past_due": {
+          "status": 200,
+          "body": {
+            "overview_url": "https://sandbox-customer-portal.paddle.com/cpl_noop_ctm_contract_1?action=overview",
+            "update_payment_method_url": "https://sandbox-customer-portal.paddle.com/cpl_noop_ctm_contract_1?action=update_subscription_payment_method&subscription_id=sub_contract_1"
+          },
+          "semantics": [
+            "Also for a past due subscription, which pays the overdue amount through `update_payment_method_url`."
           ]
         }
       }

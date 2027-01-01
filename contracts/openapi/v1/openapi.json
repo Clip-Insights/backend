@@ -954,6 +954,23 @@
         ],
         "type": "string"
       },
+      "PortalSessionResponse": {
+        "properties": {
+          "overview_url": {
+            "format": "uri",
+            "type": "string"
+          },
+          "update_payment_method_url": {
+            "format": "uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "overview_url",
+          "update_payment_method_url"
+        ],
+        "type": "object"
+      },
       "PushAcceptedResult": {
         "properties": {
           "client_id": {
@@ -3203,6 +3220,62 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/billing/portal/": {
+      "post": {
+        "description": "Temporary links to Paddle's billing pages: update the card, see invoices, cancel.\n\nThe only way out of a past-due or paused subscription inside the app.",
+        "operationId": "billing_portal_create",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalSessionResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": ""
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorMessage"
                 }
               }
             },

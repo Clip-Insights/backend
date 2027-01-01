@@ -5,6 +5,7 @@ from billing.views import (
     CancelSubscriptionView,
     CheckoutConfigView,
     PaddleWebhookView,
+    PortalSessionView,
     SubscriptionView,
     ReleaseCheckoutView,
 )
@@ -15,5 +16,6 @@ urlpatterns = [
     path("checkout/", CheckoutConfigView.as_view(), name="billing-checkout"),
     path("checkout/release/", ReleaseCheckoutView.as_view(), name="billing-checkout-release"),
     path("cancel/", CancelSubscriptionView.as_view(), name="billing-cancel"),
+    path("portal/", PortalSessionView.as_view(), name="billing-portal"),
     path("webhook/", PaddleWebhookView.as_view(), name="billing-webhook"),
 ]

@@ -27,7 +27,7 @@ The rolling 24-hour cutoff includes the boundary. An event still counts at exact
 
 ## One active Paddle subscription per user
 
-Checkout and webhook processing serialize on the user row. Checkout returns 409 with `subscription_active` while the subscription is active, trialing, paused or past due. Paused and past-due subscriptions can resume, so a new purchase stays blocked. Scheduled cancellation keeps this guard until cancellation takes effect. Plan access follows the separate entitlement expiry, including the two-day renewal grace period. If the mirror remains active after expiry, reconcile with Paddle before offering a new purchase.
+Checkout and webhook processing serialize on the user row. Checkout returns 409 with `subscription_active` while the subscription is active, trialing, paused or past due. Paused and past-due subscriptions can resume, so a new purchase stays blocked. Scheduled cancellation keeps this guard until cancellation takes effect. Plan access follows the separate entitlement expiry, including the two-day renewal grace period. A past-due subscription keeps access while Paddle retries the payment. A pause or cancellation ends it. If the mirror remains active after expiry, reconcile with Paddle before offering a new purchase.
 
 Checkout returns a unique `checkout_id`. Until a subscription activates, a second attempt receives 409 with `checkout_pending`. Release a confirmed unpaid checkout by posting its ID to `/api/billing/checkout/release/` as the same user. A late close cannot release another attempt. An abandoned checkout expires after 30 minutes. Never release a completed or uncertain payment for automatic retry.
 
@@ -41,7 +41,7 @@ The guard coordinates application requests. An already issued Paddle overlay can
 2. **Per user:** the first subscription that is not canceled is current. A second one is recorded but does not replace access. It takes over when the first is canceled, whichever event arrives first.
 3. **No change, no write:** a replay, an older event or a conflicting subscription leaves the entitlement, a requested cancellation and any newer checkout untouched.
 
-An active event with an unknown price grants nothing, but stays recorded. Run `manage.py setup_billing`, then replay the event in Paddle to apply it. A cancellation, pause or past-due event with an unknown price still applies. Active or trialing events without a valid period end are not recorded.
+An active, trialing or past-due event with an unknown price grants nothing, but stays recorded. Run `manage.py setup_billing`, then replay the event in Paddle to apply it. A cancellation or pause with an unknown price still applies. Active, trialing or past-due events without a valid period end are not recorded.
 
 A subscription row written before the event table existed becomes a baseline event at its last local update. Older events cannot change that subscription, and older events of other subscriptions are ignored because the history before the baseline is unknown. Check provider history for delayed events during rollout.
 
