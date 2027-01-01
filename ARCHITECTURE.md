@@ -81,7 +81,7 @@ When retrieval returns no usable result or a provider/store call fails, the serv
 
 DRF runs authentication, permissions, throttling, validation and quota admission in the synchronous view. Under ASGI, Django runs that view in a request thread. The response uses the provider's native `achat_stream` iterator. A synchronous iterator here would make Django collect the entire response before sending it. WSGI and the synchronous API client still use `chat_stream`.
 
-Django runs retrieval and accounting on the same request thread through `sync_to_async`. Fireworks and Gemini read the model response asynchronously, so cancellation can interrupt a pending read. The application requests the next chunk only after the previous send returns. If cancellation occurs during a send, `ChatStreamResponse` closes the suspended generator and its provider client. See [disconnect and billing semantics](docs/I1_QUOTA_BILLING_INVARIANTS.md#daily-ai-usage) for the Cloud Run limitation.
+Django runs retrieval and accounting on the same request thread through `sync_to_async`. Fireworks and Gemini read the model response asynchronously, so cancellation can interrupt a pending read. The application requests the next chunk only after the previous send returns. If cancellation occurs during a send, `ChatStreamResponse` closes the suspended generator and its provider client. See [disconnect and billing semantics](docs/I1_QUOTA_BILLING_INVARIANTS.md#daily-ai-usage) for what Cloud Run reports.
 
 The Cockroach vector-store adapter uses Django's database connection. Its `video_transcript_chunks` table stores content, chunk position, and vectors, with cosine-distance ordering for similarity search. Vector dimensions come from the embedding result.
 
@@ -89,7 +89,7 @@ The Cockroach vector-store adapter uses Django's database connection. Its `video
 
 `account.User` uses a UUID primary key and email as the login identifier. Email/password registration creates an inactive account and sends a verification link. Google sign-in validates a Google ID token through the OAuth provider.
 
-DRF SimpleJWT issues access and refresh tokens. Access tokens last five minutes and refresh tokens last seven days. Logout blacklists the refresh token. `POST /api/account/delete/` deletes an account after re-authentication (password, or a fresh Google sign-in for Google-only accounts) and is refused while a subscription is active; database records are removed in one transaction and storage objects through a retried deletion queue (see [NOTES_SYNC.md](./docs/NOTES_SYNC.md#account-deletion)). Clients manage access-token renewal and retry; authorization decisions remain on the backend. Django's built-in staff, superuser, and model-permission system controls administrative access.
+DRF SimpleJWT issues access and refresh tokens. Access tokens last five minutes and refresh tokens last seven days. Each refresh blacklists the submitted token and returns a single-use replacement ([rollout](docs/RELEASE.md#jwt-refresh-token-rotation-and-installed-clients)). Logout blacklists every refresh token of the session. `POST /api/account/delete/` deletes an account after re-authentication (password, or a fresh Google sign-in for Google-only accounts) and is refused while a subscription is active; database records are removed in one transaction and storage objects through a retried deletion queue (see [NOTES_SYNC.md](./docs/NOTES_SYNC.md#account-deletion)). Clients manage access-token renewal and retry; authorization decisions remain on the backend. Django's built-in staff, superuser, and model-permission system controls administrative access.
 
 ## Plans and usage
 
@@ -142,7 +142,7 @@ The extension reads captions through its platform adapter and supplies transcrip
 
 ## Runtime and verification
 
-The Docker build installs dependencies into a virtual environment, collects static assets, and packages the application with the database CA certificate. The container runs as a non-root user and starts Django's ASGI application through Uvicorn. Cloud Run supplies the listening port; `/health/` returns a lightweight health response.
+The Docker build installs dependencies into a virtual environment, collects static assets, and packages the application with the database CA certificate. The container runs as a non-root user and starts Django's ASGI application through Granian, which accepts HTTP/1.1 and cleartext HTTP/2. Cloud Run supplies the listening port and connects over HTTP/2, so it can report a client that leaves; `/health/` returns a lightweight health response.
 
 Configuration lives in `core/settings.py`; environment loading uses `python-dotenv`. The development settings include permissive CORS and host handling. Deployment settings and credentials should be reviewed for the target environment.
 

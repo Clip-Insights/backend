@@ -39,6 +39,10 @@ steps:
     secretEnv: [DATABASE_HOST, DATABASE_USER, DATABASE_PASSWORD]
     timeout: 120s
 
+  # --use-http2 makes Cloud Run report a client that leaves, so chat can stop without a
+  # charge. Only the h2c server in entrypoint.sh can answer it, and later revisions keep
+  # the setting. To revert that server, replace the flag with --no-use-http2. Do not just
+  # delete it. See "HTTP/2 to the container" in docs/RELEASE.md.
   - id: Deploy
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
     entrypoint: gcloud
@@ -48,6 +52,7 @@ steps:
       - update
       - $_SERVICE_NAME
       - --platform=managed
+      - --use-http2
       - "--image=$_AR_HOSTNAME/$_AR_PROJECT_ID/$_AR_REPOSITORY/$REPO_NAME/$_SERVICE_NAME:$COMMIT_SHA"
       - --labels=managed-by=gcp-cloud-build-deploy-cloud-run,commit-sha=$COMMIT_SHA,gcb-build-id=$BUILD_ID,gcb-trigger-id=$_TRIGGER_ID
       - --region=$_DEPLOY_REGION

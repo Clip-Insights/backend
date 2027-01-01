@@ -17,7 +17,6 @@ dependencies = [
     "requests>=2.34.2",
     "psycopg[binary,pool]>=3.3.2",
     "django-cockroachdb>=6.0",
-    "uvicorn>=0.40.0",
     "instructor>=1.15.4",
     "openai>=1.0.0",
     "resend>=2.32.2",
@@ -25,11 +24,14 @@ dependencies = [
     "whitenoise>=6.12.0",
     "langchain-core>=1.9.4",
     "pydantic>=2.12.5",
+    # 3.0 drops granian.server.embed, which core/server_testing.py uses.
+    "granian>=2.8.10,<3",
 ]
 
 [dependency-groups]
 dev = [
     "coverage>=7.18.0",
+    "h2>=4.4.1",
     "mypy==2.5.0",
     "openapi-schema-validator==0.9.0",
     "pytest>=9.1.1",

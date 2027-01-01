@@ -101,9 +101,9 @@ Before removing any alias or reader, the release owner should record supported c
 
 ### Chat streaming
 
-Run `./scripts/test-backend videos/test_chat_asgi.py videos/test_chat_contract.py` in the isolated container. The socket tests start one Uvicorn worker and local Fireworks and Gemini HTTP doubles. The contract tests compare both aliases with the [v1 fixtures](../contracts/chat/v1/README.md). The backend emits `Error:` frames. The raw legacy error remains a client compatibility fixture.
+Run `./scripts/test-backend videos/test_chat_asgi.py videos/test_chat_contract.py` in the isolated container. The socket tests start one Granian worker, the server in `entrypoint.sh`, and local Fireworks and Gemini HTTP doubles. The contract tests compare both aliases with the [v1 fixtures](../contracts/chat/v1/README.md). The backend emits `Error:` frames. The raw legacy error remains a client compatibility fixture.
 
-[Cloud Run response streaming](https://docs.cloud.google.com/run/docs/triggering/https-request#response_streaming) works with Uvicorn's chunked HTTP/1.1 response. WhiteNoise serves compressed static assets. Chat has no gzip middleware or fixed content length. A buffering header cannot make a proxy relay disconnects. [Cloud Run normally downgrades requests to HTTP/1](https://docs.cloud.google.com/run/docs/configuring/http2). End-to-end HTTP/2 requires a server that accepts cleartext HTTP/2.
+[Cloud Run response streaming](https://docs.cloud.google.com/run/docs/triggering/https-request#response_streaming) works over HTTP/2 to the container. WhiteNoise serves compressed static assets. Chat has no gzip middleware or fixed content length. A buffering header cannot make a proxy relay disconnects. [Cloud Run downgrades requests to HTTP/1](https://docs.cloud.google.com/run/docs/configuring/http2) unless the service deploys with `--use-http2` and its server accepts cleartext HTTP/2. [RELEASE.md](RELEASE.md#http2-to-the-container) covers that pair and its rollback.
 
 After deployment, use a dedicated test account and an approved test provider or approved live test budget. Use the same public hostname as the extension.
 
@@ -139,7 +139,7 @@ Even when base and candidate have identical migrations, steps 2–5 still run as
 
 ## Cloud Run
 
-The [development guide](DEVELOPMENT.md) documents a Docker image with Uvicorn. The intended target is the `clipinsights` service in `europe-west1`. The health view reported healthy with version `unknown`. The Cloud Run credential required reauthentication and GitHub returned no deployment records. Current traffic revision, image digest, source commit, deployers and automation remain unverified. The production Dockerfile still uses floating Python 3.13 and uv versions. The exact tool pins here apply to local verification and future CI. [RELEASE.md](RELEASE.md) describes the release evidence, the separation of scheduled live checks from the PR gate and the Cloud Run recovery drill (L1, L2).
+The [development guide](DEVELOPMENT.md) documents the Docker image. The intended target is the `clipinsights` service in `europe-west1`. The health view reported healthy with version `unknown`. The Cloud Run credential required reauthentication and GitHub returned no deployment records. Current traffic revision, image digest, source commit, deployers and automation remain unverified. The production Dockerfile still uses floating Python 3.13 and uv versions. The exact tool pins here apply to local verification and future CI. [RELEASE.md](RELEASE.md) describes the release evidence, the separation of scheduled live checks from the PR gate and the Cloud Run recovery drill (L1, L2).
 
 Before release, the operator should map the serving revision and image digest to a verified commit, record the last compatible revision and verify migration compatibility. For recovery, route traffic back to that compatible revision and check health, login, a read and a controlled write. If the old binary cannot use the current schema, prepare a compatible forward fix. No production change or rollback rehearsal was made for this baseline.
 

@@ -22,7 +22,7 @@ import numbers by roughly 3-10x because startup CPU is throttled).
    now the image ships `.pyc` files.
 3. **Plan lookups cached in-process for 60 s** (`plans/services.py`) — every
    gated endpoint was fetching the Plan row per request.
-4. **`--lifespan off`** in `entrypoint.sh` — skips uvicorn's lifespan probe.
+4. **`--interface asginl`** in `entrypoint.sh` skips the ASGI lifespan events, which Django does not support.
 
 ## Cloud Run settings (not code — set on the service)
 

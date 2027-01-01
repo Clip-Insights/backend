@@ -132,8 +132,8 @@ def test_production_enforces_cors_ssl_cookies_conservative_hsts_and_safe_jwt_def
     }
     assert cfg["JWT_ACCESS_SECONDS"] == 300
     assert cfg["JWT_REFRESH_DAYS"] == 7
-    assert cfg["JWT_ROTATE_REFRESH_TOKENS"] is False
-    assert cfg["JWT_BLACKLIST_AFTER_ROTATION"] is False
+    assert cfg["JWT_ROTATE_REFRESH_TOKENS"] is True
+    assert cfg["JWT_BLACKLIST_AFTER_ROTATION"] is True
     assert cfg["THROTTLE_ACCOUNT_DELETE"] == "5/hour"
     assert cfg["THROTTLE_PASSWORD_CHANGE"] == "5/hour"
     assert cfg["GOOGLE_APPLICATION_CREDENTIALS"] == ""
@@ -152,8 +152,8 @@ def test_production_reads_env_overrides_for_hosts_hsts_jwt_rotation_and_credenti
             "SECURE_HSTS_PRELOAD": "True",
             "JWT_ACCESS_TOKEN_LIFETIME_MINUTES": "15",
             "JWT_REFRESH_TOKEN_LIFETIME_DAYS": "14",
-            "JWT_ROTATE_REFRESH_TOKENS": "True",
-            "JWT_BLACKLIST_AFTER_ROTATION": "True",
+            "JWT_ROTATE_REFRESH_TOKENS": "False",
+            "JWT_BLACKLIST_AFTER_ROTATION": "False",
             "THROTTLE_PASSWORD_CHANGE": "10/hour",
             "GOOGLE_APPLICATION_CREDENTIALS": "/secrets/ga4/service-account.json",
             "GOOGLE_ANALYTICS_PROPERTY_ID": "999999999",
@@ -171,8 +171,8 @@ def test_production_reads_env_overrides_for_hosts_hsts_jwt_rotation_and_credenti
     assert cfg["SECURE_HSTS_PRELOAD"] is True
     assert cfg["JWT_ACCESS_SECONDS"] == 900
     assert cfg["JWT_REFRESH_DAYS"] == 14
-    assert cfg["JWT_ROTATE_REFRESH_TOKENS"] is True
-    assert cfg["JWT_BLACKLIST_AFTER_ROTATION"] is True
+    assert cfg["JWT_ROTATE_REFRESH_TOKENS"] is False
+    assert cfg["JWT_BLACKLIST_AFTER_ROTATION"] is False
     assert cfg["THROTTLE_PASSWORD_CHANGE"] == "10/hour"
     assert cfg["GOOGLE_APPLICATION_CREDENTIALS"] == "/secrets/ga4/service-account.json"
     assert cfg["GOOGLE_ANALYTICS_PROPERTY_ID"] == "999999999"
@@ -194,7 +194,7 @@ def test_blank_allowed_hosts_falls_back_to_production_defaults():
     ]
 
 
-def test_development_disables_https_only_defaults_and_jwt_rotation():
+def test_development_disables_https_only_defaults_and_keeps_jwt_rotation():
     cfg = load_settings({"DJANGO_ENV": "development"})
     assert cfg["DEBUG"] is True
     assert cfg["CORS_ALLOW_ALL_ORIGINS"] is True
@@ -205,8 +205,8 @@ def test_development_disables_https_only_defaults_and_jwt_rotation():
     assert cfg["SECURE_HSTS_SECONDS"] == 0
     assert cfg["SECURE_HSTS_INCLUDE_SUBDOMAINS"] is False
     assert cfg["SECURE_HSTS_PRELOAD"] is False
-    assert cfg["JWT_ROTATE_REFRESH_TOKENS"] is False
-    assert cfg["JWT_BLACKLIST_AFTER_ROTATION"] is False
+    assert cfg["JWT_ROTATE_REFRESH_TOKENS"] is True
+    assert cfg["JWT_BLACKLIST_AFTER_ROTATION"] is True
 
 
 def test_staging_enforces_strict_cors_with_exact_unpacked_dev_extension_origin():
@@ -298,8 +298,8 @@ print(json.dumps({
     assert data["emb_fireworks_model"] == "nomic-ai/nomic-embed-text-v1.5"
     assert data["storage_public_base"] == "https://demo-bucket.s3.us-west-004.backblazeb2.com"
     assert data["paddle_env"] == "sandbox"
-    assert data["jwt_rotate"] is False
-    assert data["jwt_blacklist"] is False
+    assert data["jwt_rotate"] is True
+    assert data["jwt_blacklist"] is True
     assert data["password_change_throttle"] == "5/hour"
 
 

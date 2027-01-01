@@ -2,7 +2,6 @@
 import asyncio
 import json
 import os
-import socket
 from contextlib import ExitStack, contextmanager
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -10,7 +9,6 @@ from threading import Event, Thread
 from time import monotonic, sleep
 from unittest.mock import patch
 
-import uvicorn
 from django.contrib.auth import get_user_model
 from django.db import connection
 from django.test import TransactionTestCase
@@ -18,6 +16,7 @@ from rest_framework.throttling import UserRateThrottle
 from rest_framework_simplejwt.tokens import AccessToken
 
 from core.asgi import application
+from core.server_testing import H2CConnection, serve
 from plans.models import Plan, UsageEvent
 from videos.test_chat_contract import CHAT_ROUTES, DONE_MARKER, SYNTHETIC_PAYLOAD
 
@@ -50,22 +49,6 @@ class Provider(BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass
-
-
-@contextmanager
-def serve(app=application):
-    config = uvicorn.Config(app, lifespan="off", log_config=None, access_log=False)
-    server = uvicorn.Server(config)
-    with socket.create_server(("127.0.0.1", 0)) as sock:
-        port = sock.getsockname()[1]
-        thread = Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
-        thread.start()
-        try:
-            yield port
-        finally:
-            server.should_exit = True
-            thread.join(15)
-            assert not thread.is_alive(), "ASGI requests did not finish"
 
 
 class ChatASGITests(TransactionTestCase):
@@ -181,6 +164,73 @@ class ChatASGITests(TransactionTestCase):
                             self.assertEqual(response.read(len(expected)), expected)
                     self.assertTrue(closed.wait(5), "upstream socket still open")
                 self.assertEqual(self.usage.count(), 0)
+
+    def test_h2c_stream_reset_closes_upstream_and_keeps_the_connection(self):
+        """Cloud Run reports a client that left by resetting its stream on a shared connection."""
+        for tokens, expected in [((), b""), (("Hi",), FIRST), (("Hi", "\nworld"), FIRST + LAST)]:
+            waiting, closed, finish = Event(), Event(), Event()
+
+            def abandoned(handler):
+                for text in tokens:
+                    handler.token(text, "stop" if text == "\nworld" else None)
+                waiting.set()
+                handler.connection.settimeout(10)
+                try:
+                    if not handler.connection.recv(1):
+                        closed.set()
+                except ConnectionResetError:
+                    closed.set()
+                except TimeoutError:
+                    handler.done()
+
+            def completed(handler):
+                handler.token("Hi")
+                if finish.wait(10):
+                    handler.token("\nworld")
+                    handler.done()
+
+            body = json.dumps(SYNTHETIC_PAYLOAD).encode()
+            with self.subTest(tokens=tokens), serve() as port, H2CConnection(port) as client:
+                self.usage.all().delete()
+                self.provider.reply = abandoned
+                left = client.request("POST", CHAT_ROUTES[0], self.headers, body)
+                self.assertTrue(waiting.wait(10))
+                if expected:
+                    self.assertEqual(client.read(left, len(expected)), expected)
+                self.provider.reply = completed
+                stayed = client.request("POST", CHAT_ROUTES[0], self.headers, body)
+                self.assertEqual(client.read(stayed, len(FIRST)), FIRST)
+
+                client.reset(left)
+                self.assertTrue(closed.wait(2), "upstream socket still open")
+                finish.set()
+                self.assertEqual(client.read(stayed), FIRST + LAST + DONE_MARKER)
+                self.assertEqual(self.usage.count(), 1)
+            self.assertEqual(self.usage.count(), 1)
+
+    def test_h2c_chat_streams_on_both_routes_and_is_charged_once(self):
+        finish = Event()
+
+        def reply(handler):
+            handler.token("Hi")
+            if finish.wait(10):
+                handler.token("\nworld")
+                handler.done()
+
+        self.provider.reply = reply
+        with serve() as port, H2CConnection(port) as client:
+            body = json.dumps(SYNTHETIC_PAYLOAD).encode()
+            streams = [client.request("POST", route, self.headers, body) for route in CHAT_ROUTES]
+            for stream in streams:
+                self.assertEqual(client.read(stream, len(FIRST)), FIRST)
+                self.assertEqual(client.status(stream), 200)
+                self.assertEqual(client.headers[stream]["content-type"], "text/event-stream")
+                self.assertNotIn("content-encoding", client.headers[stream])
+            self.assertEqual(self.usage.count(), 0)
+            finish.set()
+            for stream in streams:
+                self.assertEqual(client.read(stream), FIRST + LAST + DONE_MARKER)
+        self.assertEqual(self.usage.count(), len(CHAT_ROUTES))
 
     def test_blocked_send_does_not_read_ahead_and_closes_on_disconnect(self):
         advanced, closed = Event(), Event()

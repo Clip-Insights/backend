@@ -1813,8 +1813,7 @@
         "properties": {
           "refresh": {
             "minLength": 1,
-            "type": "string",
-            "writeOnly": true
+            "type": "string"
           }
         },
         "required": [

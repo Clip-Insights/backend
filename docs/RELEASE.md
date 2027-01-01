@@ -30,7 +30,7 @@ The release candidate workflow runs on the exact SHA of a successful `Verify` pu
 
 1. `gate.py gate` refuses the SHA unless it is the current tip of `origin/main` and the latest `backend-verify` run from GitHub Actions on that SHA completed successfully. A re-run that failed after a success holds the release. Missing, pending, skipped or same-named checks from another app also hold it.
 2. The image is built with `SOURCE_REVISION=<sha>`, which sets the `org.opencontainers.image.revision` label. The CockroachDB certificate download happens here, in release setup, and never in offline tests.
-3. `qualify_image.py` runs the image with `--network none` and checks the revision label, non-root user and entrypoint, installed packages against `uv export --frozen --no-dev`, a parseable certificate at `/app/root.crt`, the absence of `.env` files, and `manage.py check --deploy` under `DJANGO_ENV=production` with a fresh synthetic secret and an unresolvable database host.
+3. `qualify_image.py` runs the image with `--network none` and checks the revision label, non-root user and entrypoint, installed packages against `uv export --frozen --no-dev`, a parseable certificate at `/app/root.crt`, the absence of `.env` files, an h2c request to the started server and its exit on SIGTERM, and `manage.py check --deploy` under `DJANGO_ENV=production` with a fresh synthetic secret and an unresolvable database host.
 4. `./scripts/test-backend --rehearse-migrations` upgrades an empty database from the previous release commit in [previous_release.json](../scripts/release/previous_release.json) to the candidate, then checks that the previous release's models still read and write ([migration rehearsal](UPGRADE_REHEARSAL.md)).
 5. `gate.py evidence` writes `release-evidence.json`. It refuses mismatched SHAs, a failed or unidentified image, or a rehearsal that did not run on this commit from the previous release. The record holds the source SHA, required check run IDs, Python and uv pins, `uv.lock` and Dockerfile digests, contract tree digests, the image ID, the target and the previous known-good release.
 
@@ -86,6 +86,8 @@ gcloud run services describe clipinsights --region europe-west1 --format='value(
 gcloud run services update-traffic clipinsights --region europe-west1 --to-revisions <previous-revision>=100
 ```
 
+The HTTP/2 setting moves with the revision. A later deploy needs more care: see [HTTP/2 to the container](#http2-to-the-container).
+
 After moving traffic, check `/health/`, then one existing read and one write with the controlled account once `live-authenticated-smoke` exists. Migrations in this repository are additive. If a migration is not, the release owner must confirm that the previous image can run against the new schema before releasing. Restore data only through a rehearsed, authorized CockroachDB procedure. None exists yet.
 
 Record each rehearsal here with the date, operator, revisions involved, commands run and the time to recover. **No rehearsal has been recorded.**
@@ -100,14 +102,24 @@ Publish and merge the backend commit to `main` **before** merging client PRs (`w
 2. Merge the backend PR to `main` and note the final commit SHA on `origin/main`.
 3. If the backend PR is squashed or rebased on merge, re-run `node scripts/http-contract.mjs /path/to/backend <final-main-sha>` in `web-app`, `chrome-extension`, and `main-site` (if catalog contracts changed) so every `contracts/http/lock.json` pins the real commit SHA on `origin/main`. Never fabricate a SHA.
 
-### Staged JWT refresh-token rotation and lost-response re-authentication
+### JWT refresh-token rotation and installed clients
 
-`JWT_ROTATE_REFRESH_TOKENS` and `JWT_BLACKLIST_AFTER_ROTATION` both default to `False` so installed clients that do not persist rotated refresh tokens (such as Chrome extension `v4.1.0` and older open web tabs) continue working on subsequent refreshes. Enable rotation strictly in stages:
+Access tokens last 5 minutes (`JWT_ACCESS_TOKEN_LIFETIME_MINUTES`). `JWT_ROTATE_REFRESH_TOKENS` and `JWT_BLACKLIST_AFTER_ROTATION` default to `True`. Each refresh returns a new refresh token, and a rotated token works once.
 
-1. **Clients first:** Deploy this backend release with both flags `False`, then ship the rotation-aware web app (with Web Locks cross-tab serialization) and Chrome extension `4.1.1+` (with the service-worker auth coordinator).
-2. **Verify adoption, then rotate without blacklisting:** Once the updated web app and Chrome extension are live and adopted, set `JWT_ROTATE_REFRESH_TOKENS=True` while keeping `JWT_BLACKLIST_AFTER_ROTATION=False`. Updated clients persist rotated refresh tokens while remaining legacy clients can still refresh.
-3. **Confirm lost-response re-authentication trade-off before enabling blacklisting:** When `JWT_ROTATE_REFRESH_TOKENS=True` and `JWT_BLACKLIST_AFTER_ROTATION=True`, single-use replay protection is strictly enforced — there is intentionally **no** server-side grace window or replay allowance. If the server rotates and blacklists a refresh token and the HTTP response is lost before the client persists the new token (network drop, timeout, tab close, or service-worker termination), the client retains the old token, receives `401` on its next refresh attempt, and signs the user out cleanly so they re-authenticate. Confirm that serialized client refresh and this re-authentication UX are acceptable before proceeding.
-4. **Enable blacklisting after legacy tokens expire:** After confirming legacy client usage has aged out past `JWT_REFRESH_TOKEN_LIFETIME_DAYS` (7 days default), set `JWT_BLACKLIST_AFTER_ROTATION=True` to enforce single-use replay protection.
+Each successful refresh immediately blacklists the submitted token, including the original sign-in token. Clients must save the replacement. Extension 4.1.0 and older ignore it and receive a 401 on the next refresh. Those users must update and sign in again. Other sessions remain active.
+
+- **Lost responses.** If a client never receives the answer to a rotated token, its next refresh gets `401` and the user signs in again. There is no grace period for rotated tokens.
+- **Old web app tabs.** Tabs still running a version from before 24 December 2026 do not store rotated tokens. One that shares a browser with an updated tab can sign that browser out once. Reloading the tab fixes it.
+
+Before the release, check that the service does not override the defaults. This prints variable names only:
+
+```sh
+gcloud run services describe clipinsights --region europe-west1 --format='value(spec.template.spec.containers[0].env[].name)' | tr ';' '\n' | grep '^JWT_'
+```
+
+An old `JWT_ROTATE_REFRESH_TOKENS=False` or `JWT_BLACKLIST_AFTER_ROTATION=False` on the service keeps rotation off. Schedule the [token cleanup](#scheduled-expired-token-and-throttle-history-cleanup) first, because every refresh now adds a database row.
+
+**Turning it off.** Set `JWT_ROTATE_REFRESH_TOKENS=False`, or route traffic to the previous revision. Both accept the rotated tokens that clients already hold, so nobody is signed out. Tokens that are already blacklisted stay blacklisted.
 
 ### Scheduled expired-token and throttle-history cleanup
 
@@ -122,6 +134,68 @@ python manage.py cleanup_expired_tokens --batch-size 1000
 ```
 
 Password change, password reset, and account deletion revoke only **unexpired** `OutstandingToken` rows via batched `bulk_create(..., ignore_conflicts=True)`, so running `cleanup_expired_tokens` daily keeps both revocation and storage bounded. (SimpleJWT's built-in `flushexpiredtokens` also exists, but `cleanup_expired_tokens` deletes in bounded batches and also prunes expired `ThrottleAttempt` rows.)
+
+### HTTP/2 to the container
+
+Cloud Run reports a client that leaves only over HTTP/2 ([Google's documentation](https://docs.cloud.google.com/run/docs/troubleshooting#client-disconnect)). Without that signal, a chat runs to the end and charges someone who already left. Two settings work as a pair:
+
+- [entrypoint.sh](../entrypoint.sh) starts Granian with `--http auto`, which accepts HTTP/1.1 and cleartext HTTP/2 (h2c) on one port.
+- [cloudbuild.yaml](../cloudbuild.yaml) deploys with `--use-http2`.
+
+| Image | HTTP/2 setting | Result |
+| --- | --- | --- |
+| Granian | on | Correct |
+| Granian | off | Works over HTTP/1.1, but people who leave are charged again |
+| Uvicorn (older images) | on | **Every request fails** |
+
+`./scripts/verify` fails when the pair is broken, and [qualify_image.py](../scripts/release/qualify_image.py) sends an h2c request to the built image. Neither proves what Cloud Run does, so try the release without public traffic first.
+
+**Try it without public traffic.** A merge to `main` deploys to everyone unless traffic is pinned first. Only a release approver runs these steps.
+
+```sh
+SVC="clipinsights --region europe-west1"   # in zsh, use ${=SVC}
+TEST_HOST=h2c---clipinsights-159611886407.europe-west1.run.app
+
+# 1. Note the serving revision and whether ALLOWED_HOSTS is set, then pin traffic.
+gcloud run services describe $SVC --format='value(status.traffic)'
+gcloud run services describe $SVC --format='value(spec.template.spec.containers[0].env[].name)'
+gcloud run services update-traffic $SVC --to-revisions <serving-revision>=100
+
+# 2. Merge. The new revision gets no traffic. Then make a test revision that accepts its own address.
+#    If ALLOWED_HOSTS was set, start from its current value instead of this default list.
+gcloud run services update $SVC --no-traffic --tag h2c --update-env-vars \
+  "^@^ALLOWED_HOSTS=clipinsights-159611886407.europe-west1.run.app,api.clipinsights.org,localhost,127.0.0.1,$TEST_HOST"
+gcloud run revisions describe <test-revision> --region europe-west1 --format='value(spec.containers[0].ports[0].name)'   # h2c
+
+# 3. Run the checks below against the address that gcloud printed for the tag. If it is not $TEST_HOST,
+#    repeat step 2 with the printed host.
+
+# 4. Remove the test address (or restore the earlier value), then send traffic to the newest revision.
+gcloud run services update $SVC --no-traffic --remove-env-vars ALLOWED_HOSTS
+gcloud run services update-traffic $SVC --remove-tags h2c
+gcloud run services update-traffic $SVC --to-latest
+```
+
+The test revision uses the production database and providers, so use a controlled account and an approved budget. Check:
+
+1. `/health/`, `/static/admin/css/base.css`, sign-in, and a PDF upload.
+2. The four [chat streaming checks](VALIDATION.md#chat-streaming). Leave once before the first token and once midway, and confirm that neither adds a use. Then confirm that the provider request stopped.
+3. After traffic moves, one Paddle notification replayed from the dashboard returns 200.
+
+**Roll back.** The HTTP/2 setting belongs to each revision, so moving traffic restores the old server and its setting together:
+
+```sh
+gcloud run services update-traffic $SVC --to-revisions <previous-revision>=100
+```
+
+Traffic then stays pinned. Later deploys receive none until someone runs `--to-latest`.
+
+New revisions copy the HTTP/2 setting from the newest one, even after a traffic rollback. Reverting the commit removes `--use-http2` from the build, but Cloud Run keeps the setting on and Uvicorn would fail every request. So:
+
+- **Reverting in Git:** in the same pull request, put `- --no-use-http2` where `- --use-http2` was in `cloudbuild.yaml`.
+- **Deploying an older image by hand:** `gcloud run services update $SVC --image <old-image> --no-use-http2`.
+
+**Request size.** Cloud Run limits HTTP/1 request bodies to 32 MiB and [does not limit them over HTTP/2](https://docs.cloud.google.com/run/quotas). [core/asgi.py](../core/asgi.py) keeps the 32 MiB limit and answers 413. The Premium plan lists 50 MB per file, which was already out of reach behind Cloud Run's limit.
 
 ### Conservative HSTS ramp-up
 

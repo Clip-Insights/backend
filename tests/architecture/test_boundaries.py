@@ -36,7 +36,7 @@ FRAMEWORK_DEPENDENCIES = frozenset({
     "psycopg",
     "pydantic",
     "python-dotenv",
-    "uvicorn",
+    "granian",
     "whitenoise",
 })
 

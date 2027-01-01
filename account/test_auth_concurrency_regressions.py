@@ -28,6 +28,7 @@ from rest_framework_simplejwt.tokens import RefreshToken, UntypedToken
 
 from account.concurrency_testing import PausePoint, race_for_user_lock
 from account.deletion import delete_account
+from account.tokens import get_tokens_for_user
 from files.models import File, Folder
 from integrations.registry import get_private_storage, get_storage
 from plans.models import Plan, ThrottleAttempt
@@ -1203,7 +1204,7 @@ class LogoutRefreshConcurrencyTests(_PlanPreservingTransactionTestCase):
                     self.assertEqual(refresh(other_session["refresh"]).status_code, status.HTTP_200_OK)
 
     def test_legacy_token_without_sid_and_staged_ancestor_revocation(self):
-        """Legacy refresh tokens without a `sid` claim work in default and rotation modes."""
+        """Legacy refresh tokens without a `sid` claim work with rotation off and on."""
         # Plain RefreshToken.for_user mimics a pre-deploy legacy token with no `sid` claim.
         legacy_a = RefreshToken.for_user(self.user)
         self.assertNotIn("sid", legacy_a.payload)
@@ -1211,10 +1212,10 @@ class LogoutRefreshConcurrencyTests(_PlanPreservingTransactionTestCase):
         auth_a = {"HTTP_AUTHORIZATION": f"Bearer {legacy_a.access_token}"}
 
         client = APIClient()
-        # Default mode (rotation off): legacy token refreshes repeatedly and does not emit `refresh`.
-        default_refresh = client.post("/api/account/refresh-token/", {"refresh": str(legacy_a)}, format="json")
-        self.assertEqual(default_refresh.status_code, status.HTTP_200_OK)
-        self.assertNotIn("refresh", default_refresh.json())
+        with patch.object(simplejwt_serializers, "api_settings", _jwt_settings(rotate=False, blacklist=False)):
+            unrotated = client.post("/api/account/refresh-token/", {"refresh": str(legacy_a)}, format="json")
+        self.assertEqual(unrotated.status_code, status.HTTP_200_OK)
+        self.assertNotIn("refresh", unrotated.json())
 
         # Staged rotation mode (rotate=True, blacklist=False): logging out rotated R2 also revokes ancestor R1.
         staged_cfg = _jwt_settings(rotate=True, blacklist=False)
@@ -1239,6 +1240,23 @@ class LogoutRefreshConcurrencyTests(_PlanPreservingTransactionTestCase):
             still_ok_b = client.post("/api/account/refresh-token/", {"refresh": str(legacy_b)}, format="json")
             self.assertEqual(still_ok_b.status_code, status.HTTP_200_OK)
 
-    def test_rotation_flags_remain_off_by_default(self):
-        self.assertFalse(settings.SIMPLE_JWT["ROTATE_REFRESH_TOKENS"])
-        self.assertFalse(settings.SIMPLE_JWT["BLACKLIST_AFTER_ROTATION"])
+    def test_simultaneous_use_of_a_rotated_token_mints_one_successor(self):
+        def refresh(token):
+            return APIClient().post("/api/account/refresh-token/", {"refresh": token}, format="json")
+
+        rotated = refresh(get_tokens_for_user(self.user)["refresh"]).json()["refresh"]
+        paused_in_lock = PausePoint()
+        original_blacklist = RefreshToken.blacklist
+
+        def paused_blacklist(token):
+            paused_in_lock()
+            return original_blacklist(token)
+
+        with patch.object(RefreshToken, "blacklist", paused_blacklist):
+            first, second = race_for_user_lock(
+                lambda: refresh(rotated), lambda: refresh(rotated), paused_in_lock=paused_in_lock
+            )
+        self.assertEqual(first.status_code, status.HTTP_200_OK, first.content)
+        self.assertEqual(second.status_code, status.HTTP_401_UNAUTHORIZED, second.content)
+        self.assertEqual(OutstandingToken.objects.filter(user=self.user).count(), 3)
+        self.assertEqual(refresh(first.json()["refresh"]).status_code, status.HTTP_200_OK)
