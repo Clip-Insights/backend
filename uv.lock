@@ -300,7 +300,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "boto3", specifier = ">=1.42.9" },
-    { name = "django", specifier = ">=6.0.11,<6.1" },
+    { name = "django", specifier = ">=6.0.11,<6.2" },
     { name = "django-cockroachdb", specifier = ">=6.0" },
     { name = "django-cors-headers", specifier = ">=4.9.0" },
     { name = "djangorestframework", specifier = ">=3.18.3" },
@@ -432,28 +432,28 @@ wheels = [
 
 [[package]]
 name = "django"
-version = "6.0.11"
+version = "6.1.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "asgiref" },
     { name = "sqlparse" },
     { name = "tzdata", marker = "sys_platform == 'win32'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/23/db/6a03c235af2b298c5b3c56932629813e42170da8849132bda9938a392d37/django-6.0.11.tar.gz", hash = "sha256:54959d52de552eca94266c7d1ca5eff780245457432b0e8c4b26d43637bbc04e", size = 11021200, upload-time = "2026-12-02T12:54:49.499Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/24/ee/343918ea09635e6971a2ade48e3d5faf44a2fc26d5b2afc83aa818b66ecd/django-6.1.4.tar.gz", hash = "sha256:15426d60693e8d1cdeb73cbbb776a2222a6953cf9e16de32e303bd9581e3cbef", size = 11335413, upload-time = "2026-12-02T12:54:18.173Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/1b/dc/2ab1a854fe68dc801e932416b4187e6b1a83243b7329ec1307124ebab8c4/django-6.0.11-py3-none-any.whl", hash = "sha256:409d1ecf060c390f3538f782bfdd89c459152f477b530eb0285d1e73d17561ed", size = 8381331, upload-time = "2026-12-02T12:54:43.842Z" },
+    { url = "https://files.pythonhosted.org/packages/5e/fa/9d178231a76bcfbf70335e39dabdb7ab78ab31ed8b88592c2e984fc7f506/django-6.1.4-py3-none-any.whl", hash = "sha256:941282c664a01ab88c5d895c53ddcd30bb171df880a8f21cae526823ee6ce57b", size = 8440762, upload-time = "2026-12-02T12:54:11.868Z" },
 ]
 
 [[package]]
 name = "django-cockroachdb"
-version = "6.0"
+version = "6.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "django" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4e/41/93e438a977b69a2afda82765ad432b62060c98bdea900f22e34ff056c853/django_cockroachdb-6.0.tar.gz", hash = "sha256:44ab0f0697e6af78a22311e8ab08246a27fa850d2e22e3769fcb4aa25836ca0d", size = 24911, upload-time = "2025-12-05T14:04:24.081Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/be/79/291b8e777896fed1ab5dcee0cb68b7f92c755a6f9b03e149c5e694cdb21f/django_cockroachdb-6.1.1.tar.gz", hash = "sha256:78c396093b9b8868f9e7ac4b68a0f4e3489160d7c4ce80212295f0a49f71876a", size = 27784, upload-time = "2026-10-21T22:24:37.292Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f2/38/43070374050bd480db410353a6c0b73ed0d579c8f2f0359c95ae7a8a4274/django_cockroachdb-6.0-py3-none-any.whl", hash = "sha256:1026ee6ffa0d6319b8f166e2a02db2a6086537ba83aeee18dbfceea715fb425b", size = 27311, upload-time = "2025-12-05T14:04:22.928Z" },
+    { url = "https://files.pythonhosted.org/packages/d2/fc/75365902f9f5fdbccb857ac2220f6c5bcb04c1c1dd17f6f5932782935199/django_cockroachdb-6.1.1-py3-none-any.whl", hash = "sha256:36d8d2e8d32968dbf17be5d9ea7c8cdc272f00b4ddeb63b89c575dc2ba1caf44", size = 29167, upload-time = "2026-10-21T22:24:36.363Z" },
 ]
 
 [[package]]
