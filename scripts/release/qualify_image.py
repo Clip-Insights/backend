@@ -8,8 +8,9 @@ output for that SHA.
 Checks: the revision label matches the SHA, the image runs as appuser through
 the entrypoint, the installed packages match uv.lock, the CockroachDB
 certificate is present and parses (it is downloaded while building, never in
-offline tests), no .env file was copied in, and Django's deployment checks
-pass with production settings and synthetic, controlled inputs.
+offline tests), no .env file was copied in, the entrypoint answers cleartext
+HTTP/2 as Cloud Run sends it and stops on SIGTERM, and Django's deployment
+checks pass with production settings and synthetic, controlled inputs.
 """
 
 from __future__ import annotations
@@ -45,6 +46,40 @@ except Exception as exc:
     state["cert"] = f"{type(exc).__name__}: {exc}"
 state["dists"] = {d.metadata["Name"]: d.version for d in metadata.distributions() if d.metadata["Name"]}
 print(json.dumps(state))
+"""
+
+# Cloud Run sends cleartext HTTP/2 without an upgrade (--use-http2 in cloudbuild.yaml).
+# The image has no HTTP/2 client, so this writes the frames of one GET /health/.
+SERVER_PROBE = r"""
+import os, signal, socket, subprocess, sys, time
+os.environ["PORT"] = "8080"
+server = subprocess.Popen(["/app/entrypoint.sh"], stdout=sys.stderr)
+deadline = time.monotonic() + 60
+while True:
+    try:
+        conn = socket.create_connection(("127.0.0.1", 8080), timeout=10)
+        break
+    except OSError:
+        if server.poll() is not None or time.monotonic() > deadline:
+            sys.exit("the server did not start")
+        time.sleep(0.1)
+def frame(kind, flags, stream, payload=b""):
+    return len(payload).to_bytes(3, "big") + bytes([kind, flags]) + stream.to_bytes(4, "big") + payload
+get_http, path, authority = b"\x82\x86", b"\x04\x08/health/", b"\x01\x09localhost"
+conn.sendall(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + frame(4, 0, 0) + frame(1, 5, 1, get_http + path + authority))
+reader = conn.makefile("rb")
+while True:
+    head = reader.read(9)
+    if len(head) < 9 or head[:5] == b"HTTP/":
+        sys.exit("the server does not speak cleartext HTTP/2")
+    payload = reader.read(int.from_bytes(head[:3], "big"))
+    if head[3] == 1:
+        break
+if payload[0] != 0x88:
+    sys.exit("GET /health/ over HTTP/2 was not answered with status 200")
+server.send_signal(signal.SIGTERM)
+if server.wait(15) != 0:
+    sys.exit(f"the server exited with {server.returncode} on SIGTERM")
 """
 
 Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
@@ -135,6 +170,11 @@ def qualify(image: str, sha: str, lock_export: str, engine: str = "docker", runn
     locked, unconditional = parse_lock_export(lock_export)
     problems = compare_packages(state["dists"], locked, unconditional)
     record("locked production install", not problems, "; ".join(problems[:20]))
+
+    served = runner([*offline, *controlled_env(), "--entrypoint", "python", image, "-I", "-c", SERVER_PROBE])
+    if served.returncode == ENGINE_ERROR:
+        raise RuntimeError(f"container engine failed: {served.stderr.strip()}")
+    record("cleartext HTTP/2 server", served.returncode == 0, served.stderr.strip()[-2000:])
 
     deploy = runner([*offline, *controlled_env(), "--entrypoint", "python", image,
                      "manage.py", "check", "--deploy", "--fail-level", "ERROR"])

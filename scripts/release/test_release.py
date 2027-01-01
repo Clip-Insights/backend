@@ -337,7 +337,7 @@ colorama==0.4.6 ; sys_platform == 'win32'
 
 
 class FakeEngine:
-    def __init__(self, inspect=None, probe=None, deploy_rc=0):
+    def __init__(self, inspect=None, probe=None, deploy_rc=0, server_rc=0):
         self.inspect = inspect if inspect is not None else {
             "Id": "sha256:" + "2" * 64, "RepoDigests": [],
             "Config": {"User": "appuser", "Cmd": ["/app/entrypoint.sh"],
@@ -345,12 +345,15 @@ class FakeEngine:
         self.probe = probe if probe is not None else {
             "env_files": [], "cert": "ok", "dists": {"Django": "6.0.1", "psycopg": "3.3.2", "pip": "25.0"}}
         self.deploy_rc = deploy_rc
+        self.server_rc = server_rc
         self.calls = []
 
     def __call__(self, cmd):
         self.calls.append(list(cmd))
         if cmd[1:3] == ["image", "inspect"]:
             return subprocess.CompletedProcess(cmd, 0, json.dumps([self.inspect]), "")
+        if qi.SERVER_PROBE in cmd:
+            return subprocess.CompletedProcess(cmd, self.server_rc, "", "")
         if "-c" in cmd:
             return subprocess.CompletedProcess(cmd, 0, "noise\n" + json.dumps(self.probe), "")
         return subprocess.CompletedProcess(cmd, self.deploy_rc, "", "" if self.deploy_rc == 0 else "SystemCheckError")
@@ -389,6 +392,7 @@ class QualifyImageTests(unittest.TestCase):
             "no environment files": FakeEngine(probe={**FakeEngine().probe, "env_files": ["/app/.env"]}),
             "database certificate": FakeEngine(probe={**FakeEngine().probe,
                                                       "cert": "FileNotFoundError: /app/root.crt"}),
+            "cleartext HTTP/2 server": FakeEngine(server_rc=1),
             "production settings check": FakeEngine(deploy_rc=1),
         }
         for name, engine in cases.items():
@@ -421,10 +425,9 @@ class QualifyImageTests(unittest.TestCase):
             qi.parse_lock_export("# nothing\n")
 
     def test_engine_errors_hold_the_release(self):
-        engine = FakeEngine()
-        engine.deploy_rc = qi.ENGINE_ERROR
-        with self.assertRaisesRegex(RuntimeError, "container engine"):
-            self.qualify(engine)
+        for engine in (FakeEngine(deploy_rc=qi.ENGINE_ERROR), FakeEngine(server_rc=qi.ENGINE_ERROR)):
+            with self.assertRaisesRegex(RuntimeError, "container engine"):
+                self.qualify(engine)
 
 
 class ScheduledTests(unittest.TestCase):
@@ -572,6 +575,15 @@ class DeployGateTests(unittest.TestCase):
         self.assertEqual(re.findall(r"manage\.py .*?(?= \|\|)", text), ["manage.py migrate --check --plan"])
         self.assertIn("PGOPTIONS=-c default_transaction_read_only=on", text)
 
+    def test_http2_to_the_container_ships_with_a_server_that_accepts_it(self):
+        """Either one alone breaks production: Cloud Run sends h2c to whatever entrypoint.sh starts."""
+        root = HERE.parents[1]
+        deploy = (root / "cloudbuild.yaml").read_text(encoding="utf-8").split("- id: Deploy\n")[1]
+        self.assertRegex(deploy, r"(?m)^      - --use-http2$")
+        server = re.search(r"(?m)^exec (?:.*\\\n)*.*$", (root / "entrypoint.sh").read_text(encoding="utf-8"))[0]
+        self.assertRegex(server, r"\Aexec granian core\.asgi:application ")
+        self.assertIn("--http auto", server)
+
 
 class WorkflowSeparationTests(unittest.TestCase):
     """Live and external checks stay out of the PR gate; release jobs hold no credentials."""
@@ -637,8 +649,8 @@ class WorkflowSeparationTests(unittest.TestCase):
             "CORS_ALLOWED_ORIGINS=",
             "CSRF_TRUSTED_ORIGINS=",
             "JWT_ACCESS_TOKEN_LIFETIME_MINUTES=",
-            "JWT_ROTATE_REFRESH_TOKENS=False",
-            "JWT_BLACKLIST_AFTER_ROTATION=False",
+            "JWT_ROTATE_REFRESH_TOKENS=True",
+            "JWT_BLACKLIST_AFTER_ROTATION=True",
             "PADDLE_ENV=sandbox",
             "THROTTLE_PASSWORD_CHANGE=5/hour",
             "GOOGLE_APPLICATION_CREDENTIALS=",

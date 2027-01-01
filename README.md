@@ -31,7 +31,7 @@ Retrieval-augmented generation (RAG) finds relevant passages from the video tran
 
 **Python 3.13 · Django 6 · Django REST Framework · CockroachDB · AWS S3**
 
-Language-model providers are configurable, including Fireworks AI and Google Gemini. The application runs in a Docker container with Uvicorn and targets Google Cloud Run.
+Language-model providers are configurable, including Fireworks AI and Google Gemini. The application runs in a Docker container with Granian and targets Google Cloud Run.
 
 ## Run locally
 

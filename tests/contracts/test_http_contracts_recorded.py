@@ -245,32 +245,21 @@ class AccountRecordedTests(RecordedCase):
         return self.send(APIClient(), sample, route)
 
     @records("token_refresh", "success")
-    def test_token_refresh_returns_a_working_access_token(self, sample, route):
+    def test_token_refresh_without_rotation_returns_a_working_access_token(self, sample, route):
         original_refresh = get_tokens_for_user(make_user())["refresh"]
-        response = APIClient().post(route, {"refresh": original_refresh}, format="json")
-        body = response.json()
-        self.assertNotIn("refresh", body)
-        client = APIClient(HTTP_AUTHORIZATION=f"Bearer {body['access']}")
+        no_rotation = APISettings(
+            {**settings.SIMPLE_JWT, "ROTATE_REFRESH_TOKENS": False}, DEFAULTS, IMPORT_STRINGS
+        )
+        with patch.object(simplejwt_serializers, "api_settings", no_rotation):
+            response = APIClient().post(route, {"refresh": original_refresh}, format="json")
+        client = APIClient(HTTP_AUTHORIZATION=f"Bearer {response.json()['access']}")
         self.assertEqual(client.get("/api/account/profile/").json()["id"], USER_ID)
-        # Reusing the same refresh token succeeds by default so older clients keep working.
-        second = APIClient().post(route, {"refresh": original_refresh}, format="json")
-        self.assertEqual(second.status_code, 200)
         return response
 
     @records("token_refresh", "variants.rotated")
-    def test_token_refresh_returns_rotated_refresh_token_when_enabled(self, sample, route):
+    def test_token_refresh_returns_rotated_refresh_token(self, sample, route):
         original_refresh = get_tokens_for_user(make_user())["refresh"]
-        rotated_api_settings = APISettings(
-            user_settings={
-                **settings.SIMPLE_JWT,
-                "ROTATE_REFRESH_TOKENS": True,
-                "BLACKLIST_AFTER_ROTATION": False,
-            },
-            defaults=DEFAULTS,
-            import_strings=IMPORT_STRINGS,
-        )
-        with patch.object(simplejwt_serializers, "api_settings", rotated_api_settings):
-            response = APIClient().post(route, {"refresh": original_refresh}, format="json")
+        response = APIClient().post(route, {"refresh": original_refresh}, format="json")
         body = response.json()
         self.assertNotEqual(body["refresh"], original_refresh)
         client = APIClient(HTTP_AUTHORIZATION=f"Bearer {body['access']}")
@@ -279,19 +268,11 @@ class AccountRecordedTests(RecordedCase):
 
     @records("token_refresh", "error.rotated_token")
     def test_a_rotated_refresh_token_cannot_be_reused(self, sample, route):
-        body = {"refresh": get_tokens_for_user(make_user())["refresh"]}
-        strict_api_settings = APISettings(
-            user_settings={
-                **settings.SIMPLE_JWT,
-                "ROTATE_REFRESH_TOKENS": True,
-                "BLACKLIST_AFTER_ROTATION": True,
-            },
-            defaults=DEFAULTS,
-            import_strings=IMPORT_STRINGS,
-        )
-        with patch.object(simplejwt_serializers, "api_settings", strict_api_settings):
-            self.assertEqual(APIClient().post(route, body, format="json").status_code, 200)
-            return APIClient().post(route, body, format="json")
+        sign_in_token = get_tokens_for_user(make_user())["refresh"]
+        rotated = APIClient().post(route, {"refresh": sign_in_token}, format="json").json()["refresh"]
+        self.assertEqual(APIClient().post(route, {"refresh": rotated}, format="json").status_code, 200)
+        self.assertEqual(APIClient().post(route, {"refresh": sign_in_token}, format="json").status_code, 401)
+        return APIClient().post(route, {"refresh": rotated}, format="json")
 
     @records("token_refresh", "error.logged_out_token")
     def test_a_logged_out_token_cannot_be_refreshed(self, sample, route):

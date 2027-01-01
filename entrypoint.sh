@@ -11,13 +11,17 @@ else
     exit 1
 fi
 
-echo "🔥 Starting Uvicorn on 0.0.0.0:${PORT:-8080}..."
+echo "🔥 Starting Granian on 0.0.0.0:${PORT:-8080}..."
 
-exec uvicorn core.asgi:application \
+# `--http auto` accepts HTTP/1.1 and cleartext HTTP/2 (h2c) on one port. Cloud Run
+# needs h2c because cloudbuild.yaml deploys with --use-http2. Change both together:
+# see "HTTP/2 to the container" in docs/RELEASE.md.
+exec granian core.asgi:application \
+    --interface asginl \
+    --http auto \
+    --no-ws \
     --host 0.0.0.0 \
     --port ${PORT:-8080} \
     --workers 1 \
-    --lifespan off \
-    --timeout-keep-alive 300 \
-    --timeout-graceful-shutdown 10 \
+    --workers-kill-timeout 10 \
     --log-level warning

@@ -1,3 +1,4 @@
+from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -10,6 +11,8 @@ from rest_framework_simplejwt.settings import APISettings, DEFAULTS, IMPORT_STRI
 from rest_framework.test import APITestCase
 from rest_framework import status
 from rest_framework_simplejwt.tokens import RefreshToken
+
+from account.tokens import get_tokens_for_user
 
 User = get_user_model()
 
@@ -359,86 +362,57 @@ class AccountTests(APITestCase):
         google_user.refresh_from_db()
         self.assertTrue(google_user.check_password("StrongPassword99!"))
 
-    def test_refresh_token_default_mode_preserves_old_clients(self):
-        """With rotation off (default), refresh omits `refresh` and old clients can reuse it."""
-        original_refresh = str(self.tokens)
-        first = self.client.post(
-            "/api/account/refresh-token/", {"refresh": original_refresh}, format="json"
-        )
-        self.assertEqual(first.status_code, status.HTTP_200_OK)
-        self.assertIn("access", first.json())
-        self.assertNotIn("refresh", first.json())
+    def refresh(self, token):
+        return self.client.post("/api/account/refresh-token/", {"refresh": token}, format="json")
 
-        second = self.client.post(
-            "/api/account/refresh-token/", {"refresh": original_refresh}, format="json"
-        )
-        self.assertEqual(second.status_code, status.HTTP_200_OK)
-        self.assertIn("access", second.json())
-        self.assertNotIn("refresh", second.json())
+    def jwt_settings(self, **overrides):
+        api_settings = APISettings({**settings.SIMPLE_JWT, **overrides}, DEFAULTS, IMPORT_STRINGS)
+        return patch.object(simplejwt_serializers, "api_settings", api_settings)
 
-    def test_refresh_token_staged_rotation_without_blacklist_allows_both_old_and_new_clients(self):
-        """Phase 2 rollout: rotation on, blacklist off lets updated clients rotate while old clients still refresh."""
-        original_refresh = str(self.tokens)
-        staged_api_settings = APISettings(
-            user_settings={
-                **settings.SIMPLE_JWT,
-                "ROTATE_REFRESH_TOKENS": True,
-                "BLACKLIST_AFTER_ROTATION": False,
-            },
-            defaults=DEFAULTS,
-            import_strings=IMPORT_STRINGS,
-        )
-        with patch.object(simplejwt_serializers, "api_settings", staged_api_settings):
-            first = self.client.post(
-                "/api/account/refresh-token/", {"refresh": original_refresh}, format="json"
-            )
-            self.assertEqual(first.status_code, status.HTTP_200_OK)
-            rotated_refresh = first.json()["refresh"]
-            self.assertNotEqual(rotated_refresh, original_refresh)
+    def test_default_lifetimes_and_rotation(self):
+        self.assertEqual(settings.SIMPLE_JWT["ACCESS_TOKEN_LIFETIME"], timedelta(minutes=5))
+        self.assertEqual(settings.SIMPLE_JWT["REFRESH_TOKEN_LIFETIME"], timedelta(days=7))
+        self.assertTrue(settings.SIMPLE_JWT["ROTATE_REFRESH_TOKENS"])
+        self.assertTrue(settings.SIMPLE_JWT["BLACKLIST_AFTER_ROTATION"])
 
-            # Old client ignoring `refresh` still succeeds on second refresh.
-            old_client_retry = self.client.post(
-                "/api/account/refresh-token/", {"refresh": original_refresh}, format="json"
-            )
-            self.assertEqual(old_client_retry.status_code, status.HTTP_200_OK)
+    def test_rotated_tokens_are_single_use_and_sessions_are_independent(self):
+        other_session = get_tokens_for_user(self.user)["refresh"]
+        for sign_in_token in (get_tokens_for_user(self.user)["refresh"], str(RefreshToken.for_user(self.user))):
+            chain = [sign_in_token]
+            for _ in range(3):
+                response = self.refresh(chain[-1])
+                self.assertEqual(response.status_code, status.HTTP_200_OK, response.content)
+                chain.append(response.json()["refresh"])
+            self.assertEqual(len(set(chain)), 4)
+            for spent in chain[:-1]:
+                replay = self.refresh(spent)
+                self.assertEqual(replay.status_code, status.HTTP_401_UNAUTHORIZED)
+                self.assertEqual(replay.json()["code"], "token_not_valid")
+            self.assertEqual(self.refresh(chain[-1]).status_code, status.HTTP_200_OK)
+        self.assertEqual(self.refresh(other_session).status_code, status.HTTP_200_OK)
 
-            # Updated client using rotated refresh also succeeds.
-            new_client_next = self.client.post(
-                "/api/account/refresh-token/", {"refresh": rotated_refresh}, format="json"
-            )
-            self.assertEqual(new_client_next.status_code, status.HTTP_200_OK)
+    def test_sign_in_token_is_single_use_by_default(self):
+        sign_in_token = get_tokens_for_user(self.user)["refresh"]
+        rotated = self.refresh(sign_in_token).json()["refresh"]
+        self.assertEqual(self.refresh(sign_in_token).status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(self.refresh(rotated).status_code, status.HTTP_200_OK)
 
-    def test_refresh_token_rotates_and_blacklists_previous_token_when_enabled(self):
-        """Phase 3 rollout: rotation on + blacklist on rejects replayed refresh tokens."""
-        original_refresh = str(self.tokens)
-        strict_api_settings = APISettings(
-            user_settings={
-                **settings.SIMPLE_JWT,
-                "ROTATE_REFRESH_TOKENS": True,
-                "BLACKLIST_AFTER_ROTATION": True,
-            },
-            defaults=DEFAULTS,
-            import_strings=IMPORT_STRINGS,
-        )
-        with patch.object(simplejwt_serializers, "api_settings", strict_api_settings):
-            first = self.client.post(
-                "/api/account/refresh-token/", {"refresh": original_refresh}, format="json"
-            )
-            self.assertEqual(first.status_code, status.HTTP_200_OK)
-            new_refresh = first.json()["refresh"]
-            self.assertNotEqual(new_refresh, original_refresh)
+    def test_rotation_without_blacklisting_keeps_every_token_valid(self):
+        with self.jwt_settings(BLACKLIST_AFTER_ROTATION=False):
+            first = get_tokens_for_user(self.user)["refresh"]
+            second = self.refresh(first).json()["refresh"]
+            self.assertEqual(self.refresh(second).status_code, status.HTTP_200_OK)
+            for token in (first, second):
+                self.assertEqual(self.refresh(token).status_code, status.HTTP_200_OK)
 
-            replayed = self.client.post(
-                "/api/account/refresh-token/", {"refresh": original_refresh}, format="json"
-            )
-            self.assertEqual(replayed.status_code, status.HTTP_401_UNAUTHORIZED)
-
-            second = self.client.post(
-                "/api/account/refresh-token/", {"refresh": new_refresh}, format="json"
-            )
-            self.assertEqual(second.status_code, status.HTTP_200_OK)
-            self.assertIn("access", second.json())
-            self.assertIn("refresh", second.json())
+    def test_rotation_off_omits_the_refresh_token(self):
+        rotated = self.refresh(get_tokens_for_user(self.user)["refresh"]).json()["refresh"]
+        with self.jwt_settings(ROTATE_REFRESH_TOKENS=False):
+            # Turning rotation off again must not sign out a client that already rotated.
+            for _ in range(2):
+                response = self.refresh(rotated)
+                self.assertEqual(response.status_code, status.HTTP_200_OK)
+                self.assertEqual(set(response.json()), {"access"})
 
     def test_password_reset_rejects_a_non_utf8_user_id(self):
         response = self.client.post(

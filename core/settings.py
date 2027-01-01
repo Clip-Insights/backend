@@ -264,10 +264,8 @@ if _JWT_REFRESH_DAYS <= 0:
 SIMPLE_JWT = {
     "ACCESS_TOKEN_LIFETIME": timedelta(minutes=_JWT_ACCESS_MINUTES),
     "REFRESH_TOKEN_LIFETIME": timedelta(days=_JWT_REFRESH_DAYS),
-    # Default off for backwards compatibility with older clients (e.g. extension v4.1.0);
-    # enable in stages via env vars after rotation-aware clients are adopted (see docs/RELEASE.md).
-    "ROTATE_REFRESH_TOKENS": _env_bool("JWT_ROTATE_REFRESH_TOKENS", False),
-    "BLACKLIST_AFTER_ROTATION": _env_bool("JWT_BLACKLIST_AFTER_ROTATION", False),
+    "ROTATE_REFRESH_TOKENS": _env_bool("JWT_ROTATE_REFRESH_TOKENS", True),
+    "BLACKLIST_AFTER_ROTATION": _env_bool("JWT_BLACKLIST_AFTER_ROTATION", True),
 }
 
 EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
