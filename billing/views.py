@@ -16,6 +16,7 @@ from billing.serializers import (
     CheckoutConfigResponseSerializer,
     CheckoutConflictSerializer,
     CheckoutInputSerializer,
+    PortalSessionResponseSerializer,
     SubscriptionResponseSerializer,
     WebhookAcceptedSerializer,
 )
@@ -173,6 +174,36 @@ class CancelSubscriptionView(APIView):
             status__in=("active", "trialing"),
         ).update(cancel_at_period_end=True)
         return Response({"msg": "Subscription will cancel at the end of the current period."})
+
+
+class PortalSessionView(APIView):
+    """Temporary links to Paddle's billing pages: update the card, see invoices, cancel.
+
+    The only way out of a past-due or paused subscription inside the app.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        request=None,
+        responses={
+            200: PortalSessionResponseSerializer,
+            400: ErrorMessageSerializer,
+            401: DetailErrorSerializer,
+            502: ErrorMessageSerializer,
+        },
+    )
+    def post(self, request):
+        subscription = Subscription.objects.filter(user=request.user).first()
+        if not subscription or not subscription.paddle_customer_id or not subscription.paddle_subscription_id:
+            return Response({"error": "No subscription to manage."}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            links = get_payment().create_portal_session(
+                subscription.paddle_customer_id, subscription.paddle_subscription_id)
+        except Exception as e:
+            logger.error("Paddle portal session failed for %s: %s", subscription.paddle_subscription_id, e)
+            return Response({"error": "Billing page unavailable. Try again."}, status=status.HTTP_502_BAD_GATEWAY)
+        return Response(links)
 
 
 class PaddleWebhookView(APIView):

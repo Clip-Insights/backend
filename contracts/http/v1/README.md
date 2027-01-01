@@ -14,7 +14,7 @@ Every identifier, e-mail address, token and date is synthetic. Never add custome
 | `my_plan_and_quota.json` | `plans_me`, `summary_create`, `chat_limit_refusal` |
 | `files_and_sync.json` | `sync_status`, `sync_changes`, `sync_content`, `sync_push`, `sync_screenshot_upload_url`, `sync_screenshot_commit`, `sync_screenshot_image_url`, `files_list`, `files_upload`, `files_update`, `files_delete`, `folders_list`, `folders_create`, `folders_update`, `folders_delete` |
 | `account.json` | `signup`, `profile_update`, `password_change`, `password_reset_request`, `password_reset_confirm`, `token_obtain`, `token_refresh`, `logout`, `google_login`, `email_verify`, `verification_resend`, `account_delete` |
-| `billing.json` | `billing_subscription`, `billing_checkout`, `billing_checkout_release`, `billing_cancel`, `billing_webhook` |
+| `billing.json` | `billing_subscription`, `billing_checkout`, `billing_checkout_release`, `billing_cancel`, `billing_portal`, `billing_webhook` |
 | `library_tools.json` | `folder_files`, `file_move`, `files_search`, `storage_info` |
 | `token_limit.json` | `token_limit` |
 | `manifest.json` | Exact `bytes` and `sha256` of every file above, plus each file's operation ids |

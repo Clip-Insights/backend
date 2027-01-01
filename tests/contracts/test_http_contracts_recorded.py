@@ -572,6 +572,28 @@ class BillingRecordedTests(RecordedCase):
     def test_cancel_needs_a_session(self, sample, route):
         return APIClient().post(route)
 
+    @records("billing_portal", "success", "variants.past_due")
+    def test_portal_opens_for_the_callers_subscription(self, sample, route):
+        user = make_user()
+        self.subscribe(user, paddle_customer_id="ctm_contract_1",
+                       status="past_due" if "past due" in sample["semantics"][0] else "active")
+        return self.authed(user).post(route)
+
+    @records("billing_portal", "null")
+    def test_portal_without_a_subscription(self, sample, route):
+        return self.signed_in().post(route)
+
+    @records("billing_portal", "error.payment_provider_failed")
+    def test_portal_when_paddle_fails(self, sample, route):
+        user = make_user()
+        self.subscribe(user, paddle_customer_id="ctm_contract_1")
+        with patch.object(NoopPayment, "create_portal_session", side_effect=OSError("paddle down")):
+            return self.authed(user).post(route)
+
+    @records("billing_portal", "error.unauthenticated")
+    def test_portal_needs_a_session(self, sample, route):
+        return APIClient().post(route)
+
     def webhook(self, sample, route):
         self.map_pro()
         make_user()

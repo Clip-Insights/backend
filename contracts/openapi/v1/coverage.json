@@ -38,6 +38,7 @@
     "POST /api/billing/checkout/": "billing_checkout",
     "POST /api/billing/checkout/release/": "billing_checkout_release",
     "POST /api/billing/cancel/": "billing_cancel",
+    "POST /api/billing/portal/": "billing_portal",
     "POST /api/billing/webhook/": "billing_webhook",
     "GET /api/files/folder-files/": "folder_files",
     "POST /api/files/move-file/": "file_move",

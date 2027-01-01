@@ -59,7 +59,8 @@ def reserve_checkout(user):
     return run_in_atomic_with_retry(reserve)
 
 
-ENTITLED = ("active", "trialing")
+# Paddle retries a failed renewal while the subscription is past due, then cancels or pauses it.
+ENTITLED = ("active", "trialing", "past_due")
 BASELINE_PREFIX = "baseline:"
 
 
@@ -82,7 +83,7 @@ def _subscription_state(events):
 
     Cancellation is final in Paddle, so it wins at any time. Otherwise the
     latest event wins, and event_id settles equal timestamps so that the result
-    is always the same. A paid status with an unknown price is left out until
+    is always the same. An entitled status with an unknown price is left out until
     the price is mapped: it can neither grant a plan nor hide an older state.
     """
     priced = [event for event in events if event.plan_id]

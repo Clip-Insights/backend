@@ -128,13 +128,29 @@ class PaddleEventOrderTests(TestCase):
             {"subscription": ("A", "active", Plan.PRO, renewed), "entitlement": (Plan.PRO, renewed + RENEWAL_GRACE)},
         )
 
+    def test_failed_renewal_keeps_access_until_paddle_gives_up(self):
+        renewed = END + timedelta(days=30)
+        failed = [
+            (("on", "A", "active", 0), {}),
+            (("due", "A", "past_due", 1), {"ends_at": renewed}),
+        ]
+        self.assert_every_order(
+            failed,
+            {"subscription": ("A", "past_due", Plan.PRO, renewed), "entitlement": (Plan.PRO, renewed + RENEWAL_GRACE)},
+        )
+        for final in ("canceled", "paused"):
+            self.assert_every_order(
+                [*failed, (("end", "A", final, 2), {})],
+                {"subscription": ("A", final, Plan.PRO, None), "entitlement": (Plan.FREE, None)},
+            )
+
     def test_equal_timestamps_have_one_result(self):
         self.assert_every_order(
             [
                 (("1-on", "A", "active", 0), {}),
                 (("2-due", "A", "past_due", 0), {}),
             ],
-            {"subscription": ("A", "past_due", Plan.PRO, END), "entitlement": (Plan.FREE, None)},
+            {"subscription": ("A", "past_due", Plan.PRO, END), "entitlement": (Plan.PRO, END + RENEWAL_GRACE)},
         )
         self.assert_every_order(
             [
