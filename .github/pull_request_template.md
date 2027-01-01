@@ -14,6 +14,19 @@
 -->
 - [ ] <!-- Outcome --> | <!-- path to a test or manual: observation -->
 
+## Before and after
+
+<!-- For a fix, show the same request or regression test failing before and passing after.
+For a performance change, include the benchmark command, workload, environment,
+run count, metric, units and delta. Use identical conditions for both revisions.
+For nonvisual work, show comparable test or command output. Redact sensitive
+data. Use links reviewers can open. Explain any missing evidence. -->
+
+- Scenario and steps:
+- Before (base revision and evidence):
+- After (tested revision and evidence):
+- Observed difference:
+
 ## Verification
 
 - [ ] Ran `./scripts/verify`
